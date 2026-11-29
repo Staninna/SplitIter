@@ -222,7 +222,7 @@
         status.textContent = card.dataset.blocked;
       } else {
         btn.textContent = sub ? card.dataset.off : card.dataset.on;
-        status.textContent = sub ? card.dataset.enabled : "";
+        status.textContent = sub ? card.dataset.enabled : card.dataset.help;
       }
     };
     btn.addEventListener("click", async () => {
@@ -250,6 +250,40 @@
     render();
   }
 
+  // ---- accent colour on Me: preview the choice live by swapping the accent stylesheet -------------
+  function initAccent() {
+    const form = $(".accent-form");
+    if (!form || form.dataset.ready) return;
+    form.dataset.ready = "1";
+    const custom = form.elements.custom;
+    const customRadio = $('input[name="accent"][value="custom"]', form);
+    let timer = 0;
+    const apply = () => {
+      const pick = $('input[name="accent"]:checked', form)?.value ?? "";
+      // A preset wins over an earlier move of the picker (the server reads a moved picker as a pick).
+      if (pick !== "custom") form.elements.custom_was.value = custom.value;
+      const hex = (pick === "custom" ? custom.value : pick).replace("#", "").toLowerCase();
+      let link = $("#accent-css");
+      if (!/^[0-9a-f]{6}$/.test(hex)) {
+        link?.remove();
+        return;
+      }
+      if (!link) {
+        link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.id = "accent-css";
+        $('link[href="/static/tokens.css"]').after(link);
+      }
+      link.href = `/theme/${hex}.css`;
+    };
+    form.addEventListener("change", apply);
+    custom.addEventListener("input", () => {
+      customRadio.checked = true;
+      clearTimeout(timer);
+      timer = setTimeout(apply, 120);
+    });
+  }
+
   // ---- live updates over SSE -------------------------------------------------------------------------
   let source = null;
   function initLive() {
@@ -273,6 +307,8 @@
   function init() {
     initEntryForm($("#entry-form"));
     initPush();
+    initAccent();
+    $(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     initLive();
     if (document.body.dataset.signedIn === "1" && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   }

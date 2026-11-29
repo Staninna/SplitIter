@@ -52,14 +52,16 @@ export function MonthChart({ rows, currency, locale }: { rows: { month: string; 
   const h = 160;
   const pad = 22;
   const gap = 6;
-  const bw = Math.max(8, (w - gap * (shown.length - 1)) / Math.max(1, shown.length));
+  // Columns stay slim when there are few months, and the group sits in the middle.
+  const bw = Math.min(40, Math.max(8, (w - gap * (shown.length - 1)) / Math.max(1, shown.length)));
+  const x0 = (w - (bw * shown.length + gap * (shown.length - 1))) / 2;
   const monthName = (m: string) =>
     new Date(m + "-15T12:00:00").toLocaleDateString(locale === "nl" ? "nl-NL" : "en-GB", { month: "short" });
   return (
     <svg class="month-chart" viewBox={`0 0 ${w} ${h + pad}`} role="img" aria-label="months">
       {shown.map((r, i) => {
         const bh = Math.max(3, (r.amount / max) * (h - 8));
-        const x = i * (bw + gap);
+        const x = x0 + i * (bw + gap);
         return (
           <g>
             <title>{`${monthName(r.month)} ${r.month.slice(0, 4)}: ${format(r.amount, currency, locale)}`}</title>

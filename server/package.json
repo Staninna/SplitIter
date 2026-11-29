@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@material/material-color-utilities": "^0.3.0",
     "hono": "^4.13.23",
     "htmx.org": "^2.0.11",
     "qrcode": "^1.5.4",

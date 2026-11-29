@@ -38,6 +38,8 @@ export interface Device {
   created_at: string;
   last_seen_at: string | null;
   revoked_at: string | null;
+  /** The accent colour this device picked under Me (six hex digits), or null for the default. */
+  accent: string | null;
 }
 
 const SCHEMA = `
@@ -149,6 +151,8 @@ export class Store {
     if (!cols.has("password_hash")) this.db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT");
     const inv = new Set((this.db.query("PRAGMA table_info(invites)").all() as any[]).map((c) => c.name));
     if (!inv.has("purpose")) this.db.exec("ALTER TABLE invites ADD COLUMN purpose TEXT NOT NULL DEFAULT 'pair'");
+    const dev = new Set((this.db.query("PRAGMA table_info(devices)").all() as any[]).map((c) => c.name));
+    if (!dev.has("accent")) this.db.exec("ALTER TABLE devices ADD COLUMN accent TEXT");
     this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL");
   }
 
@@ -323,9 +327,14 @@ export class Store {
   devices(userId: string): Device[] {
     return this.db
       .query(
-        "SELECT id, user_id, name, created_at, last_seen_at, revoked_at FROM devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at",
+        "SELECT id, user_id, name, created_at, last_seen_at, revoked_at, accent FROM devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at",
       )
       .all(userId) as Device[];
+  }
+
+  /** Sets one device's accent colour (six hex digits, checked by the caller); null is the default. */
+  setAccent(deviceId: string, accent: string | null) {
+    this.db.query("UPDATE devices SET accent = ? WHERE id = ?").run(accent, deviceId);
   }
 
   revokeDevice(id: string, userId?: string): boolean {

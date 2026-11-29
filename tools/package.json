@@ -2,6 +2,5 @@
   "name": "splititer-tools",
   "private": true,
   "type": "module",
-  "scripts": { "tokens": "bun gen-tokens.ts" },
-  "dependencies": { "@material/material-color-utilities": "^0.3.0" }
+  "scripts": { "tokens": "bun gen-tokens.ts" }
 }

@@ -13,7 +13,7 @@ Android app on the same JSON API. Everything is FOSS under AGPL-3.0.
 |---|---|---|
 | Server + website | Bun, Hono, `bun:sqlite`, server-rendered JSX + htmx | `server/` |
 | Android app | Kotlin, Jetpack Compose, Material 3 Expressive, Room, OkHttp, WorkManager | `android/` |
-| Design tokens | one seed colour, generated with material-color-utilities | `tools/gen-tokens.ts` writes `server/static/tokens.css` and `android/.../ui/theme/Tokens.kt` |
+| Design tokens | one seed colour, generated with material-color-utilities in `server/src/theme.ts` | `tools/gen-tokens.ts` writes `server/static/tokens.css` and `android/.../ui/theme/Tokens.kt` |
 | Deploy | Docker image on GHCR, compose stack on the NAS, Cloudflare tunnel | `deploy/` |
 
 Every dependency is FOSS and AGPL-compatible, its licence noted where it is declared.
@@ -248,8 +248,19 @@ press), emphasised type, spring-like motion, top app bar, FAB, navigation bar on
 wide screens, bottom sheets as `<dialog>`.
 
 Pages: home (ledgers, per-person totals), ledger (entries, balances and settle, activity, stats,
-rules, members), entry form, entry history, new ledger, profile (name, IBAN, language, devices,
-pair another device, notifications), admin (users), pairing.
+rules, members), entry form, entry history, new ledger, profile (name, IBAN, language, colour,
+devices, pair another device, notifications), admin (users), pairing.
+
+The navigation bar holds destinations only (home, profile, admin); creating a ledger or an entry is
+the FAB. Full-screen forms (new ledger, entry form) hide the navigation bar and show a close icon.
+
+**Accent colour per device.** Under profile, a signed-in browser can pick an accent: a preset
+swatch or any colour. It belongs to that device, not the account, and is stored in the nullable
+`devices.accent` column as six lower-case hex digits (null is the default green). The server makes
+a tonal-spot scheme from it (light and dark) and serves it at `GET /theme/<hex>.css`, which only
+accepts six lower-case hex digits and caches for a year (`immutable`). Pages link it after
+`tokens.css` when the device has an accent, and the `theme-color` meta follows the scheme's surface.
+Money colours stay green and red whatever the accent.
 
 Open tabs refresh over SSE. Web Push (VAPID keys made on first start) notifies when no tab is open.
 

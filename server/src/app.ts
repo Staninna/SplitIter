@@ -5,6 +5,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { api } from "./api";
 import { type Config, type Env, identify, sameOrigin } from "./http";
 import type { Store } from "./store";
+import { accentCss } from "./theme";
 import { web } from "./web/routes";
 import { join } from "node:path";
 
@@ -79,6 +80,14 @@ export function buildApp(store: Store, config: Config) {
   // The service worker must live at the root to control every page.
   app.get("/sw.js", () => file(join(STATIC, "sw.js"), "text/javascript; charset=utf-8", "no-cache"));
   app.get("/favicon.ico", () => file(join(STATIC, "icon.svg"), "image/svg+xml"));
+  // A device's accent theme. The sheet depends only on the colour, so it caches for good.
+  app.get("/theme/:file{[0-9a-f]{6}\\.css}", (c) =>
+    c.body(accentCss(c.req.param("file").slice(0, 6)), 200, {
+      "content-type": "text/css; charset=utf-8",
+      "cache-control": "public, max-age=31536000, immutable",
+    }),
+  );
+  app.get("/theme/*", (c) => c.notFound());
 
   app.use("*", identify);
   app.use("*", sameOrigin);
