@@ -1,0 +1,16 @@
+# SplitIter on the NAS. Lives at /srv/stacks/splititer/compose.yaml, with the repo cloned into
+# ./src and the data in ./data. deploy/deploy.sh updates the clone and rebuilds.
+services:
+  splititer:
+    build: ./src/server
+    image: splititer:local
+    restart: unless-stopped
+    # Only the Cloudflare tunnel (host network) reaches it.
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      PUBLIC_URL: https://splititer.stn.gg
+      # Release key of nl.staninna.splititer, for Android App Links.
+      ANDROID_CERT_SHA256: "8B:DB:FF:5F:5F:E7:D6:1B:D5:E6:9B:24:D5:35:5E:89:2A:9A:58:79:F4:C7:42:B6:ED:6E:B3:D9:97:FF:35:62"
+    volumes:
+      - ./data:/data

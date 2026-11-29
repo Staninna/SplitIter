@@ -1,0 +1,207 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildApp } from "../src/app";
+import { wireLive } from "../src/http";
+import { runAutoRules } from "../src/jobs";
+import { Store } from "../src/store";
+
+const dir = mkdtempSync(join(tmpdir(), "splititer-test-"));
+const store = new Store(dir);
+wireLive(store);
+const app = buildApp(store, { dataDir: dir, publicUrl: "https://split.test", port: 0, androidCertSha256: ["AA:BB"], vapidPublic: "k" });
+
+const call = async (method: string, path: string, token?: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const res = await app.fetch(
+    new Request("https://split.test" + path, {
+      method,
+      headers: {
+        ...(token ? { authorization: "Bearer " + token } : {}),
+        ...(body !== undefined && !(body instanceof Uint8Array) ? { "content-type": "application/json" } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body),
+    }),
+  );
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {}
+  return { status: res.status, json, text, res };
+};
+
+let anna = "";
+let bob = "";
+let annaId = "";
+let bobId = "";
+
+async function pair(name: string, admin = false) {
+  const u = store.createUser(name, admin);
+  const invite = store.createInvite(u.id);
+  const r = await call("POST", "/api/pair", undefined, { token: invite, device_name: "test" });
+  expect(r.status).toBe(200);
+  // The link works once.
+  const again = await call("POST", "/api/pair", undefined, { token: invite });
+  expect(again.status).toBe(400);
+  return { token: r.json.token as string, id: u.id };
+}
+
+beforeAll(async () => {
+  ({ token: anna, id: annaId } = await pair("Anna", true));
+  ({ token: bob, id: bobId } = await pair("Bob"));
+});
+
+describe("api", () => {
+  test("needs a token", async () => {
+    expect((await call("GET", "/api/me")).status).toBe(401);
+    expect((await call("GET", "/api/me", anna)).json.name).toBe("Anna");
+  });
+
+  test("a group from creation to settled", async () => {
+    const L = "ledger-1";
+    const created = await call("POST", `/api/ledgers/${L}/events`, anna, {
+      id: "ev-1",
+      type: "ledger.created",
+      data: {
+        kind: "group",
+        name: "Ski",
+        currency: "EUR",
+        members: [
+          { id: "ma", name: "Anna", user: annaId },
+          { id: "mb", name: "Bob", user: bobId },
+          { id: "mc", name: "Cleo", user: null },
+        ],
+      },
+    });
+    expect(created.status).toBe(201);
+
+    const entry = {
+      id: "ev-2",
+      type: "entry.created",
+      data: {
+        id: "en-1",
+        kind: "expense",
+        title: "Fondue",
+        date: "2026-11-20",
+        currency: "EUR",
+        amount: 9000,
+        rate: null,
+        payers: [{ member: "ma", amount: 9000 }],
+        split: { mode: "shares", parts: [{ member: "ma", value: 1 }, { member: "mb", value: 1 }, { member: "mc", value: 1 }] },
+        category: "eating_out",
+        note: null,
+        photo: null,
+      },
+    };
+    expect((await call("POST", `/api/ledgers/${L}/events`, anna, entry)).status).toBe(201);
+    // Retrying the same event is harmless.
+    const dup = await call("POST", `/api/ledgers/${L}/events`, anna, entry);
+    expect(dup.status).toBe(200);
+    expect(dup.json.duplicate).toBe(true);
+
+    const state = (await call("GET", `/api/ledgers/${L}`, bob)).json;
+    expect(state.me).toBe("mb");
+    expect(state.members.find((m: any) => m.id === "ma").balance).toBe(6000);
+    expect(state.settle).toEqual([
+      { from: "mb", to: "ma", amount: 3000 },
+      { from: "mc", to: "ma", amount: 3000 },
+    ]);
+    expect(state.entries[0].title).toBe("Fondue");
+    expect(state.activity.length).toBe(2);
+
+    const list = (await call("GET", "/api/ledgers", bob)).json;
+    expect(list[0]).toMatchObject({ id: L, balance: -3000, name: "Ski" });
+
+    const ppl = (await call("GET", "/api/people", bob)).json;
+    expect(ppl).toEqual([{ key: "u:" + annaId, name: "Anna", user: annaId, totals: [{ currency: "EUR", amount: -3000 }] }]);
+
+    const changes = (await call("GET", "/api/changes?since=0", bob)).json;
+    expect(changes.items.length).toBe(2);
+    expect(changes.items[1]).toMatchObject({ title: "Fondue", amount: 9000, author: "Anna" });
+    expect((await call("GET", `/api/changes?since=${changes.seq}`, bob)).json.items).toEqual([]);
+
+    const stats = (await call("GET", `/api/ledgers/${L}/stats`, bob)).json;
+    expect(stats.total).toBe(9000);
+    expect(stats.by_member.find((m: any) => m.member === "ma")).toMatchObject({ paid: 9000, share: 3000 });
+
+    const csv = await call("GET", `/api/ledgers/${L}/export.csv`, bob);
+    expect(csv.text).toContain("Fondue");
+
+    // A bad event is refused with a reason.
+    const bad = await call("POST", `/api/ledgers/${L}/events`, bob, { id: "ev-x", type: "member.left", data: { id: "mb" } });
+    expect(bad.status).toBe(422);
+    expect(bad.json.error).toBe("balance");
+
+    // Outsiders see nothing.
+    const { token: eve } = await pair("Eve");
+    expect((await call("GET", `/api/ledgers/${L}`, eve)).status).toBe(404);
+    expect((await call("POST", `/api/ledgers/${L}/events`, eve, { ...entry, id: "ev-e" })).status).toBe(403);
+  });
+
+  test("photos are JPEG only and members only", async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    expect((await call("PUT", "/api/photos/photo-0001?ledger=ledger-1", anna, jpeg, { "content-type": "image/jpeg" })).status).toBe(201);
+    expect((await call("PUT", "/api/photos/photo-0002?ledger=ledger-1", anna, new Uint8Array([1, 2, 3, 4]))).status).toBe(415);
+    expect((await call("GET", "/api/photos/photo-0001", bob)).status).toBe(200);
+  });
+
+  test("auto rules add entries once", async () => {
+    const L = "ledger-1";
+    const r = await call("POST", `/api/ledgers/${L}/events`, anna, {
+      id: "ev-r1",
+      type: "rule.created",
+      data: {
+        id: "rule-1",
+        mode: "auto",
+        every: "month",
+        interval: 1,
+        start: "2026-01-01",
+        end: null,
+        template: {
+          kind: "expense",
+          title: "Netflix",
+          currency: "EUR",
+          amount: 1799,
+          rate: null,
+          payers: [{ member: "ma", amount: 1799 }],
+          split: { mode: "equal", parts: [{ member: "ma" }, { member: "mb" }] },
+          category: "bills",
+          note: null,
+          photo: null,
+        },
+      },
+    });
+    expect(r.status).toBe(201);
+    const day = new Date();
+    day.setMonth(day.getMonth() + 2);
+    const iso = day.toISOString().slice(0, 10);
+    const n = runAutoRules(store, iso);
+    expect(n).toBeGreaterThanOrEqual(2);
+    expect(runAutoRules(store, iso)).toBe(0);
+  });
+
+  test("admin", async () => {
+    const r = await call("POST", "/api/admin/users", anna, { name: "Dana" });
+    expect(r.status).toBe(201);
+    expect(r.json.invite_url).toStartWith("https://split.test/invite/");
+    expect((await call("POST", "/api/admin/users", bob, { name: "X" })).status).toBe(403);
+  });
+
+  test("events are append-only in the database", () => {
+    expect(() => store.db.exec("DELETE FROM events")).toThrow();
+    expect(() => store.db.exec("UPDATE events SET type = 'x'")).toThrow();
+  });
+
+  test("assetlinks and health", async () => {
+    const a = await call("GET", "/.well-known/assetlinks.json");
+    expect(a.json[0].target.package_name).toBe("nl.staninna.splititer");
+    expect((await call("GET", "/healthz")).status).toBe(200);
+  });
+
+  test("cross-site form posts are refused", async () => {
+    const r = await call("POST", "/api/me/invite", undefined, {}, { origin: "https://evil.example" });
+    expect(r.status).toBe(403);
+  });
+});

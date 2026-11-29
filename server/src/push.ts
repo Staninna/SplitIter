@@ -1,0 +1,62 @@
+// Web Push to browsers of ledger members who have it on. VAPID keys are made on first start.
+
+import webpush from "web-push";
+import { memberOfUser, type StoredEvent } from "./domain";
+import { pickLocale } from "./i18n";
+import { describe, ledgerName } from "./present";
+import type { Store } from "./store";
+
+export function setupPush(store: Store, publicUrl: string) {
+  let pub = store.setting("vapid_public");
+  let priv = store.setting("vapid_private");
+  if (!pub || !priv) {
+    const k = webpush.generateVAPIDKeys();
+    pub = k.publicKey;
+    priv = k.privateKey;
+    store.setSetting("vapid_public", pub);
+    store.setSetting("vapid_private", priv);
+  }
+  webpush.setVapidDetails(publicUrl, pub, priv);
+
+  store.onEvent((ledgerId, ev) => {
+    void notify(store, ledgerId, ev).catch((e) => console.error("push failed", e));
+  });
+  return pub;
+}
+
+const QUIET = new Set(["category.added", "rule.updated", "member.renamed"]);
+
+async function notify(store: Store, ledgerId: string, ev: StoredEvent) {
+  if (QUIET.has(ev.type)) return;
+  const state = store.ledgers.get(ledgerId);
+  if (!state) return;
+  const users = state.members.filter((m) => m.user && !m.left && m.user !== ev.user).map((m) => m.user!);
+  if (!users.length) return;
+  const marks = users.map(() => "?").join(",");
+  const subs = store.db
+    .query(
+      `SELECT s.endpoint, s.p256dh, s.auth, d.user_id FROM push_subs s JOIN devices d ON d.id = s.device_id
+       WHERE d.revoked_at IS NULL AND d.user_id IN (${marks})`,
+    )
+    .all(...users) as any[];
+  for (const s of subs) {
+    const u = store.user(s.user_id);
+    if (!u || !memberOfUser(state, u.id)) continue;
+    const locale = pickLocale(u.locale, null);
+    const payload = JSON.stringify({
+      title: ledgerName(store, state, u.id),
+      body: describe(store, state, ev, locale),
+      url: `/l/${ledgerId}`,
+      tag: ledgerId,
+    });
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, {
+        TTL: 86400,
+      });
+    } catch (e: any) {
+      if (e?.statusCode === 404 || e?.statusCode === 410) {
+        store.db.query("DELETE FROM push_subs WHERE endpoint = ?").run(s.endpoint);
+      } else console.error("push to", new URL(s.endpoint).host, "failed:", e?.statusCode ?? e);
+    }
+  }
+}

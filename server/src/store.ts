@@ -1,0 +1,369 @@
+// SQLite storage: accounts, devices and invites as plain tables; ledgers as an append-only event
+// log, replayed into memory at start and kept current on every append.
+
+import { Database } from "bun:sqlite";
+import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import {
+  apply,
+  type Context,
+  DomainError,
+  isActiveMember,
+  type LedgerState,
+  type NewEvent,
+  type StoredEvent,
+  validate,
+} from "./domain";
+
+export interface User {
+  id: string;
+  name: string;
+  iban: string | null;
+  locale: string | null;
+  admin: boolean;
+  disabled: boolean;
+  created_at: string;
+}
+
+export interface Device {
+  id: string;
+  user_id: string;
+  name: string;
+  created_at: string;
+  last_seen_at: string | null;
+  revoked_at: string | null;
+}
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  iban TEXT,
+  locale TEXT,
+  admin INTEGER NOT NULL DEFAULT 0,
+  disabled INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  last_seen_at TEXT,
+  revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS invites (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);
+CREATE TABLE IF NOT EXISTS events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  ledger TEXT NOT NULL,
+  user TEXT NOT NULL,
+  at TEXT NOT NULL,
+  type TEXT NOT NULL,
+  data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_ledger ON events(ledger, seq);
+CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events
+  BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events
+  BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
+CREATE TABLE IF NOT EXISTS photos (
+  id TEXT PRIMARY KEY,
+  ledger TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rates (
+  date TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  rate TEXT NOT NULL,
+  PRIMARY KEY (date, currency)
+);
+CREATE TABLE IF NOT EXISTS push_subs (
+  endpoint TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL REFERENCES devices(id),
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;
+
+export const newId = () => crypto.randomUUID();
+export const now = () => new Date().toISOString();
+
+export function randomToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Buffer.from(bytes).toString("base64url");
+}
+
+export function hashToken(token: string): string {
+  return new Bun.CryptoHasher("sha256").update(token).digest("hex");
+}
+
+/** A UUID-shaped ID derived from a string, for events the server makes itself. */
+export function derivedId(seed: string): string {
+  const h = new Bun.CryptoHasher("sha256").update(seed).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+type Listener = (ledger: string, ev: StoredEvent) => void;
+
+export class Store {
+  db: Database;
+  ledgers = new Map<string, LedgerState>();
+  private listeners: Listener[] = [];
+
+  constructor(public dataDir: string) {
+    mkdirSync(join(dataDir, "photos"), { recursive: true });
+    mkdirSync(join(dataDir, "backups"), { recursive: true });
+    this.db = new Database(join(dataDir, "splititer.sqlite"), { create: true, strict: true });
+    this.db.exec(SCHEMA);
+    this.replayAll();
+  }
+
+  private replayAll() {
+    const rows = this.db.query("SELECT * FROM events ORDER BY seq").all() as any[];
+    for (const r of rows) {
+      const ev = this.row(r);
+      this.ledgers.set(ev.ledger, apply(this.ledgers.get(ev.ledger) ?? null, ev));
+    }
+  }
+
+  private row(r: any): StoredEvent {
+    return { seq: r.seq, id: r.id, ledger: r.ledger, user: r.user, at: r.at, type: r.type, data: JSON.parse(r.data) };
+  }
+
+  onEvent(fn: Listener) {
+    this.listeners.push(fn);
+  }
+
+  // ---- users -------------------------------------------------------------------------------
+
+  private userRow = (r: any): User => ({ ...r, admin: !!r.admin, disabled: !!r.disabled });
+
+  user(id: string): User | null {
+    const r = this.db.query("SELECT * FROM users WHERE id = ?").get(id);
+    return r ? this.userRow(r) : null;
+  }
+
+  users(): User[] {
+    return (this.db.query("SELECT * FROM users ORDER BY name COLLATE NOCASE").all() as any[]).map(this.userRow);
+  }
+
+  createUser(name: string, admin: boolean): User {
+    const id = newId();
+    this.db.query("INSERT INTO users (id, name, admin, created_at) VALUES (?, ?, ?, ?)").run(id, name, admin ? 1 : 0, now());
+    return this.user(id)!;
+  }
+
+  updateUser(id: string, patch: Partial<Pick<User, "name" | "iban" | "locale" | "admin" | "disabled">>) {
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined) continue;
+      if (!["name", "iban", "locale", "admin", "disabled"].includes(k)) continue;
+      const value = typeof v === "boolean" ? (v ? 1 : 0) : v;
+      this.db.query(`UPDATE users SET ${k} = ? WHERE id = ?`).run(value as any, id);
+    }
+    if (patch.disabled) this.db.query("UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(now(), id);
+  }
+
+  ctx(): Context {
+    return {
+      userActive: (u) => {
+        const x = this.user(u);
+        return !!x && !x.disabled;
+      },
+      photoInLedger: (p, l) => !!this.db.query("SELECT 1 FROM photos WHERE id = ? AND ledger = ?").get(p, l),
+    };
+  }
+
+  // ---- invites and devices -----------------------------------------------------------------
+
+  createInvite(userId: string, days = 7): string {
+    const token = randomToken();
+    const expires = new Date(Date.now() + days * 86400_000).toISOString();
+    // A new link replaces any unused one for the same user.
+    this.db.query("UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL").run(now(), userId);
+    this.db.query("INSERT INTO invites (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(
+      hashToken(token),
+      userId,
+      now(),
+      expires,
+    );
+    return token;
+  }
+
+  /** The user an unused, unexpired invite belongs to. */
+  inviteUser(token: string): User | null {
+    const r = this.db
+      .query("SELECT user_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
+      .get(hashToken(token), now()) as any;
+    if (!r) return null;
+    const u = this.user(r.user_id);
+    return u && !u.disabled ? u : null;
+  }
+
+  /** Spends the invite and creates a device. Returns the device token, or null. */
+  redeemInvite(token: string, deviceName: string): { token: string; user: User; device: string } | null {
+    return this.db.transaction(() => {
+      const user = this.inviteUser(token);
+      if (!user) return null;
+      this.db.query("UPDATE invites SET used_at = ? WHERE token_hash = ?").run(now(), hashToken(token));
+      const deviceToken = randomToken();
+      const device = newId();
+      this.db
+        .query("INSERT INTO devices (id, user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run(device, user.id, deviceName.slice(0, 80) || "Device", hashToken(deviceToken), now());
+      return { token: deviceToken, user, device };
+    })();
+  }
+
+  /** The user and device behind a device token. */
+  auth(token: string): { user: User; device: Device } | null {
+    const d = this.db
+      .query("SELECT * FROM devices WHERE token_hash = ? AND revoked_at IS NULL")
+      .get(hashToken(token)) as any;
+    if (!d) return null;
+    const user = this.user(d.user_id);
+    if (!user || user.disabled) return null;
+    if (!d.last_seen_at || Date.now() - Date.parse(d.last_seen_at) > 600_000) {
+      this.db.query("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(now(), d.id);
+    }
+    const { token_hash: _t, ...device } = d;
+    return { user, device };
+  }
+
+  devices(userId: string): Device[] {
+    return this.db
+      .query(
+        "SELECT id, user_id, name, created_at, last_seen_at, revoked_at FROM devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at",
+      )
+      .all(userId) as Device[];
+  }
+
+  revokeDevice(id: string, userId?: string): boolean {
+    const q = userId
+      ? this.db.query("UPDATE devices SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL").run(now(), id, userId)
+      : this.db.query("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), id);
+    this.db.query("DELETE FROM push_subs WHERE device_id = ?").run(id);
+    return q.changes > 0;
+  }
+
+  // ---- events ------------------------------------------------------------------------------
+
+  /**
+   * Validates and appends one event. Posting an event ID that already exists returns the first
+   * result, so clients can retry.
+   */
+  append(ledgerId: string, ev: NewEvent, user: string, opts: { system?: boolean } = {}): { seq: number; duplicate: boolean } {
+    if (typeof ev.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(ev.id)) throw new DomainError("invalid", "event id must be an ID");
+    if (typeof ev.type !== "string") throw new DomainError("invalid", "type missing");
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(ledgerId)) throw new DomainError("invalid", "ledger id must be an ID");
+    const existing = this.db.query("SELECT seq, ledger, user FROM events WHERE id = ?").get(ev.id) as any;
+    if (existing) {
+      if (existing.ledger !== ledgerId || existing.user !== user)
+        throw new DomainError("exists", "event ID used elsewhere", 409);
+      return { seq: existing.seq, duplicate: true };
+    }
+    const state = this.ledgers.get(ledgerId) ?? null;
+    const data = validate(state, ledgerId, ev, user, this.ctx(), opts);
+    const at = now();
+    const r = this.db
+      .query("INSERT INTO events (id, ledger, user, at, type, data) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(ev.id, ledgerId, user, at, ev.type, JSON.stringify(data));
+    const stored: StoredEvent = { seq: Number(r.lastInsertRowid), id: ev.id, ledger: ledgerId, user, at, type: ev.type, data };
+    this.ledgers.set(ledgerId, apply(state, stored));
+    for (const fn of this.listeners) {
+      try {
+        fn(ledgerId, stored);
+      } catch (e) {
+        console.error("listener failed", e);
+      }
+    }
+    return { seq: stored.seq, duplicate: false };
+  }
+
+  events(ledgerId: string): StoredEvent[] {
+    return (this.db.query("SELECT * FROM events WHERE ledger = ? ORDER BY seq").all(ledgerId) as any[]).map((r) => this.row(r));
+  }
+
+  recentEvents(ledgerId: string, limit: number): StoredEvent[] {
+    return (this.db.query("SELECT * FROM events WHERE ledger = ? ORDER BY seq DESC LIMIT ?").all(ledgerId, limit) as any[]).map(
+      (r) => this.row(r),
+    );
+  }
+
+  eventsSince(ledgers: string[], since: number, limit = 500): StoredEvent[] {
+    if (!ledgers.length) return [];
+    const marks = ledgers.map(() => "?").join(",");
+    return (
+      this.db
+        .query(`SELECT * FROM events WHERE seq > ? AND ledger IN (${marks}) ORDER BY seq LIMIT ?`)
+        .all(since, ...ledgers, limit) as any[]
+    ).map((r) => this.row(r));
+  }
+
+  lastSeq(): number {
+    return ((this.db.query("SELECT MAX(seq) AS s FROM events").get() as any)?.s as number) ?? 0;
+  }
+
+  ledgersOf(userId: string): LedgerState[] {
+    return [...this.ledgers.values()].filter((l) => isActiveMember(l, userId));
+  }
+
+  // ---- photos ------------------------------------------------------------------------------
+
+  photoPath(id: string): string {
+    return join(this.dataDir, "photos", id + ".jpg");
+  }
+
+  photo(id: string): { id: string; ledger: string } | null {
+    return (this.db.query("SELECT id, ledger FROM photos WHERE id = ?").get(id) as any) ?? null;
+  }
+
+  addPhoto(id: string, ledger: string, userId: string, size: number) {
+    this.db.query("INSERT INTO photos (id, ledger, user_id, size, created_at) VALUES (?, ?, ?, ?, ?)").run(id, ledger, userId, size, now());
+  }
+
+  // ---- settings ----------------------------------------------------------------------------
+
+  setting(key: string): string | null {
+    return ((this.db.query("SELECT value FROM settings WHERE key = ?").get(key) as any)?.value as string) ?? null;
+  }
+
+  setSetting(key: string, value: string) {
+    this.db.query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  // ---- backups -----------------------------------------------------------------------------
+
+  /** Writes a consistent copy of the database to backups/ and keeps the newest `keep`. */
+  backup(date: string, keep = 14): string {
+    const dir = join(this.dataDir, "backups");
+    const file = join(dir, `splititer-${date}.sqlite`);
+    try {
+      unlinkSync(file);
+    } catch {}
+    this.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    const old = readdirSync(dir)
+      .filter((f) => /^splititer-\d{4}-\d{2}-\d{2}\.sqlite$/.test(f))
+      .sort()
+      .reverse()
+      .slice(keep);
+    for (const f of old) unlinkSync(join(dir, f));
+    return file;
+  }
+}
