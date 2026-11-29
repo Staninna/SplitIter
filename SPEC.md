@@ -62,7 +62,8 @@ never do money math.
   version; the entry page shows every version and who made it.
 - Deleting appends `entry.voided`; `entry.restored` undoes it.
 - Each event has a client-made UUID. Posting the same event twice returns the first result, so the
-  Android offline queue can retry freely.
+  Android offline queue can retry freely. An event ID already used in another ledger is refused
+  with 409.
 
 ### Entry kinds
 
@@ -74,7 +75,9 @@ never do money math.
 | `payment` | a settle-up payment, marked by hand | as `transfer` |
 
 A positive balance means the group owes you. Transfers and payments have one payer and one
-receiver.
+receiver. They use split mode `exact` with one part equal to the full amount. A transfer or payment
+without a title gets a generated one in the reader's language (`title`; `raw_title` is the stored
+one).
 
 ### Splits
 
@@ -190,7 +193,9 @@ means the queue can't succeed by retrying: the app shows it as failed and lets t
 
 ## JSON API
 
-All under `/api`, all except pairing need a device token.
+All under `/api`, all except pairing need a device token. Rate-limited endpoints (pair, login,
+reset, password change, self invite) answer 429 `rate_limited`. Text in responses follows the
+profile `locale`; when none is set, the server falls back to `Accept-Language`, then English.
 
 | Method and path | Returns |
 |---|---|
@@ -199,19 +204,19 @@ All under `/api`, all except pairing need a device token.
 | `POST /api/reset` `{token, password, device_name}` | `{token, user}`; 400 `invalid_reset` |
 | `GET /api/me` / `PATCH /api/me` `{name?, iban?, locale?}` | `{id, name, email, has_password, iban, locale, admin}` |
 | `POST /api/me/password` `{current?, new}` | the user; 403 `wrong_password` |
-| `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices |
+| `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices: `[{id, user_id, name, created_at, last_seen_at, revoked_at, accent, current}]`; `current` marks the calling device |
 | `POST /api/me/invite` | `{url}` pairing link for another own device |
 | `GET /api/users` | `[{id, name}]` active users, to add to ledgers |
-| `GET /api/ledgers` | `[{id, kind, name, currency, archived, balance, seq, members, updated_at}]` (balance is mine) |
+| `GET /api/ledgers` | `[{id, kind, name, currency, archived, balance, seq, members, updated_at}]` (balance is mine; `members` is the count of members who have not left; for direct ledgers `name` is the other person's name) |
 | `GET /api/ledgers/{id}` | full state, see below |
-| `POST /api/ledgers/{id}/events` | `{seq, duplicate}` |
-| `GET /api/ledgers/{id}/entries/{entryId}` | `{versions: [...], voided}` with author and time per version |
-| `GET /api/ledgers/{id}/stats?from&to` | `{currency, total, by_category, by_member, by_month}` |
+| `POST /api/ledgers/{id}/events` | `{seq, duplicate}`; 201 when new, 200 for a duplicate, 409 `exists` when the event ID belongs to another ledger |
+| `GET /api/ledgers/{id}/entries/{entryId}` | `{id, voided, versions: [...]}`; each version is the entry fields plus `version`, `by` (name), `at` and `converted`, with no `id` or `author` |
+| `GET /api/ledgers/{id}/stats?from&to` | `{currency, total, by_category: [{category, name, emoji, amount}], by_member: [{member, name, paid, share}], by_month: [{month, amount}]}`; spending without a category has the key `"none"` |
 | `GET /api/ledgers/{id}/export.csv`, `.../export.json` | current entries as CSV; raw event log as JSON |
-| `GET /api/people` | `[{key, name, totals: [{currency, amount}]}]`, positive means they owe me |
-| `GET /api/changes?since={seq}` | `{seq, items: [{seq, ledger, ledger_name, type, author, title, amount, currency}]}`: others' events in my ledgers, for notifications |
+| `GET /api/people` | `[{key, name, user, totals: [{currency, amount}]}]` (`user` is null for guests), positive means they owe me |
+| `GET /api/changes?since={seq}` | `{seq, items: [{seq, ledger, ledger_name, type, author, title, amount, currency}]}`: others' events in my ledgers, for notifications. With nothing new, `seq` is the global last seq (at least `since`) |
 | `GET /api/rates?from&to&date` | `{rate, date, source}` or 404 |
-| `PUT /api/photos/{uuid}?ledger={id}` (image/jpeg) | 201 |
+| `PUT /api/photos/{uuid}?ledger={id}` (image/jpeg) | `{id}`; 201 when new, 200 when it already exists in that ledger; the ID must match `[A-Za-z0-9_-]{8,64}` (400 otherwise); 409 when taken by another ledger |
 | `GET /api/photos/{uuid}` | the JPEG |
 | `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | Web Push (website only) |
 | `GET /api/stream` | SSE, `event: ledger`, `data: {ledger, seq}` |
@@ -221,21 +226,23 @@ Ledger state (`GET /api/ledgers/{id}`):
 
 ```json
 {
-  "id": "…", "kind": "group", "name": "Ski trip", "currency": "EUR", "archived": false, "seq": 42,
+  "id": "…", "kind": "group", "name": "Ski trip", "raw_name": "Ski trip", "currency": "EUR", "archived": false, "seq": 42,
   "me": "m1",
   "members": [{"id": "m1", "name": "Stan", "user": "u1", "guest": false, "left": false, "balance": 1250, "iban": "NL…"}],
-  "entries": [{"id": "…", "version": 2, "...Entry": "…", "converted": 4500,
+  "entries": [{"id": "…", "version": 2, "...Entry": "…", "raw_title": "Dinner", "converted": 4500,
                "effects": [{"member": "m1", "amount": 2250}], "voided": false,
                "created_by": "Stan", "created_at": "…", "updated_by": "Anna", "updated_at": "…"}],
   "settle": [{"from": "m2", "to": "m1", "amount": 1250}],
   "rules": [{"id": "…", "mode": "confirm", "every": "month", "interval": 1, "start": "…", "end": null,
              "template": {}, "stopped": false, "next": "2026-12-01"}],
-  "due": [{"rule": "…", "occurrence": "2026-12-01", "title": "Rent", "amount": 120000}],
+  "due": [{"rule": "…", "occurrence": "2026-12-01", "title": "Rent", "amount": 120000, "currency": "EUR"}],
   "categories": [{"id": "groceries", "name": "Groceries", "emoji": "🛒", "builtin": true}],
   "activity": [{"seq": 42, "at": "…", "author": "Anna", "type": "entry.revised", "text": "Anna changed Dinner"}]
 }
 ```
 
+`name` is the display name (for direct ledgers, the other person) and `raw_name` the stored one.
+`title` is generated for untitled transfers and payments, `raw_title` is the stored title.
 Entries sort by date, newest first. `activity` holds the newest 200 events, `text` in the
 requesting user's locale.
 
