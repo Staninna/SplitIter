@@ -44,10 +44,43 @@ data class Device(
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("last_seen_at") val lastSeenAt: String? = null,
     val current: Boolean = false,
+    /** Six lower-case hex digits, or null for the default colour. */
+    val accent: String? = null,
 )
 
 @Serializable
 data class InviteLink(val url: String)
+
+@Serializable
+data class ResetRequest(val token: String, val password: String, @SerialName("device_name") val deviceName: String)
+
+/** A user as `GET /api/admin/users` shows them to an admin. */
+@Serializable
+data class AdminUser(
+    val id: String,
+    val name: String = "",
+    val email: String? = null,
+    @SerialName("has_password") val hasPassword: Boolean = false,
+    val admin: Boolean = false,
+    val disabled: Boolean = false,
+    val devices: List<Device> = emptyList(),
+)
+
+@Serializable
+data class CreatedUser(val user: Me, @SerialName("invite_url") val inviteUrl: String)
+
+@Serializable
+data class AdminLink(@SerialName("invite_url") val inviteUrl: String? = null, @SerialName("reset_url") val resetUrl: String? = null)
+
+@Serializable
+data class AccentResponse(val accent: String? = null)
+
+/**
+ * The colour scheme the server made for an accent (`GET /api/theme/{hex}`): every Material colour
+ * role by name, as "#rrggbb", for light and dark, money colours included.
+ */
+@Serializable
+data class AccentTheme(val accent: String, val light: Map<String, String> = emptyMap(), val dark: Map<String, String> = emptyMap())
 
 @Serializable
 data class UserRef(val id: String, val name: String = "")

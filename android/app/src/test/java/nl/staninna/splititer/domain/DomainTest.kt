@@ -26,6 +26,13 @@ class InviteTest {
     }
 
     @Test
+    fun readsAResetLink() {
+        assertEquals(Invite("https://splititer.stn.gg", "r3set", reset = true), parseInvite("Here: https://splititer.stn.gg/reset/r3set"))
+        assertEquals(false, parseInvite("https://splititer.stn.gg/invite/tok")?.reset)
+        assertNull(parseInvite("https://splititer.stn.gg/reset/"))
+    }
+
+    @Test
     fun refusesOtherLinks() {
         assertNull(parseInvite(""))
         assertNull(parseInvite("splititer.stn.gg/invite/tok"))

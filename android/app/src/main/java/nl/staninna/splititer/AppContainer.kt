@@ -22,6 +22,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import nl.staninna.splititer.data.AccentTheme
+import nl.staninna.splititer.data.AdminUser
 import nl.staninna.splititer.data.Api
 import nl.staninna.splititer.data.ApiJson
 import nl.staninna.splititer.data.AppDb
@@ -52,6 +54,8 @@ import okhttp3.OkHttpClient
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+
+private const val ACCENT_KEY = "accent"
 
 sealed interface Pairing {
     data object Loading : Pairing
@@ -107,6 +111,14 @@ class AppContainer(val context: Context) {
     val people: Flow<List<Person>?> = cached("people", ListSerializer(Person.serializer()))
     val me: Flow<Me?> = cached("me", Me.serializer())
     val users: Flow<List<UserRef>?> = cached("users", ListSerializer(UserRef.serializer()))
+    /** Every account, for the admin screen; only an admin's phone ever fills it. */
+    val adminUsers: Flow<List<AdminUser>?> = cached("admin:users", ListSerializer(AdminUser.serializer()))
+
+    /**
+     * This device's accent scheme as the server made it, kept here so the app themes itself
+     * offline. Null is the default colour.
+     */
+    val accentTheme: Flow<AccentTheme?> = cached(ACCENT_KEY, AccentTheme.serializer())
     private fun cachedLedger(id: String): Flow<LedgerState?> = cached("ledger:$id", LedgerState.serializer())
 
     /**
@@ -174,6 +186,23 @@ class AppContainer(val context: Context) {
 
     suspend fun refreshUsers(): Result<Unit> = online { store("users", it.usersRaw()) }
 
+    suspend fun refreshAdminUsers(): Result<Unit> = online { store("admin:users", it.adminUsersRaw()) }
+
+    /** Saves [accent] (six hex digits, null for the default) on the server, then themes the app with it. */
+    suspend fun setAccent(accent: String?): Result<Unit> = online { api -> useAccent(api, api.setAccent(accent)) }
+
+    /** Follows the accent the server has for this device, when it differs from the one cached here. */
+    suspend fun syncAccent(accent: String?): Result<Unit> {
+        val cachedAccent = db.cache().get(ACCENT_KEY)?.let { runCatching { ApiJson.decodeFromString(AccentTheme.serializer(), it.json) }.getOrNull() }?.accent
+        if (cachedAccent == accent) return Result.success(Unit)
+        return online { api -> useAccent(api, accent) }
+    }
+
+    private suspend fun useAccent(api: Api, accent: String?) {
+        if (accent == null) db.cache().remove(ACCENT_KEY)
+        else store(ACCENT_KEY, ApiJson.encodeToString(AccentTheme.serializer(), api.theme(accent)))
+    }
+
     suspend fun refreshLedger(id: String): Result<Unit> = online { store("ledger:$id", it.ledgerRaw(id)) }
 
     suspend fun refreshEntryHistory(ledgerId: String, entryId: String): Result<Unit> =
@@ -219,6 +248,11 @@ class AppContainer(val context: Context) {
 
     suspend fun login(baseUrl: String, email: String, password: String, deviceName: String) {
         start(baseUrl, Api(baseUrl, null, http).login(email, password, deviceName))
+    }
+
+    /** Redeems a reset link: sets the new password and signs this phone in. */
+    suspend fun reset(invite: Invite, password: String, deviceName: String) {
+        start(invite.baseUrl, Api(invite.baseUrl, null, http).reset(invite.token, password, deviceName))
     }
 
     private suspend fun start(baseUrl: String, response: PairResponse) {

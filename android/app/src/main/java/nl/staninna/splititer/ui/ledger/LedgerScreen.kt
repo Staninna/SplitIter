@@ -2,16 +2,26 @@ package nl.staninna.splititer.ui.ledger
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -20,12 +30,14 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -42,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,6 +75,7 @@ import nl.staninna.splititer.ui.components.Notice
 import nl.staninna.splititer.ui.components.TextInputDialog
 import nl.staninna.splititer.ui.components.userMessage
 import java.io.File
+import java.util.UUID
 
 /** What the tabs can do to the ledger. Every write goes into the queue. */
 class LedgerActions(
@@ -117,6 +131,7 @@ fun LedgerScreen(
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var archiving by remember { mutableStateOf(false) }
+    var categories by remember { mutableStateOf(false) }
 
     val actions = remember(ledgerId) {
         LedgerActions(container, ledgerId, onEditEntry, onOpenEntry, onNewRule, onEditRule) { msg ->
@@ -162,6 +177,14 @@ fun LedgerScreen(
                                     renaming = true
                                 })
                             }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.categories)) },
+                                onClick = {
+                                    menu = false
+                                    categories = true
+                                },
+                                modifier = Modifier.testTag("ledger_categories"),
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(if (readOnly) R.string.unarchive else R.string.archive)) },
                                 onClick = {
@@ -241,6 +264,14 @@ fun LedgerScreen(
             },
         )
     }
+    if (categories && s != null) {
+        CategoriesDialog(
+            state = s,
+            readOnly = readOnly,
+            onDismiss = { categories = false },
+            onAdd = { name, emoji -> actions.post(Events.CATEGORY_ADDED, Events.categoryAdded(UUID.randomUUID().toString(), name, emoji)) },
+        )
+    }
     if (archiving) {
         ConfirmDialog(
             title = stringResource(R.string.archive_title),
@@ -250,6 +281,63 @@ fun LedgerScreen(
             onConfirm = { actions.post(Events.LEDGER_ARCHIVED, Events.empty()) },
         )
     }
+}
+
+/** The ledger's categories, built in and its own, and a way to add one. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CategoriesDialog(state: LedgerState, readOnly: Boolean, onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var emoji by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.categories)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.categories.forEach { c ->
+                        AssistChip(onClick = {}, label = { Text("${c.emoji} ${c.name}") })
+                    }
+                }
+                if (!readOnly) {
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = emoji,
+                            onValueChange = { emoji = it.take(16) },
+                            label = { Text(stringResource(R.string.category_emoji)) },
+                            placeholder = { Text("🏷️") },
+                            singleLine = true,
+                            modifier = Modifier.width(88.dp).testTag("category_new_emoji"),
+                        )
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it.take(40) },
+                            label = { Text(stringResource(R.string.category_name)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            modifier = Modifier.weight(1f).testTag("category_new_name"),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (readOnly) {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+            } else {
+                TextButton(
+                    onClick = {
+                        onAdd(name.trim(), emoji.trim().ifBlank { "🏷️" })
+                        name = ""
+                        emoji = ""
+                    },
+                    enabled = name.isNotBlank(),
+                    modifier = Modifier.testTag("category_new_add"),
+                ) { Text(stringResource(R.string.add)) }
+            }
+        },
+        dismissButton = { if (!readOnly) TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
 }
 
 /** Downloads the export and hands it to the share sheet. Returns an error to show, or null. */

@@ -46,6 +46,7 @@ import nl.staninna.splititer.data.LedgerState
 import nl.staninna.splititer.data.Stats
 import nl.staninna.splititer.domain.Money
 import nl.staninna.splititer.ui.components.ConnectedChoice
+import nl.staninna.splititer.ui.components.DateField
 import nl.staninna.splititer.ui.components.EmptyState
 import nl.staninna.splititer.ui.components.Notice
 import nl.staninna.splititer.ui.components.SectionTitle
@@ -60,17 +61,22 @@ import java.time.format.TextStyle
 fun StatsTab(state: LedgerState, container: AppContainer) {
     val context = LocalContext.current
     var range by rememberSaveable { mutableStateOf("all") }
-    val flow = remember(state.id, range) { container.stats(state.id, range) }
+    // The website's free date range; either end may stay open.
+    var customFrom by rememberSaveable { mutableStateOf<String?>(null) }
+    var customTo by rememberSaveable { mutableStateOf<String?>(null) }
+    val cacheKey = if (range == "custom") "custom:${customFrom.orEmpty()}:${customTo.orEmpty()}" else range
+    val flow = remember(state.id, cacheKey) { container.stats(state.id, cacheKey) }
     val stats by flow.collectAsStateWithLifecycle(null)
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.id, range, state.seq) {
+    LaunchedEffect(state.id, cacheKey, state.seq) {
         val today = LocalDate.now()
         val (from, to) = when (range) {
             "month" -> today.withDayOfMonth(1).toString() to null
             "year" -> today.withDayOfYear(1).toString() to null
+            "custom" -> customFrom to customTo
             else -> null to null
         }
-        error = container.refreshStats(state.id, range, from, to).exceptionOrNull()?.userMessage(context)
+        error = container.refreshStats(state.id, cacheKey, from, to).exceptionOrNull()?.userMessage(context)
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
@@ -80,12 +86,21 @@ fun StatsTab(state: LedgerState, container: AppContainer) {
                     "all" to stringResource(R.string.stats_all),
                     "year" to stringResource(R.string.stats_year),
                     "month" to stringResource(R.string.stats_month),
+                    "custom" to stringResource(R.string.stats_custom),
                 ),
                 selected = range,
                 onSelect = { range = it },
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 tagPrefix = "stats_range",
             )
+        }
+        if (range == "custom") {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DateField(customFrom, { customFrom = it }, stringResource(R.string.stats_from), Modifier.weight(1f), clearable = true)
+                    DateField(customTo, { customTo = it }, stringResource(R.string.stats_to), Modifier.weight(1f), clearable = true)
+                }
+            }
         }
         error?.let { item { Notice(Icons.Outlined.CloudOff, it) } }
         val s = stats

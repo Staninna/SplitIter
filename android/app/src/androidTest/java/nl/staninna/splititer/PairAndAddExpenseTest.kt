@@ -183,4 +183,29 @@ class PairAndAddExpenseTest {
         val me = ledger["members"]!!.jsonArray.first { it.jsonObject["user"]!!.jsonPrimitive.content == "u1" }.jsonObject["id"]
         assertEquals(me, entry["payers"]!!.jsonArray.single().jsonObject["member"])
     }
+
+    @Test
+    fun addsACategoryFromTheLedgerMenu() {
+        val link = server.url("/invite/test-token").toString().replace("localhost", "127.0.0.1")
+        compose.waitUntilExactlyOneExists(hasTestTag("pair_link"), 10_000)
+        compose.onNodeWithTag("pair_link").performTextInput(link)
+        compose.onNodeWithTag("pair_button").performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("new_ledger"), 15_000)
+        compose.onNodeWithTag("new_ledger").performClick()
+        compose.onNodeWithTag("ledger_name").performTextInput("Pets")
+        compose.onNodeWithTag("create_ledger").performClick()
+
+        compose.waitUntilExactlyOneExists(hasTestTag("ledger_menu"), 15_000)
+        compose.onNodeWithTag("ledger_menu").performClick()
+        compose.onNodeWithTag("ledger_categories").performClick()
+        compose.waitUntilExactlyOneExists(hasTestTag("category_new_name"), 5_000)
+        compose.onNodeWithTag("category_new_emoji").performTextInput("🐶")
+        compose.onNodeWithTag("category_new_name").performTextInput("Dog food")
+        compose.onNodeWithTag("category_new_add").performClick()
+
+        compose.waitUntil(30_000) { events.any { it["type"]!!.jsonPrimitive.content == "category.added" } }
+        val data = events.first { it["type"]!!.jsonPrimitive.content == "category.added" }["data"]!!.jsonObject
+        assertEquals("Dog food", data["name"]!!.jsonPrimitive.content)
+        assertEquals("🐶", data["emoji"]!!.jsonPrimitive.content)
+    }
 }

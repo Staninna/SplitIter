@@ -1,7 +1,10 @@
 package nl.staninna.splititer.data
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -90,5 +93,75 @@ class ApiTest {
         val login = server.takeRequest()
         assertEquals("/api/login", login.url.encodedPath)
         assertNull(login.headers["Authorization"])
+    }
+
+    @Test
+    fun setsTheAccentAndReadsItsPalette() = runTest {
+        server.enqueue(MockResponse.Builder().code(200).body("""{"accent": "1e88e5"}""").build())
+        server.enqueue(MockResponse.Builder().code(200).body("""{"accent": null}""").build())
+        server.enqueue(
+            MockResponse.Builder().code(200)
+                .body("""{"accent": "1e88e5", "light": {"primary": "#0061a4"}, "dark": {"primary": "#9ecaff"}, "extra": 1}""").build(),
+        )
+        assertEquals("1e88e5", api.setAccent("1e88e5"))
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/api/me/accent", put.url.encodedPath)
+        assertEquals("""{"accent":"1e88e5"}""", put.body?.utf8())
+        assertNull(api.setAccent(null))
+        assertEquals("""{"accent":null}""", server.takeRequest().body?.utf8())
+        val theme = api.theme("1e88e5")
+        assertEquals("/api/theme/1e88e5", server.takeRequest().url.encodedPath)
+        assertEquals("#0061a4", theme.light["primary"])
+        assertEquals("#9ecaff", theme.dark["primary"])
+    }
+
+    @Test
+    fun adminCalls() = runTest {
+        server.enqueue(
+            MockResponse.Builder().code(201)
+                .body("""{"user": {"id": "u9", "name": "Dana", "admin": false}, "invite_url": "https://s.test/invite/abc"}""").build(),
+        )
+        server.enqueue(MockResponse.Builder().code(200).body("""{"reset_url": "https://s.test/reset/xyz"}""").build())
+        server.enqueue(MockResponse.Builder().code(200).body("""{"invite_url": "https://s.test/invite/def"}""").build())
+        server.enqueue(MockResponse.Builder().code(200).body("""{"id": "u9"}""").build())
+        server.enqueue(MockResponse.Builder().code(200).body("""{"ok": true}""").build())
+
+        val made = api.createUser("Dana", null, admin = false)
+        assertEquals("https://s.test/invite/abc", made.inviteUrl)
+        // No email field at all when there is none.
+        assertEquals("""{"name":"Dana","admin":false}""", server.takeRequest().body?.utf8())
+        assertEquals("https://s.test/reset/xyz", api.userReset("u9"))
+        assertEquals("/api/admin/users/u9/reset", server.takeRequest().url.encodedPath)
+        assertEquals("https://s.test/invite/def", api.userInvite("u9"))
+        assertEquals("/api/admin/users/u9/invite", server.takeRequest().url.encodedPath)
+        api.updateUser("u9", buildJsonObject { put("disabled", JsonPrimitive(true)) })
+        val update = server.takeRequest()
+        assertEquals("POST", update.method)
+        assertEquals("""{"disabled":true}""", update.body?.utf8())
+        api.adminRevokeDevice("d1")
+        val revoke = server.takeRequest()
+        assertEquals("DELETE", revoke.method)
+        assertEquals("/api/admin/devices/d1", revoke.url.encodedPath)
+    }
+
+    @Test
+    fun readsTheAdminUserList() {
+        val json = """[{"id": "u1", "name": "Stan", "email": "s@x.nl", "admin": true, "disabled": false,
+            "devices": [{"id": "d1", "user_id": "u1", "name": "Pixel", "created_at": "2026-11-01T10:00:00Z", "accent": "1e88e5"}]}]"""
+        val users = ApiJson.decodeFromString(ListSerializer(AdminUser.serializer()), json)
+        assertEquals("Pixel", users.single().devices.single().name)
+        assertEquals("1e88e5", users.single().devices.single().accent)
+        assertTrue(users.single().admin)
+    }
+
+    @Test
+    fun redeemsAResetLink() = runTest {
+        server.enqueue(MockResponse.Builder().code(200).body("""{"token": "t2", "user": {"id": "u1", "name": "Pia"}}""").build())
+        val anonymous = Api(server.url("/").toString(), null, OkHttpClient())
+        assertEquals("t2", anonymous.reset("tok", "new-password", "Pixel").token)
+        val request = server.takeRequest()
+        assertEquals("/api/reset", request.url.encodedPath)
+        assertEquals("""{"token":"tok","password":"new-password","device_name":"Pixel"}""", request.body?.utf8())
     }
 }

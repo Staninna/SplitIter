@@ -52,6 +52,9 @@ interface CacheDao {
     @Upsert
     suspend fun put(row: CacheRow)
 
+    @Query("DELETE FROM cache WHERE cache_key = :key")
+    suspend fun remove(key: String)
+
     @Query("DELETE FROM cache")
     suspend fun clear()
 }

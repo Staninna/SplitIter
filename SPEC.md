@@ -283,7 +283,14 @@ Open tabs refresh over SSE. Web Push (VAPID keys made on first start) notifies w
   online; they show as "not synced yet" and don't count in balances until the server has them.
 - A WorkManager job polls `/api/changes` about hourly and on connectivity, and posts
   notifications for other people's changes.
-- Screens mirror the website. Admin tools stay on the website.
+- Screens mirror the website, admin tools included. The admin screen shows only for admins; it
+  creates users, edits name, email, admin and disabled, revokes devices, and makes pairing and
+  reset links that the admin hands on through the share sheet or the clipboard.
+- The accent colour works as on the website, per device: the app sets it with `PUT /api/me/accent`,
+  fetches the scheme from `GET /api/theme/{hex}` and keeps it in Room, so the app themes itself
+  offline and needs no colour library.
+- Reset links (`/reset/…`) open in the app like pairing links: the person picks a new password and
+  the phone signs in through `POST /api/reset`.
 - Backup-ready for Seedvault: everything goes in except the photo cache.
 
 ## Languages

@@ -202,7 +202,8 @@ fun MembersTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
                         }
                         val canRename = m.guest && !m.left
                         val canLink = m.guest && !m.left
-                        val canLeave = isGroup && !m.left && (isMe || m.guest)
+                        // As on the website, any member of a group can be taken out once their balance is zero.
+                        val canLeave = isGroup && !m.left
                         val canRejoin = m.left
                         if (!readOnly && (canRename || canLink || canLeave || canRejoin)) {
                             Box {

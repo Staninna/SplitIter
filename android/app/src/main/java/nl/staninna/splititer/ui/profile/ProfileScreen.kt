@@ -1,9 +1,15 @@
 package nl.staninna.splititer.ui.profile
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -13,9 +19,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -39,9 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -50,6 +53,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonNull
@@ -65,14 +71,12 @@ import nl.staninna.splititer.data.Session
 import nl.staninna.splititer.domain.prettyIban
 import nl.staninna.splititer.ui.components.ConfirmDialog
 import nl.staninna.splititer.ui.components.ConnectedChoice
-import nl.staninna.splititer.ui.components.QrCode
+import nl.staninna.splititer.ui.components.LinkDialog
 import nl.staninna.splititer.ui.components.SectionTitle
-import nl.staninna.splititer.ui.components.clipEntry
 import nl.staninna.splititer.ui.components.formatDateTime
-import nl.staninna.splititer.ui.components.shareText
 import nl.staninna.splititer.ui.components.userMessage
 
-/** Name, IBAN, language, password, devices and pairing another device. Needs the server. */
+/** Name, IBAN, language, colour, notifications, password, devices and pairing another device. Needs the server. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit) {
@@ -91,7 +95,13 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
 
     fun loadDevices() {
         scope.launch {
-            container.online { it.devices() }.onSuccess { devices = it }.onFailure { say(it.userMessage(context)) }
+            container.online { it.devices() }
+                .onSuccess { list ->
+                    devices = list
+                    // The server holds this phone's accent; follow it when the cached one is stale.
+                    list.firstOrNull { it.current }?.let { container.syncAccent(it.accent) }
+                }
+                .onFailure { say(it.userMessage(context)) }
         }
     }
     LaunchedEffect(Unit) {
@@ -133,6 +143,10 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 tagPrefix = "language",
             )
+
+            AccentSection(container, ::say)
+
+            NotificationSection()
 
             me?.let { PasswordSection(container, it, ::say) }
 
@@ -183,7 +197,15 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
         )
     }
 
-    inviteUrl?.let { url -> InviteDialog(url, onDismiss = { inviteUrl = null }, onCopied = { say(resources.getString(R.string.link_copied)) }) }
+    inviteUrl?.let { url ->
+        LinkDialog(
+            title = stringResource(R.string.pair_other_device),
+            explain = stringResource(R.string.pair_other_explain),
+            url = url,
+            onDismiss = { inviteUrl = null },
+            onCopied = { say(resources.getString(R.string.link_copied)) },
+        )
+    }
 }
 
 @Composable
@@ -260,6 +282,16 @@ private fun PasswordSection(container: AppContainer, me: Me, say: (String) -> Un
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     SectionTitle(stringResource(R.string.password))
+    if (me.email == null) {
+        // Signing in with a password needs an email; only an admin can add one.
+        Text(
+            stringResource(R.string.password_needs_email),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        return
+    }
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             stringResource(if (me.hasPassword) R.string.password_change_explain else R.string.password_set_explain),
@@ -324,37 +356,41 @@ private fun PasswordSection(container: AppContainer, me: Me, say: (String) -> Un
     }
 }
 
+/** Whether Android shows SplitIter's notifications, and a way to the system switch for them. */
 @Composable
-private fun InviteDialog(url: String, onDismiss: () -> Unit, onCopied: () -> Unit) {
+private fun NotificationSection() {
     val context = LocalContext.current
-    val resources = LocalResources.current
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.pair_other_device)) },
-        text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                QrCode(url, 240.dp)
-                Text(stringResource(R.string.pair_other_explain), Modifier.padding(top = 12.dp))
-                Text(url, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            clipboard.setClipEntry(clipEntry(url))
-                            onCopied()
-                        }
-                    }) {
-                        Icon(Icons.Outlined.ContentCopy, null)
-                        Text(stringResource(R.string.copy), Modifier.padding(start = 8.dp))
-                    }
-                    OutlinedButton(onClick = { shareText(context, url) }) {
-                        Icon(Icons.Outlined.Share, null)
-                        Text(stringResource(R.string.share), Modifier.padding(start = 8.dp))
-                    }
-                }
-            }
+    var enabled by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    // Back from the system settings: read the switch again.
+    LifecycleResumeEffect(Unit) {
+        enabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        onPauseOrDispose {}
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        enabled = granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+        if (!granted) openNotificationSettings(context)
+    }
+    SectionTitle(stringResource(R.string.notifications))
+    ListItem(
+        leadingContent = { Icon(if (enabled) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, null) },
+        headlineContent = { Text(stringResource(R.string.notification_channel)) },
+        supportingContent = { Text(stringResource(if (enabled) R.string.notifications_on else R.string.notifications_off)) },
+        trailingContent = {
+            FilledTonalButton(
+                onClick = {
+                    val needsAsk = Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    if (needsAsk) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else openNotificationSettings(context)
+                },
+                modifier = Modifier.testTag("notification_settings"),
+            ) { Text(stringResource(if (enabled) R.string.notifications_settings else R.string.notifications_turn_on)) }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
     )
+}
+
+private fun openNotificationSettings(context: android.content.Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
 }

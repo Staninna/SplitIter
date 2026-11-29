@@ -76,6 +76,8 @@ fun WelcomeScreen(container: AppContainer, invite: String?, onInviteUsed: () -> 
     var server by rememberSaveable { mutableStateOf(DEFAULT_SERVER) }
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
+    var newPassword by rememberSaveable { mutableStateOf("") }
+    val resetLink = mode == "link" && parseInvite(link)?.reset == true
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -96,6 +98,8 @@ fun WelcomeScreen(container: AppContainer, invite: String?, onInviteUsed: () -> 
             } catch (e: HttpError) {
                 error = when {
                     e.code == "invalid_invite" -> resources.getString(R.string.pair_used_link)
+                    e.code == "invalid_reset" -> resources.getString(R.string.reset_used_link)
+                    resetLink && e.status == 422 -> resources.getString(R.string.password_too_short)
                     e.code == "invalid_login" || (mode == "email" && e.status == 401) -> resources.getString(R.string.login_invalid)
                     e.status == 429 -> resources.getString(R.string.login_rate_limited)
                     else -> e.userMessage(context)
@@ -116,7 +120,15 @@ fun WelcomeScreen(container: AppContainer, invite: String?, onInviteUsed: () -> 
             error = resources.getString(R.string.pair_invalid_link)
             return
         }
-        run { container.pair(parsed, deviceName()) }
+        if (parsed.reset) {
+            if (newPassword.length < 8) {
+                error = resources.getString(R.string.password_too_short)
+                return
+            }
+            run { container.reset(parsed, newPassword, deviceName()) }
+        } else {
+            run { container.pair(parsed, deviceName()) }
+        }
     }
 
     fun login() {
@@ -171,13 +183,33 @@ fun WelcomeScreen(container: AppContainer, invite: String?, onInviteUsed: () -> 
                     label = { Text(stringResource(R.string.pair_link_label)) },
                     placeholder = { Text("$DEFAULT_SERVER/invite/…") },
                     leadingIcon = { Icon(Icons.Outlined.Link, null) },
-                    isError = error != null,
-                    supportingText = error?.let { { Text(it) } },
+                    isError = error != null && !resetLink,
+                    supportingText = error?.takeIf { !resetLink }?.let { { Text(it) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { pair() }),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("pair_link"),
                 )
+                if (resetLink) {
+                    // A reset link from an admin: choose a password, then this phone signs in.
+                    Text(stringResource(R.string.reset_explain), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    OutlinedTextField(
+                        value = newPassword,
+                        onValueChange = {
+                            newPassword = it
+                            error = null
+                        },
+                        label = { Text(stringResource(R.string.password_new)) },
+                        leadingIcon = { Icon(Icons.Outlined.Lock, null) },
+                        isError = error != null,
+                        supportingText = { Text(error ?: stringResource(R.string.password_rule)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { pair() }),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("reset_password"),
+                    )
+                }
             } else {
                 OutlinedTextField(
                     value = server,
@@ -222,8 +254,12 @@ fun WelcomeScreen(container: AppContainer, invite: String?, onInviteUsed: () -> 
             if (busy) {
                 LoadingIndicator()
             } else if (mode == "link") {
-                Button(onClick = ::pair, enabled = link.isNotBlank(), modifier = Modifier.fillMaxWidth().testTag("pair_button")) {
-                    Text(stringResource(R.string.pair_button))
+                Button(
+                    onClick = ::pair,
+                    enabled = link.isNotBlank() && (!resetLink || newPassword.isNotEmpty()),
+                    modifier = Modifier.fillMaxWidth().testTag("pair_button"),
+                ) {
+                    Text(stringResource(if (resetLink) R.string.reset_button else R.string.pair_button))
                 }
             } else {
                 Button(

@@ -20,6 +20,8 @@ import nl.staninna.splititer.AppContainer
 import nl.staninna.splititer.R
 import nl.staninna.splititer.data.Session
 import nl.staninna.splititer.domain.parseInvite
+import nl.staninna.splititer.ui.admin.AdminScreen
+import nl.staninna.splititer.ui.admin.AdminUserScreen
 import nl.staninna.splititer.ui.entry.EntryEditorScreen
 import nl.staninna.splititer.ui.entry.EntryHistoryScreen
 import nl.staninna.splititer.ui.home.HomeScreen
@@ -78,6 +80,7 @@ fun SplitIterNavHost(
                 onOpenLedger = { nav.navigate("ledger/$it") },
                 onNewLedger = { nav.navigate("new") },
                 onProfile = { nav.navigate("profile") },
+                onAdmin = { nav.navigate("admin") },
             )
         }
         composable("new") {
@@ -138,6 +141,17 @@ fun SplitIterNavHost(
         }
         composable("profile") {
             ProfileScreen(container = container, session = session, onBack = { nav.popBackStack() })
+        }
+        composable("admin") {
+            AdminScreen(container = container, onBack = { nav.popBackStack() }, onOpenUser = { nav.navigate("admin/$it") })
+        }
+        composable("admin/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+            AdminUserScreen(
+                container = container,
+                userId = entry.arguments?.getString("id").orEmpty(),
+                myId = session.userId,
+                onBack = { nav.popBackStack() },
+            )
         }
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudUpload
@@ -81,6 +82,7 @@ fun HomeScreen(
     onOpenLedger: (String) -> Unit,
     onNewLedger: () -> Unit,
     onProfile: () -> Unit,
+    onAdmin: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -122,6 +124,12 @@ fun HomeScreen(
                 title = { Text(stringResource(R.string.app_name)) },
                 subtitle = { Text(session.name) },
                 actions = {
+                    // Only admins see the way to the accounts; the server refuses everyone else anyway.
+                    if (me?.admin == true) {
+                        IconButton(onClick = onAdmin, modifier = Modifier.testTag("admin")) {
+                            Icon(Icons.Outlined.AdminPanelSettings, stringResource(R.string.admin_title))
+                        }
+                    }
                     IconButton(onClick = onProfile, modifier = Modifier.testTag("profile")) {
                         Icon(Icons.Outlined.AccountCircle, stringResource(R.string.profile))
                     }

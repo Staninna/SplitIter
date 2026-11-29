@@ -4,7 +4,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -94,6 +97,58 @@ class Api(baseUrl: String, private val token: String?, private val http: OkHttpC
     suspend fun invite(): InviteLink {
         val bytes = send(Request.Builder().url(url("me", "invite")).post(ByteArray(0).toRequestBody(JSON)))
         return ApiJson.decodeFromString(InviteLink.serializer(), bytes.decodeToString())
+    }
+
+    /** A reset link's token and the new password; signs this phone in like [pair]. 400 `invalid_reset`. */
+    suspend fun reset(token: String, password: String, deviceName: String): PairResponse {
+        val bytes = send(Request.Builder().url(url("reset")).post(body(ResetRequest.serializer(), ResetRequest(token, password, deviceName))))
+        return ApiJson.decodeFromString(PairResponse.serializer(), bytes.decodeToString())
+    }
+
+    /** Sets this device's accent; null is the default colour. Returns what the server stored. */
+    suspend fun setAccent(accent: String?): String? {
+        val payload = buildJsonObject {
+            put("accent", accent?.let { JsonPrimitive(it) } ?: JsonNull)
+        }
+        val bytes = send(Request.Builder().url(url("me", "accent")).put(body(JsonObject.serializer(), payload)))
+        return ApiJson.decodeFromString(AccentResponse.serializer(), bytes.decodeToString()).accent
+    }
+
+    suspend fun theme(accent: String): AccentTheme = get(url("theme", accent), AccentTheme.serializer())
+
+    // Admin
+
+    suspend fun adminUsersRaw(): String = getText(url("admin", "users"))
+
+    suspend fun createUser(name: String, email: String?, admin: Boolean): CreatedUser {
+        val payload = buildJsonObject {
+            put("name", JsonPrimitive(name))
+            if (!email.isNullOrBlank()) put("email", JsonPrimitive(email))
+            put("admin", JsonPrimitive(admin))
+        }
+        val bytes = send(Request.Builder().url(url("admin", "users")).post(body(JsonObject.serializer(), payload)))
+        return ApiJson.decodeFromString(CreatedUser.serializer(), bytes.decodeToString())
+    }
+
+    /** Only the fields in [patch] change: `name`, `email` (null removes it), `admin`, `disabled`. */
+    suspend fun updateUser(id: String, patch: JsonObject) {
+        send(Request.Builder().url(url("admin", "users", id)).post(body(JsonObject.serializer(), patch)))
+    }
+
+    /** A new single-use pairing link for [id], valid for 7 days. */
+    suspend fun userInvite(id: String): String {
+        val bytes = send(Request.Builder().url(url("admin", "users", id, "invite")).post(ByteArray(0).toRequestBody(JSON)))
+        return ApiJson.decodeFromString(AdminLink.serializer(), bytes.decodeToString()).inviteUrl.orEmpty()
+    }
+
+    /** A new single-use password reset link for [id], valid for 48 hours. */
+    suspend fun userReset(id: String): String {
+        val bytes = send(Request.Builder().url(url("admin", "users", id, "reset")).post(ByteArray(0).toRequestBody(JSON)))
+        return ApiJson.decodeFromString(AdminLink.serializer(), bytes.decodeToString()).resetUrl.orEmpty()
+    }
+
+    suspend fun adminRevokeDevice(id: String) {
+        send(Request.Builder().url(url("admin", "devices", id)).delete())
     }
 
     suspend fun usersRaw(): String = getText(url("users"))
