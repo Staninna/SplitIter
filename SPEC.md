@@ -1,0 +1,275 @@
+# SplitIter spec
+
+SplitIter is a self-hosted tool for keeping track of who paid what among friends, partners,
+housemates and travel buddies, and who owes whom. Think Splitser without the bank: no payment
+integration, no sign-up, no tracking. Money moves outside the app; the app keeps the books.
+
+It runs as one container on a home server at `https://splititer.stn.gg`, with a website and an
+Android app on the same JSON API. Everything is FOSS under AGPL-3.0.
+
+## Parts
+
+| Part | Stack | Where |
+|---|---|---|
+| Server + website | Bun, Hono, `bun:sqlite`, server-rendered JSX + htmx | `server/` |
+| Android app | Kotlin, Jetpack Compose, Material 3 Expressive, Room, OkHttp, WorkManager | `android/` |
+| Design tokens | one seed colour, generated with material-color-utilities | `tools/gen-tokens.ts` writes `server/static/tokens.css` and `android/.../ui/theme/Tokens.kt` |
+| Deploy | Docker image on GHCR, compose stack on the NAS, Cloudflare tunnel | `deploy/` |
+
+Every dependency is FOSS and AGPL-compatible, its licence noted where it is declared.
+
+## Accounts and login
+
+- There is no sign-up and no password. Admins create accounts.
+- The first admin comes from `bun run cli create-admin <name>` inside the container. It prints a
+  pairing link.
+- Creating an account gives a **pairing link** (`/invite/<token>`) and its QR code. The token is
+  random, single-use, stored hashed and valid for 7 days. Opening the link shows a page with a
+  "Use SplitIter on this device" button; only that POST spends the token, so chat link previews
+  can't use it up.
+- Pairing creates a **device** with a long-lived random token (stored hashed). The website keeps it
+  in an HttpOnly, Secure, SameSite=Lax cookie; Android sends it as `Authorization: Bearer`.
+- Users see and revoke their own devices, and can make a pairing link for another device of their
+  own. Admins can disable accounts, revoke devices, make a new pairing link and promote admins.
+- Admins see only the ledgers they are a member of.
+- The pairing and invite endpoints are rate-limited per client IP (`CF-Connecting-IP`).
+- State-changing web requests must carry a same-origin `Origin` header.
+
+## Ledgers
+
+A **ledger** is either a **group** (any number of members, a name) or a **direct** ledger (exactly
+two members, one-on-one lending; it shows the other person's name). Each ledger has one currency.
+
+**Members** are either linked to a user account or **guests** (a name only, they can't log in).
+Others enter expenses for guests. A guest can later be linked to an account and keeps their
+history. A user sees a ledger when they are a linked, non-left member.
+
+Members can leave a group only with a zero balance. They stay in the history.
+
+## The log is the truth
+
+Every ledger is an **append-only event log**. Nothing is updated or deleted, SQLite triggers
+refuse it. Balances, lists and stats are computed by replaying the log on the server. Clients
+never do money math.
+
+- Editing an entry appends `entry.revised` with the full new version. Lists show the latest
+  version; the entry page shows every version and who made it.
+- Deleting appends `entry.voided`; `entry.restored` undoes it.
+- Each event has a client-made UUID. Posting the same event twice returns the first result, so the
+  Android offline queue can retry freely.
+
+### Entry kinds
+
+| Kind | Meaning | Effect on balances |
+|---|---|---|
+| `expense` | payers paid, split among participants | payers `+paid`, participants `-share` |
+| `income` | money came in (deposit back, sold item); "payers" are who received it | receivers `-received`, participants `+share` |
+| `transfer` | one person gave another money, a loan | giver `+amount`, receiver `-amount` |
+| `payment` | a settle-up payment, marked by hand | as `transfer` |
+
+A positive balance means the group owes you. Transfers and payments have one payer and one
+receiver.
+
+### Splits
+
+- `equal`: participants split evenly.
+- `shares`: positive integer weights ("Anna 2, Bob 1").
+- `exact`: amounts per person, summing to the entry amount.
+- Multiple payers: payer amounts sum to the entry amount.
+
+All amounts are integers in the currency's minor units. One function, `allocate(total, weights)`,
+splits any total by weights with the **largest remainder** method: everyone gets the floor of their
+exact share, then the leftover units go to the largest fractional remainders, ties broken by member
+order in the ledger. Payers and participants both go through it.
+
+### Currencies
+
+An entry in another currency carries a `rate`: ledger-currency units per one entry-currency unit, a
+decimal string. The server converts the total once (`round(amount * rate)` in ledger minor units),
+then allocates the converted total over payers and participants by their weights. The server
+fetches the ECB daily reference rates and caches them, and the forms pre-fill
+`GET /api/rates`. Users can always type their own rate.
+
+### Settling
+
+Groups never close. "Settle up" suggests the fewest payments with a greedy match: the largest
+debtor pays the largest creditor until everyone is at zero. A suggestion shows the receiver's IBAN
+with a copy button and an EPC (SEPA) QR code, when the receiver has an IBAN and the currency is
+EUR. Marking one as paid appends a `payment` entry.
+
+### Per-person totals
+
+The home screen shows, per person, "you owe Bob €12" or "Bob owes you €12" per currency: the sum of
+the suggested settle payments between you and them across all your ledgers. It's for information
+only; each ledger settles on its own.
+
+### Categories
+
+Built in, with an emoji, translated: `groceries 🛒`, `eating_out 🍽️`, `transport 🚆`, `stay 🏨`,
+`activities 🎟️`, `household 🏠`, `bills 🧾`, `gifts 🎁`, `other 📦`. A group can add its own
+(`category.added`). An entry's `category` is a built-in key or a custom category ID.
+
+### Recurring rules
+
+A rule holds an entry template and a schedule: every `interval` weeks, months or years from
+`start`, optional `end`. Its mode is:
+
+- `auto`: the server appends the entry on the due day (checked hourly and at start), authored by
+  the rule's creator. The entry ID is derived from rule ID and occurrence date, so it never doubles.
+- `confirm`: the ledger shows "Rent is due, add it?". Confirming posts the entry with `rule` and
+  `occurrence` set; skipping appends `rule.skipped`.
+
+Rules can be updated and stopped (both are events).
+
+### Stats
+
+Per ledger, over an optional date range, counting `expense` entries in ledger currency: total, per
+category, per member (paid and share) and per month. The website draws them as server-side SVG;
+Android draws them in Compose.
+
+### Receipt photos
+
+One photo per entry version. The client scales it to at most 1600 px on the long side, re-encodes as
+JPEG at about 80 % quality (this drops EXIF and GPS) and uploads it with a client-made UUID before
+posting the entry. The server accepts JPEG up to 2 MB and serves it only to members of the photo's
+ledger.
+
+## Event types
+
+Envelope: `POST /api/ledgers/{ledgerId}/events` with `{"id": uuid, "type": string, "data": object}`.
+The server validates each event against the replayed state, then appends it.
+
+| Type | Data |
+|---|---|
+| `ledger.created` | `{kind: "group"\|"direct", name, currency, members: [{id, name, user\|null}]}`; the author must be a member; direct ledgers have exactly 2 members and `name: ""` |
+| `ledger.updated` | `{name}` (groups only) |
+| `ledger.archived`, `ledger.unarchived` | `{}`; archived ledgers are read-only until unarchived |
+| `member.added` | `{id, name, user\|null}` (groups only; a user may appear once) |
+| `member.renamed` | `{id, name}` (guests only) |
+| `member.linked` | `{id, user}` (guest to account) |
+| `member.left` | `{id}` (balance must be zero) |
+| `member.rejoined` | `{id}` |
+| `category.added` | `{id, name, emoji}` |
+| `entry.created`, `entry.revised` | `{id, ...Entry}` |
+| `entry.voided`, `entry.restored` | `{id}` |
+| `rule.created`, `rule.updated` | `{id, mode: "auto"\|"confirm", every: "week"\|"month"\|"year", interval, start, end\|null, template: Entry without date}` |
+| `rule.stopped` | `{id}` |
+| `rule.skipped` | `{id, occurrence}` |
+
+`Entry`:
+
+```json
+{
+  "kind": "expense",
+  "title": "Dinner",
+  "date": "2026-11-28",
+  "currency": "EUR",
+  "amount": 4500,
+  "rate": null,
+  "payers": [{"member": "m1", "amount": 4500}],
+  "split": {"mode": "equal", "parts": [{"member": "m1", "value": 1}, {"member": "m2", "value": 1}]},
+  "category": "eating_out",
+  "note": null,
+  "photo": null,
+  "rule": null,
+  "occurrence": null
+}
+```
+
+`rate` is required when `currency` differs from the ledger's. For `equal` the part values are 1.
+
+Errors come back as HTTP 4xx with `{"error": "code", "message": "…"}`. A 4xx on a queued event
+means the queue can't succeed by retrying: the app shows it as failed and lets the user drop it.
+
+## JSON API
+
+All under `/api`, all except pairing need a device token.
+
+| Method and path | Returns |
+|---|---|
+| `POST /api/pair` `{token, device_name}` | `{token, user}` |
+| `GET /api/me` / `PATCH /api/me` `{name?, iban?, locale?}` | `{id, name, iban, locale, admin}` |
+| `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices |
+| `POST /api/me/invite` | `{url}` pairing link for another own device |
+| `GET /api/users` | `[{id, name}]` active users, to add to ledgers |
+| `GET /api/ledgers` | `[{id, kind, name, currency, archived, balance, seq, members, updated_at}]` (balance is mine) |
+| `GET /api/ledgers/{id}` | full state, see below |
+| `POST /api/ledgers/{id}/events` | `{seq, duplicate}` |
+| `GET /api/ledgers/{id}/entries/{entryId}` | `{versions: [...], voided}` with author and time per version |
+| `GET /api/ledgers/{id}/stats?from&to` | `{currency, total, by_category, by_member, by_month}` |
+| `GET /api/ledgers/{id}/export.csv`, `.../export.json` | current entries as CSV; raw event log as JSON |
+| `GET /api/people` | `[{key, name, totals: [{currency, amount}]}]`, positive means they owe me |
+| `GET /api/changes?since={seq}` | `{seq, items: [{seq, ledger, ledger_name, type, author, title, amount, currency}]}`: others' events in my ledgers, for notifications |
+| `GET /api/rates?from&to&date` | `{rate, date, source}` or 404 |
+| `PUT /api/photos/{uuid}?ledger={id}` (image/jpeg) | 201 |
+| `GET /api/photos/{uuid}` | the JPEG |
+| `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | Web Push (website only) |
+| `GET /api/stream` | SSE, `event: ledger`, `data: {ledger, seq}` |
+| `GET /api/admin/users`, `POST /api/admin/users` `{name, admin}`, `POST /api/admin/users/{id}` `{name?, admin?, disabled?}`, `POST /api/admin/users/{id}/invite`, `DELETE /api/admin/devices/{id}` | admin |
+
+Ledger state (`GET /api/ledgers/{id}`):
+
+```json
+{
+  "id": "…", "kind": "group", "name": "Ski trip", "currency": "EUR", "archived": false, "seq": 42,
+  "me": "m1",
+  "members": [{"id": "m1", "name": "Stan", "user": "u1", "guest": false, "left": false, "balance": 1250, "iban": "NL…"}],
+  "entries": [{"id": "…", "version": 2, "...Entry": "…", "converted": 4500,
+               "effects": [{"member": "m1", "amount": 2250}], "voided": false,
+               "created_by": "Stan", "created_at": "…", "updated_by": "Anna", "updated_at": "…"}],
+  "settle": [{"from": "m2", "to": "m1", "amount": 1250}],
+  "rules": [{"id": "…", "mode": "confirm", "every": "month", "interval": 1, "start": "…", "end": null,
+             "template": {}, "stopped": false, "next": "2026-12-01"}],
+  "due": [{"rule": "…", "occurrence": "2026-12-01", "title": "Rent", "amount": 120000}],
+  "categories": [{"id": "groceries", "name": "Groceries", "emoji": "🛒", "builtin": true}],
+  "activity": [{"seq": 42, "at": "…", "author": "Anna", "type": "entry.revised", "text": "Anna changed Dinner"}]
+}
+```
+
+Entries sort by date, newest first. `activity` holds the newest 200 events, `text` in the
+requesting user's locale.
+
+## Website
+
+Server-rendered with Hono JSX, htmx for partial updates, no client build. It works as a mobile site
+first. It follows **Material 3 Expressive** with its own stylesheet on generated tokens: tonal
+colour roles (light and dark), the Expressive shape scale (pill buttons, 28 px cards, shape change on
+press), emphasised type, spring-like motion, top app bar, FAB, navigation bar on phones and rail on
+wide screens, bottom sheets as `<dialog>`.
+
+Pages: home (ledgers, per-person totals), ledger (entries, balances and settle, activity, stats,
+rules, members), entry form, entry history, new ledger, profile (name, IBAN, language, devices,
+pair another device, notifications), admin (users), pairing.
+
+Open tabs refresh over SSE. Web Push (VAPID keys made on first start) notifies when no tab is open.
+
+## Android app
+
+- Application ID `nl.staninna.splititer`, name SplitIter, minSdk 26.
+- Pairing: opening a `https://splititer.stn.gg/invite/…` link (App Links, verified through
+  `/.well-known/assetlinks.json`) or pasting the link. The server URL comes from the link.
+- Caches every ledger state in Room. Events made offline go into a queue and upload in order when
+  online; they show as "not synced yet" and don't count in balances until the server has them.
+- A WorkManager job polls `/api/changes` about hourly and on connectivity, and posts
+  notifications for other people's changes.
+- Screens mirror the website. Admin tools stay on the website.
+- Backup-ready for Seedvault: everything goes in except the photo cache.
+
+## Languages
+
+English and Dutch, complete, on both clients. The user's locale setting wins, then the browser or
+phone language.
+
+## Operations
+
+- Data lives in `/data`: `splititer.sqlite`, `photos/`, `backups/`.
+- Nightly at 03:00 the server writes `VACUUM INTO backups/splititer-YYYY-MM-DD.sqlite` and keeps 14.
+- `GET /healthz` for Uptime Kuma.
+- Image `ghcr.io/staninna/splititer`, built by CI on pushes to `main` that touch `server/`.
+- Android releases: a push to `main` that touches `android/` releases a signed APK tagged
+  `v<versionName>`; every release bumps `versionName` and `versionCode`.
+
+## Not in scope
+
+Bank integration, sign-up, passwords, Splitser import, categories beyond the built-ins plus custom
+ones per group, iOS app.
