@@ -21,7 +21,7 @@ const call = async (method: string, path: string, token?: string, body?: unknown
         ...(body !== undefined && !(body instanceof Uint8Array) ? { "content-type": "application/json" } : {}),
         ...headers,
       },
-      body: body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body),
+      body: (body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body)) as BodyInit | undefined,
     }),
   );
   const text = await res.text();
@@ -204,4 +204,37 @@ describe("api", () => {
     const r = await call("POST", "/api/me/invite", undefined, {}, { origin: "https://evil.example" });
     expect(r.status).toBe(403);
   });
+});
+
+describe("startup", () => {
+  test("push sets up VAPID keys and the server module graph loads", async () => {
+    const { setupPush } = await import("../src/push");
+    const key = setupPush(store, "https://split.test");
+    expect(key.length).toBeGreaterThan(40);
+    expect(setupPush(store, "https://split.test")).toBe(key);
+  });
+});
+
+describe("main", () => {
+  test("the real entry point boots and answers health checks", async () => {
+    const data = mkdtempSync(join(tmpdir(), "splititer-boot-"));
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    const proc = Bun.spawn(["bun", "src/main.ts"], {
+      cwd: join(import.meta.dir, ".."),
+      env: { ...process.env, DATA_DIR: data, PORT: String(port), PUBLIC_URL: "https://split.test" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    try {
+      let ok = false;
+      for (let i = 0; i < 50 && !ok; i++) {
+        await Bun.sleep(100);
+        ok = await fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.ok).catch(() => false);
+      }
+      expect(ok).toBe(true);
+    } finally {
+      proc.kill();
+      await proc.exited;
+    }
+  }, 15000);
 });

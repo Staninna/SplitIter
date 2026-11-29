@@ -1,6 +1,6 @@
 // Web Push to browsers of ledger members who have it on. VAPID keys are made on first start.
 
-import webpush from "web-push";
+import * as webpush from "web-push";
 import { memberOfUser, type StoredEvent } from "./domain";
 import { pickLocale } from "./i18n";
 import { describe, ledgerName } from "./present";
