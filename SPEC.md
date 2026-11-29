@@ -20,7 +20,7 @@ Every dependency is FOSS and AGPL-compatible, its licence noted where it is decl
 
 ## Accounts and login
 
-- There is no sign-up and no password. Admins create accounts.
+- There is no sign-up. Admins create accounts.
 - The first admin comes from `bun run cli create-admin <name>` inside the container. It prints a
   pairing link.
 - Creating an account gives a **pairing link** (`/invite/<token>`) and its QR code. The token is
@@ -29,8 +29,14 @@ Every dependency is FOSS and AGPL-compatible, its licence noted where it is decl
   can't use it up.
 - Pairing creates a **device** with a long-lived random token (stored hashed). The website keeps it
   in an HttpOnly, Secure, SameSite=Lax cookie; Android sends it as `Authorization: Bearer`.
+- An account can also have an email and a password (argon2id). `POST /api/login` and the `/login`
+  page sign in with them. People set and change their own password on their profile.
+- Admins never set passwords and there is no "forgot password" button. An admin makes a
+  single-use **reset link** (`/reset/<token>`, valid 48 hours) and sends it outside SplitIter;
+  opening it lets the person choose a new password and signs that device in.
 - Users see and revoke their own devices, and can make a pairing link for another device of their
-  own. Admins can disable accounts, revoke devices, make a new pairing link and promote admins.
+  own. Admins can disable accounts, set an account's email, revoke devices, make a new pairing or
+  reset link and promote admins.
 - Admins see only the ledgers they are a member of.
 - The pairing and invite endpoints are rate-limited per client IP (`CF-Connecting-IP`).
 - State-changing web requests must carry a same-origin `Origin` header.
@@ -114,8 +120,9 @@ Built in, with an emoji, translated: `groceries 🛒`, `eating_out 🍽️`, `tr
 A rule holds an entry template and a schedule: every `interval` weeks, months or years from
 `start`, optional `end`. Its mode is:
 
-- `auto`: the server appends the entry on the due day (checked hourly and at start), authored by
-  the rule's creator. The entry ID is derived from rule ID and occurrence date, so it never doubles.
+- `auto`: the server appends the entry on the due day (checked every 15 minutes and at start),
+  authored by `system`. The entry ID is derived from rule ID and occurrence date, so it never
+  doubles. An entry saved with a repeat is the rule's first occurrence.
 - `confirm`: the ledger shows "Rent is due, add it?". Confirming posts the entry with `rule` and
   `occurrence` set; skipping appends `rule.skipped`.
 
@@ -188,7 +195,10 @@ All under `/api`, all except pairing need a device token.
 | Method and path | Returns |
 |---|---|
 | `POST /api/pair` `{token, device_name}` | `{token, user}` |
-| `GET /api/me` / `PATCH /api/me` `{name?, iban?, locale?}` | `{id, name, iban, locale, admin}` |
+| `POST /api/login` `{email, password, device_name}` | `{token, user}`; 401 `invalid_login` |
+| `POST /api/reset` `{token, password, device_name}` | `{token, user}`; 400 `invalid_reset` |
+| `GET /api/me` / `PATCH /api/me` `{name?, iban?, locale?}` | `{id, name, email, has_password, iban, locale, admin}` |
+| `POST /api/me/password` `{current?, new}` | the user; 403 `wrong_password` |
 | `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices |
 | `POST /api/me/invite` | `{url}` pairing link for another own device |
 | `GET /api/users` | `[{id, name}]` active users, to add to ledgers |
@@ -205,7 +215,7 @@ All under `/api`, all except pairing need a device token.
 | `GET /api/photos/{uuid}` | the JPEG |
 | `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | Web Push (website only) |
 | `GET /api/stream` | SSE, `event: ledger`, `data: {ledger, seq}` |
-| `GET /api/admin/users`, `POST /api/admin/users` `{name, admin}`, `POST /api/admin/users/{id}` `{name?, admin?, disabled?}`, `POST /api/admin/users/{id}/invite`, `DELETE /api/admin/devices/{id}` | admin |
+| `GET /api/admin/users`, `POST /api/admin/users` `{name, admin}`, `POST /api/admin/users/{id}` `{name?, email?, admin?, disabled?}`, `POST /api/admin/users/{id}/invite`, `POST /api/admin/users/{id}/reset`, `DELETE /api/admin/devices/{id}` | admin |
 
 Ledger state (`GET /api/ledgers/{id}`):
 
@@ -265,11 +275,15 @@ phone language.
 - Data lives in `/data`: `splititer.sqlite`, `photos/`, `backups/`.
 - Nightly at 03:00 the server writes `VACUUM INTO backups/splititer-YYYY-MM-DD.sqlite` and keeps 14.
 - `GET /healthz` for Uptime Kuma.
-- Image `ghcr.io/staninna/splititer`, built by CI on pushes to `main` that touch `server/`.
+- The NAS builds the image from this repo: `deploy/deploy.sh` pulls `main` into
+  `/srv/stacks/splititer/src`, rebuilds and restarts, and waits for the health check. CI runs the
+  typecheck, tests and a Docker build on every push that touches `server/`.
+- Admin CLI in the container: `bun run cli create-admin|create-user <name> [--email e]`,
+  `invite`, `set-email`, `reset-link`, `users`, `backup`.
 - Android releases: a push to `main` that touches `android/` releases a signed APK tagged
   `v<versionName>`; every release bumps `versionName` and `versionCode`.
 
 ## Not in scope
 
-Bank integration, sign-up, passwords, Splitser import, categories beyond the built-ins plus custom
+Bank integration, sign-up, password recovery by email, Splitser import, categories beyond the built-ins plus custom
 ones per group, iOS app.
