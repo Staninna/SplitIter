@@ -118,16 +118,17 @@ h3 {
   padding: 0 var(--pad) calc(32px + env(safe-area-inset-bottom));
 }
 
-/* Room for the navigation bar and the FAB, so they never cover the last content. */
-body.has-nav .shell {
+/* Room for the navigation bar and the FAB, so they never cover the last content. These test
+   for the elements, not body classes: hx-boost swaps the body's content but keeps its classes. */
+body:has(> .nav) .shell {
   padding-bottom: calc(var(--bar-h) + 32px + env(safe-area-inset-bottom));
 }
 
-body.has-fab .shell {
+body:has(> .fab) .shell {
   padding-bottom: calc(56px + 16px + 32px + env(safe-area-inset-bottom));
 }
 
-body.has-nav.has-fab .shell {
+body:has(> .nav):has(> .fab) .shell {
   padding-bottom: calc(var(--bar-h) + 56px + 16px + 32px + env(safe-area-inset-bottom));
 }
 
@@ -300,8 +301,8 @@ main {
     padding-left: calc(var(--nav-w) + var(--pad));
     max-width: calc(720px + var(--nav-w) + var(--pad));
   }
-  body.has-nav .shell,
-  body.has-nav.has-fab .shell {
+  body:has(> .nav) .shell,
+  body:has(> .nav):has(> .fab) .shell {
     padding-bottom: calc(56px + 64px);
   }
   .top-bar {
@@ -1190,7 +1191,7 @@ details > summary > .icon:last-child {
   transition: border-radius var(--med) var(--spring), transform var(--med) var(--spring), box-shadow var(--fast) var(--ease);
 }
 
-body.has-nav .fab {
+body:has(> .nav) .fab {
   bottom: calc(var(--bar-h) + 16px + env(safe-area-inset-bottom));
 }
 
@@ -1206,7 +1207,7 @@ body.has-nav .fab {
 /* On wide screens the FAB sits in the navigation rail, under the logo, as M3 places it. */
 @media (min-width: 840px) {
   .fab,
-  body.has-nav .fab {
+  body:has(> .nav) .fab {
     top: 84px;
     left: 20px;
     right: auto;
@@ -1223,7 +1224,7 @@ body.has-nav .fab {
     overflow: hidden;
     clip-path: inset(50%);
   }
-  body.has-fab .nav-brand {
+  body:has(> .fab) .nav-brand {
     margin-bottom: 100px;
   }
   .tabs {
@@ -2311,7 +2312,7 @@ input.switch:focus-visible {
   transition: transform var(--med) var(--spring), opacity var(--fast) var(--ease);
 }
 
-body.has-nav #snackbar {
+body:has(> .nav) #snackbar {
   bottom: calc(var(--bar-h) + 16px + env(safe-area-inset-bottom));
 }
 

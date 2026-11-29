@@ -101,7 +101,6 @@ export function Page(p: PageProps) {
   const { t, user } = p;
   const nav = !!user && p.nav !== null && p.nav !== undefined;
   const sf = surfaces(p.accent ?? null);
-  const bodyClass = [nav ? "has-nav" : "", p.fab ? "has-fab" : ""].filter(Boolean).join(" ");
   return (
     <>
       {raw("<!doctype html>")}
@@ -120,7 +119,7 @@ export function Page(p: PageProps) {
           <script src="/static/htmx.min.js" defer></script>
           <script src={asset("app.js")} defer></script>
         </head>
-        <body hx-boost="true" data-signed-in={user ? "1" : "0"} class={bodyClass || undefined}>
+        <body hx-boost="true" data-signed-in={user ? "1" : "0"}>
           {nav && (
             <nav class="nav" aria-label="Main">
               <div class="nav-brand" aria-hidden="true">

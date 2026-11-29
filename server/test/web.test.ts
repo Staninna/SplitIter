@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildApp } from "../src/app";
@@ -283,6 +283,14 @@ describe("website details", () => {
   test("full-screen forms hide the navigation bar", async () => {
     const id = [...store.ledgers.keys()][0];
     for (const p of ["/new", `/l/${id}/add`]) expect((await req("GET", p)).text).not.toContain('class="nav"');
+  });
+
+  test("layout keys off the nav and FAB elements, since hx-boost keeps the first page's body classes", async () => {
+    expect((await req("GET", "/")).text).toMatch(/<body hx-boost="true" data-signed-in="1">/);
+    const css = readFileSync(join(import.meta.dir, "..", "static", "app.css"), "utf8");
+    expect(css).not.toMatch(/body\.[a-z]/);
+    expect(css).toContain("body:has(> .nav) .fab {");
+    expect(css).not.toMatch(/:has\(> \.(nav|fab)\)[.#]/);
   });
 
   test("an account without email sees only the explanation, not a password form", async () => {
