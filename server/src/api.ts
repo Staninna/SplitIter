@@ -23,7 +23,15 @@ import type { Store, User } from "./store";
 
 export const pairingUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/$/, "")}/invite/${token}`;
 
-const meJson = (u: User) => ({ id: u.id, name: u.name, iban: u.iban, locale: u.locale, admin: u.admin });
+export const meJson = (u: User) => ({
+  id: u.id,
+  name: u.name,
+  email: u.email,
+  has_password: u.has_password,
+  iban: u.iban,
+  locale: u.locale,
+  admin: u.admin,
+});
 
 function ledgerFor(store: Store, id: string, user: string) {
   const state = store.ledgers.get(id);
@@ -45,9 +53,37 @@ export function api() {
     return c.json({ token: r.token, user: meJson(r.user) });
   });
 
+  app.post("/login", async (c) => {
+    const ip = clientIp(c);
+    const body = await c.req.json().catch(() => ({}));
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (rateLimited("login:" + ip, 10) || rateLimited("login:" + email, 10))
+      return c.json({ error: "rate_limited", message: "too many tries, wait 15 minutes" }, 429);
+    const password = typeof body.password === "string" ? body.password : "";
+    const name = typeof body.device_name === "string" && body.device_name.trim() ? body.device_name.trim() : deviceName(c.req.header("user-agent"));
+    const r = email && password ? await c.get("store").login(email, password, name) : null;
+    if (!r) return c.json({ error: "invalid_login", message: "wrong email or password" }, 401);
+    return c.json({ token: r.token, user: meJson(r.user) });
+  });
+
   app.get("/healthz", (c) => c.json({ ok: true }));
 
   app.use("*", requireApiUser);
+
+  app.post("/me/password", async (c) => {
+    const store = c.get("store");
+    const u = c.get("user");
+    if (rateLimited("password:" + u.id, 10)) return c.json({ error: "rate_limited", message: "too many tries, wait a bit" }, 429);
+    const b = await c.req.json().catch(() => ({}));
+    if (u.has_password && !(await store.checkPassword(u.id, String(b.current ?? ""))))
+      return c.json({ error: "wrong_password", message: "the current password is wrong" }, 403);
+    try {
+      await store.setPassword(u.id, String(b.new ?? ""));
+    } catch (e) {
+      return errorJson(c, e);
+    }
+    return c.json(meJson(store.user(u.id)!));
+  });
 
   // ---- me ---------------------------------------------------------------------------------------
   app.get("/me", (c) => c.json(meJson(c.get("user"))));
@@ -350,6 +386,13 @@ export function api() {
     if (typeof b.name === "string" && b.name.trim()) patch.name = b.name.trim().slice(0, 60);
     if (typeof b.admin === "boolean") patch.admin = b.admin;
     if (typeof b.disabled === "boolean") patch.disabled = b.disabled;
+    try {
+      if (b.email !== undefined) store.setEmail(u.id, b.email ? String(b.email) : null);
+      // An admin can set a new password, for someone who forgot theirs.
+      if (typeof b.password === "string" && b.password) await store.setPassword(u.id, b.password);
+    } catch (e) {
+      return errorJson(c, e);
+    }
     store.updateUser(u.id, patch);
     return c.json(meJson(store.user(u.id)!));
   });

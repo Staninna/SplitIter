@@ -15,9 +15,15 @@ import {
   validate,
 } from "./domain";
 
+// An argon2id hash of a random string, verified against when an email is unknown.
+let dummyHash: string | null = null;
+const DUMMY = () => (dummyHash ??= Bun.password.hashSync(crypto.randomUUID(), { algorithm: "argon2id" }));
+
 export interface User {
   id: string;
   name: string;
+  email: string | null;
+  has_password: boolean;
   iban: string | null;
   locale: string | null;
   admin: boolean;
@@ -132,7 +138,16 @@ export class Store {
     mkdirSync(join(dataDir, "backups"), { recursive: true });
     this.db = new Database(join(dataDir, "splititer.sqlite"), { create: true, strict: true });
     this.db.exec(SCHEMA);
+    this.migrate();
     this.replayAll();
+  }
+
+  /** Adds columns that came after the first release. Each step is safe to run again. */
+  private migrate() {
+    const cols = new Set((this.db.query("PRAGMA table_info(users)").all() as any[]).map((c) => c.name));
+    if (!cols.has("email")) this.db.exec("ALTER TABLE users ADD COLUMN email TEXT");
+    if (!cols.has("password_hash")) this.db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT");
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL");
   }
 
   private replayAll() {
@@ -153,7 +168,57 @@ export class Store {
 
   // ---- users -------------------------------------------------------------------------------
 
-  private userRow = (r: any): User => ({ ...r, admin: !!r.admin, disabled: !!r.disabled });
+  private userRow = (r: any): User => {
+    const { password_hash, ...rest } = r;
+    return { ...rest, email: r.email ?? null, has_password: !!password_hash, admin: !!r.admin, disabled: !!r.disabled };
+  };
+
+  userByEmail(email: string): User | null {
+    const r = this.db.query("SELECT * FROM users WHERE email = ?").get(email.trim().toLowerCase());
+    return r ? this.userRow(r) : null;
+  }
+
+  /** Sets the sign-in email; null removes it. Throws when another account has it. */
+  setEmail(id: string, email: string | null) {
+    const e = email ? email.trim().toLowerCase() : null;
+    if (e !== null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new DomainError("invalid", "that email address is not valid");
+    const other = e ? this.userByEmail(e) : null;
+    if (other && other.id !== id) throw new DomainError("exists", "another account has that email", 409);
+    this.db.query("UPDATE users SET email = ? WHERE id = ?").run(e, id);
+  }
+
+  async setPassword(id: string, password: string | null) {
+    if (password !== null && (password.length < 8 || password.length > 200))
+      throw new DomainError("invalid", "a password needs 8 to 200 characters");
+    const hash = password === null ? null : await Bun.password.hash(password, { algorithm: "argon2id" });
+    this.db.query("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, id);
+  }
+
+  async checkPassword(id: string, password: string): Promise<boolean> {
+    const r = this.db.query("SELECT password_hash FROM users WHERE id = ?").get(id) as any;
+    if (!r?.password_hash) return false;
+    return Bun.password.verify(password, r.password_hash);
+  }
+
+  /** Signs in with email and password; returns a new device token, or null. */
+  async login(email: string, password: string, deviceName: string): Promise<{ token: string; user: User; device: string } | null> {
+    const u = this.userByEmail(email);
+    if (!u || u.disabled || !(await this.checkPassword(u.id, password))) {
+      // Spend similar time when the account doesn't exist, so timing doesn't reveal emails.
+      if (!u) await Bun.password.verify(password, DUMMY()).catch(() => false);
+      return null;
+    }
+    return this.newDevice(u, deviceName);
+  }
+
+  private newDevice(user: User, deviceName: string) {
+    const deviceToken = randomToken();
+    const device = newId();
+    this.db
+      .query("INSERT INTO devices (id, user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(device, user.id, deviceName.slice(0, 80) || "Device", hashToken(deviceToken), now());
+    return { token: deviceToken, user, device };
+  }
 
   user(id: string): User | null {
     const r = this.db.query("SELECT * FROM users WHERE id = ?").get(id);
@@ -222,12 +287,7 @@ export class Store {
       const user = this.inviteUser(token);
       if (!user) return null;
       this.db.query("UPDATE invites SET used_at = ? WHERE token_hash = ?").run(now(), hashToken(token));
-      const deviceToken = randomToken();
-      const device = newId();
-      this.db
-        .query("INSERT INTO devices (id, user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)")
-        .run(device, user.id, deviceName.slice(0, 80) || "Device", hashToken(deviceToken), now());
-      return { token: deviceToken, user, device };
+      return this.newDevice(user, deviceName);
     })();
   }
 

@@ -238,3 +238,24 @@ describe("main", () => {
     }
   }, 15000);
 });
+
+describe("passwords", () => {
+  test("login, change password, admin reset", async () => {
+    const u = store.createUser("Pia", false);
+    store.setEmail(u.id, "Pia@Example.org");
+    await store.setPassword(u.id, "first-password");
+    expect((await call("POST", "/api/login", undefined, { email: "pia@example.org", password: "nope-nope" })).status).toBe(401);
+    const ok = await call("POST", "/api/login", undefined, { email: "PIA@example.org", password: "first-password" });
+    expect(ok.status).toBe(200);
+    const tok = ok.json.token;
+    expect(ok.json.user.has_password).toBe(true);
+    expect((await call("POST", "/api/me/password", tok, { current: "wrong", new: "second-password" })).status).toBe(403);
+    expect((await call("POST", "/api/me/password", tok, { current: "first-password", new: "short" })).status).toBe(422);
+    expect((await call("POST", "/api/me/password", tok, { current: "first-password", new: "second-password" })).status).toBe(200);
+    expect((await call("POST", "/api/login", undefined, { email: "pia@example.org", password: "second-password" })).status).toBe(200);
+    const reset = await call("POST", `/api/admin/users/${u.id}`, anna, { password: "admin-set-pass" });
+    expect(reset.status).toBe(200);
+    expect((await call("POST", "/api/login", undefined, { email: "pia@example.org", password: "admin-set-pass" })).status).toBe(200);
+    expect(JSON.stringify(reset.json)).not.toContain("argon2");
+  });
+});
