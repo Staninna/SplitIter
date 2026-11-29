@@ -122,8 +122,15 @@ const fail = (code: string, message: string, status = 422): never => {
 /** What validation needs from outside the ledger. */
 export interface Context {
   userActive(id: string): boolean;
+  /** Whether `actor` may pick account `target` as a new member: they share a group, or actor is an admin. */
+  canPick(actor: string, target: string): boolean;
   photoInLedger(photo: string, ledger: string): boolean;
 }
+
+/** Adding an account the author can't pick is refused, whatever client sent it. */
+const mayPick = (ctx: Context, actor: string, target: string) => {
+  if (!ctx.canPick(actor, target)) fail("not_visible", "you can only add people who share a group with you; ask an admin", 403);
+};
 
 // ---------------------------------------------------------------------------------------------
 // Validation helpers
@@ -321,6 +328,7 @@ export function validate(
     const users = members.filter((m) => m.user).map((m) => m.user);
     if (new Set(users).size !== users.length) fail("invalid", "a user appears twice");
     if (!users.includes(user)) fail("invalid", "you must be a member of a ledger you create");
+    for (const u of users) mayPick(ctx, user, u!);
     return { kind, name, currency: d.currency, members };
   }
 
@@ -347,6 +355,7 @@ export function validate(
       if (u !== null) {
         if (typeof u !== "string" || !ctx.userActive(u)) fail("invalid", "unknown user");
         if (memberOfUser(s, u)) fail("exists", "that user is already a member");
+        mayPick(ctx, user, u);
       }
       if (s.members.length >= 100) fail("invalid", "a ledger has at most 100 members");
       return { id: mid, name: str(d.name, "name", 1, 60), user: u };
@@ -362,6 +371,7 @@ export function validate(
       const u = d.user;
       if (typeof u !== "string" || !ctx.userActive(u)) fail("invalid", "unknown user");
       if (memberOfUser(s, u)) fail("exists", "that user is already a member");
+      mayPick(ctx, user, u);
       return { id: m.id, user: u };
     }
     case "member.left": {

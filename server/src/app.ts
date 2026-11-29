@@ -5,7 +5,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { api } from "./api";
 import { type Config, type Env, identify, sameOrigin } from "./http";
 import type { Store } from "./store";
-import { accentCss } from "./theme";
+import { accentCss, systemCss } from "./theme";
 import { web } from "./web/routes";
 import { join } from "node:path";
 
@@ -87,6 +87,17 @@ export function buildApp(store: Store, config: Config) {
       "cache-control": "public, max-age=31536000, immutable",
     }),
   );
+  // The signed-in account's system colours. Pages link it with a hash of the sheet, so it caches
+  // for good; it is private because it belongs to one account.
+  app.get("/theme/system.css", identify, (c) => {
+    const u = c.get("user");
+    const colour = u ? store.colour(u.id) : null;
+    if (colour?.mode !== "system") return c.notFound();
+    return c.body(systemCss(colour.light, colour.dark), 200, {
+      "content-type": "text/css; charset=utf-8",
+      "cache-control": "private, max-age=31536000, immutable",
+    });
+  });
   app.get("/theme/*", (c) => c.notFound());
 
   app.use("*", identify);

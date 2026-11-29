@@ -20,10 +20,34 @@ import {
 import { entryHistory, exportCsv, exportJson, ledgerJson, ledgerName, ledgerSummary, people, stats } from "./present";
 import { rateFor } from "./rates";
 import type { Store, User } from "./store";
-import { normAccent, palette, SEED } from "./theme";
+import { checkRoles, money, normAccent, palette, SEED } from "./theme";
 
 export const pairingUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/$/, "")}/invite/${token}`;
 export const resetUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/$/, "")}/reset/${token}`;
+
+/**
+ * The account's colour for a client to render as-is: `light` and `dark` hold every role, money
+ * colours included, for a seed and for system colours; both are null for the default theme.
+ * `device` says which device sent system colours, and `current` whether that is the caller.
+ */
+export function colourJson(store: Store, userId: string, deviceId: string | null) {
+  const c = store.colour(userId);
+  if (c.mode === "default") return { mode: c.mode, accent: null, light: null, dark: null, device: null };
+  if (c.mode === "seed")
+    return { mode: c.mode, accent: c.accent, light: palette("#" + c.accent, false), dark: palette("#" + c.accent, true), device: null };
+  return {
+    mode: c.mode,
+    accent: null,
+    light: { ...c.light, ...money(false) },
+    dark: { ...c.dark, ...money(true) },
+    device: c.device ? { id: c.device, name: store.deviceName(c.device) ?? "?", current: c.device === deviceId } : null,
+  };
+}
+
+const groupName = (v: unknown) => {
+  const n = String(v ?? "").trim();
+  return n.length >= 1 && n.length <= 60 ? n : null;
+};
 
 export const meJson = (u: User) => ({
   id: u.id,
@@ -140,7 +164,12 @@ export function api() {
 
   app.get("/me/devices", (c) => {
     const d = c.get("device");
-    return c.json(c.get("store").devices(c.get("user").id).map((x) => ({ ...x, current: x.id === d.id })));
+    const store = c.get("store");
+    const u = c.get("user");
+    // `accent` is the account's seed now; apps from 0.2 read it here to follow the colour.
+    const colour = store.colour(u.id);
+    const accent = colour.mode === "seed" ? colour.accent : null;
+    return c.json(store.devices(u.id).map((x) => ({ ...x, accent, current: x.id === d.id })));
   });
 
   app.delete("/me/devices/:id", (c) => {
@@ -148,7 +177,10 @@ export function api() {
     return ok ? c.json({ ok: true }) : c.json({ error: "not_found", message: "no such device" }, 404);
   });
 
-  // The calling device's accent colour, as POST /me/accent sets it on the website.
+  // The account's colour, the same on the website and every device.
+  app.get("/me/accent", (c) => c.json(colourJson(c.get("store"), c.get("user").id, c.get("device").id)));
+
+  // A seed colour for the account, as POST /me/accent sets it on the website. It replaces system colours.
   app.put("/me/accent", async (c) => {
     const b = await c.req.json().catch(() => ({}));
     let accent: string | null = null;
@@ -158,8 +190,21 @@ export function api() {
     }
     // The default seed is the default theme, saved as no accent.
     if (accent === SEED.slice(1).toLowerCase()) accent = null;
-    c.get("store").setAccent(c.get("device").id, accent);
-    return c.json({ accent });
+    const store = c.get("store");
+    store.setSeed(c.get("user").id, accent);
+    return c.json(colourJson(store, c.get("user").id, c.get("device").id));
+  });
+
+  // System colours: the light and dark role maps this phone read from its wallpaper.
+  app.put("/me/accent/system", async (c) => {
+    const b = await c.req.json().catch(() => ({}));
+    const light = checkRoles(b?.light);
+    const dark = checkRoles(b?.dark);
+    if (!light || !dark)
+      return c.json({ error: "invalid", message: "light and dark must each hold every colour role as #rrggbb, and nothing else" }, 422);
+    const store = c.get("store");
+    store.setSystemColours(c.get("user").id, light, dark, c.get("device").id);
+    return c.json(colourJson(store, c.get("user").id, c.get("device").id));
   });
 
   app.post("/me/invite", (c) => {
@@ -168,12 +213,13 @@ export function api() {
     return c.json({ url: pairingUrl(c.get("config").publicUrl, token) });
   });
 
+  // The people the caller can add to a ledger: active accounts that share a group with them, or
+  // everyone for an admin.
   app.get("/users", (c) =>
     c.json(
       c
         .get("store")
-        .users()
-        .filter((u) => !u.disabled)
+        .pickable(c.get("user").id)
         .map((u) => ({ id: u.id, name: u.name })),
     ),
   );
@@ -400,7 +446,52 @@ export function api() {
 
   admin.get("/users", (c) => {
     const store = c.get("store");
-    return c.json(store.users().map((u) => ({ ...meJson(u), disabled: u.disabled, devices: store.devices(u.id) })));
+    return c.json(
+      store.users().map((u) => ({ ...meJson(u), disabled: u.disabled, devices: store.devices(u.id), groups: store.groupsOf(u.id) })),
+    );
+  });
+
+  // Groups decide who sees whom: people pick only accounts that share a group with them.
+  admin.get("/groups", (c) => c.json(c.get("store").groups()));
+
+  admin.post("/groups", async (c) => {
+    const b = await c.req.json().catch(() => ({}));
+    const name = groupName(b?.name);
+    if (!name) return c.json({ error: "invalid", message: "name must be 1 to 60 characters" }, 422);
+    return c.json(c.get("store").createGroup(name), 201);
+  });
+
+  admin.post("/groups/:id", async (c) => {
+    const store = c.get("store");
+    const b = await c.req.json().catch(() => ({}));
+    const name = groupName(b?.name);
+    if (!name) return c.json({ error: "invalid", message: "name must be 1 to 60 characters" }, 422);
+    if (!store.renameGroup(c.req.param("id"), name)) return c.json({ error: "not_found", message: "no such group" }, 404);
+    return c.json(store.group(c.req.param("id")));
+  });
+
+  admin.delete("/groups/:id", (c) => {
+    const ok = c.get("store").deleteGroup(c.req.param("id"));
+    return ok ? c.json({ ok: true }) : c.json({ error: "not_found", message: "no such group" }, 404);
+  });
+
+  admin.post("/groups/:id/users", async (c) => {
+    const store = c.get("store");
+    const g = store.group(c.req.param("id"));
+    if (!g) return c.json({ error: "not_found", message: "no such group" }, 404);
+    const b = await c.req.json().catch(() => ({}));
+    const u = store.user(String(b?.user ?? ""));
+    if (!u) return c.json({ error: "not_found", message: "no such user" }, 404);
+    store.addToGroup(g.id, u.id);
+    return c.json(store.group(g.id));
+  });
+
+  admin.delete("/groups/:id/users/:user", (c) => {
+    const store = c.get("store");
+    const g = store.group(c.req.param("id"));
+    if (!g) return c.json({ error: "not_found", message: "no such group" }, 404);
+    store.removeFromGroup(g.id, c.req.param("user"));
+    return c.json(store.group(g.id));
   });
 
   admin.post("/users", async (c) => {

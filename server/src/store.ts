@@ -38,9 +38,24 @@ export interface Device {
   created_at: string;
   last_seen_at: string | null;
   revoked_at: string | null;
-  /** The accent colour this device picked under Me (six hex digits), or null for the default. */
-  accent: string | null;
 }
+
+/** A group of accounts an admin keeps. People see only accounts that share a group with them. */
+export interface Group {
+  id: string;
+  name: string;
+  created_at: string;
+  users: { id: string; name: string }[];
+}
+
+/**
+ * An account's colour, the same on the website and every device: the default theme, a seed colour
+ * (six hex digits), or the full light and dark role maps a phone read from its wallpaper.
+ */
+export type Colour =
+  | { mode: "default" }
+  | { mode: "seed"; accent: string }
+  | { mode: "system"; light: Record<string, string>; dark: Record<string, string>; device: string | null };
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -151,9 +166,37 @@ export class Store {
     if (!cols.has("password_hash")) this.db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT");
     const inv = new Set((this.db.query("PRAGMA table_info(invites)").all() as any[]).map((c) => c.name));
     if (!inv.has("purpose")) this.db.exec("ALTER TABLE invites ADD COLUMN purpose TEXT NOT NULL DEFAULT 'pair'");
+    // devices.accent held a colour per device in 0.2; the colour moved to the account below. The
+    // column stays, unused, so the table needn't be rebuilt.
     const dev = new Set((this.db.query("PRAGMA table_info(devices)").all() as any[]).map((c) => c.name));
     if (!dev.has("accent")) this.db.exec("ALTER TABLE devices ADD COLUMN accent TEXT");
     this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL");
+    if (!cols.has("accent")) {
+      // One colour per account: a seed (accent) or uploaded wallpaper roles (system_colours, JSON
+      // {light, dark}) from system_device. Each account starts with the accent of its most
+      // recently seen device that had one.
+      this.db.transaction(() => {
+        this.db.exec("ALTER TABLE users ADD COLUMN accent TEXT");
+        this.db.exec("ALTER TABLE users ADD COLUMN system_colours TEXT");
+        this.db.exec("ALTER TABLE users ADD COLUMN system_device TEXT");
+        this.db.exec(`UPDATE users SET accent = (
+          SELECT d.accent FROM devices d WHERE d.user_id = users.id AND d.accent IS NOT NULL
+          ORDER BY COALESCE(d.last_seen_at, d.created_at) DESC LIMIT 1)`);
+      })();
+    }
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS user_groups (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS user_group_members (
+        group_id TEXT NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        PRIMARY KEY (group_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS user_group_members_user ON user_group_members(user_id);
+    `);
   }
 
   private replayAll() {
@@ -175,7 +218,7 @@ export class Store {
   // ---- users -------------------------------------------------------------------------------
 
   private userRow = (r: any): User => {
-    const { password_hash, ...rest } = r;
+    const { password_hash, accent: _a, system_colours: _s, system_device: _d, ...rest } = r;
     return { ...rest, email: r.email ?? null, has_password: !!password_hash, admin: !!r.admin, disabled: !!r.disabled };
   };
 
@@ -257,8 +300,104 @@ export class Store {
         const x = this.user(u);
         return !!x && !x.disabled;
       },
+      canPick: (actor, target) => this.canPick(actor, target),
       photoInLedger: (p, l) => !!this.db.query("SELECT 1 FROM photos WHERE id = ? AND ledger = ?").get(p, l),
     };
+  }
+
+  // ---- groups and who sees whom ------------------------------------------------------------
+
+  groups(): Group[] {
+    const rows = this.db.query("SELECT * FROM user_groups ORDER BY name COLLATE NOCASE").all() as any[];
+    const members = this.db
+      .query("SELECT m.group_id, u.id, u.name FROM user_group_members m JOIN users u ON u.id = m.user_id ORDER BY u.name COLLATE NOCASE")
+      .all() as any[];
+    return rows.map((g) => ({
+      id: g.id,
+      name: g.name,
+      created_at: g.created_at,
+      users: members.filter((m) => m.group_id === g.id).map((m) => ({ id: m.id, name: m.name })),
+    }));
+  }
+
+  group(id: string): Group | null {
+    return this.groups().find((g) => g.id === id) ?? null;
+  }
+
+  /** The groups one account is in, by name. */
+  groupsOf(userId: string): { id: string; name: string }[] {
+    return this.db
+      .query(
+        "SELECT g.id, g.name FROM user_groups g JOIN user_group_members m ON m.group_id = g.id WHERE m.user_id = ? ORDER BY g.name COLLATE NOCASE",
+      )
+      .all(userId) as { id: string; name: string }[];
+  }
+
+  createGroup(name: string): Group {
+    const id = newId();
+    this.db.query("INSERT INTO user_groups (id, name, created_at) VALUES (?, ?, ?)").run(id, name, now());
+    return this.group(id)!;
+  }
+
+  renameGroup(id: string, name: string): boolean {
+    return this.db.query("UPDATE user_groups SET name = ? WHERE id = ?").run(name, id).changes > 0;
+  }
+
+  deleteGroup(id: string): boolean {
+    return this.db.query("DELETE FROM user_groups WHERE id = ?").run(id).changes > 0;
+  }
+
+  addToGroup(groupId: string, userId: string) {
+    this.db.query("INSERT OR IGNORE INTO user_group_members (group_id, user_id) VALUES (?, ?)").run(groupId, userId);
+  }
+
+  removeFromGroup(groupId: string, userId: string) {
+    this.db.query("DELETE FROM user_group_members WHERE group_id = ? AND user_id = ?").run(groupId, userId);
+  }
+
+  /**
+   * Whether `actor` may pick `target` as a new ledger member: admins pick anyone, everyone else
+   * only accounts that share a group with them. Existing members stay where they are either way.
+   */
+  canPick(actor: string, target: string): boolean {
+    if (actor === target) return true;
+    if (this.user(actor)?.admin) return true;
+    return !!this.db
+      .query("SELECT 1 FROM user_group_members a JOIN user_group_members b ON a.group_id = b.group_id WHERE a.user_id = ? AND b.user_id = ?")
+      .get(actor, target);
+  }
+
+  /** The active accounts, other than `actor`, that `actor` may add to a ledger. */
+  pickable(actor: string): User[] {
+    return this.users().filter((u) => !u.disabled && u.id !== actor && this.canPick(actor, u.id));
+  }
+
+  // ---- the account's colour ----------------------------------------------------------------
+
+  colour(userId: string): Colour {
+    const r = this.db.query("SELECT accent, system_colours, system_device FROM users WHERE id = ?").get(userId) as any;
+    if (r?.system_colours) {
+      const { light, dark } = JSON.parse(r.system_colours);
+      return { mode: "system", light, dark, device: r.system_device ?? null };
+    }
+    return r?.accent ? { mode: "seed", accent: r.accent } : { mode: "default" };
+  }
+
+  /** A seed colour (six hex digits, checked by the caller) for the whole account; null is the default. */
+  setSeed(userId: string, accent: string | null) {
+    this.db.query("UPDATE users SET accent = ?, system_colours = NULL, system_device = NULL WHERE id = ?").run(accent, userId);
+  }
+
+  /** Wallpaper role maps (checked by the caller) a phone sent, for the whole account. */
+  setSystemColours(userId: string, light: Record<string, string>, dark: Record<string, string>, deviceId: string) {
+    this.db
+      .query("UPDATE users SET accent = NULL, system_colours = ?, system_device = ? WHERE id = ?")
+      .run(JSON.stringify({ light, dark }), deviceId, userId);
+  }
+
+  /** A device's name even after it was revoked, to say where system colours came from. */
+  deviceName(id: string): string | null {
+    return ((this.db.query("SELECT name FROM devices WHERE id = ?").get(id) as any)?.name as string) ?? null;
   }
 
   // ---- invites and devices -----------------------------------------------------------------
@@ -320,21 +459,16 @@ export class Store {
     if (!d.last_seen_at || Date.now() - Date.parse(d.last_seen_at) > 600_000) {
       this.db.query("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(now(), d.id);
     }
-    const { token_hash: _t, ...device } = d;
+    const { token_hash: _t, accent: _a, ...device } = d;
     return { user, device };
   }
 
   devices(userId: string): Device[] {
     return this.db
       .query(
-        "SELECT id, user_id, name, created_at, last_seen_at, revoked_at, accent FROM devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at",
+        "SELECT id, user_id, name, created_at, last_seen_at, revoked_at FROM devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at",
       )
       .all(userId) as Device[];
-  }
-
-  /** Sets one device's accent colour (six hex digits, checked by the caller); null is the default. */
-  setAccent(deviceId: string, accent: string | null) {
-    this.db.query("UPDATE devices SET accent = ? WHERE id = ?").run(accent, deviceId);
   }
 
   revokeDevice(id: string, userId?: string): boolean {

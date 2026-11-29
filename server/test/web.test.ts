@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +6,7 @@ import { buildApp } from "../src/app";
 import { balances, current } from "../src/domain";
 import { wireLive } from "../src/http";
 import { Store } from "../src/store";
-import { normAccent, SEED, themeCss } from "../src/theme";
+import { normAccent, palette, roles, SEED, systemCss, themeCss } from "../src/theme";
 
 const dir = mkdtempSync(join(tmpdir(), "splititer-web-"));
 const store = new Store(dir);
@@ -190,22 +190,23 @@ describe("website", () => {
   });
 });
 
-describe("accent colour per device", () => {
+describe("one colour for the account", () => {
   const token = () => decodeURIComponent(cookie.split("=")[1]);
+  const userId = () => store.auth(token())!.user.id;
+  // An earlier test switched the admin to Dutch.
+  beforeAll(() => store.updateUser(userId(), { locale: "en" }));
 
-  test("the devices table keeps an accent per device", () => {
+  test("the colour belongs to the account, so every device of it shares one", () => {
     const u = store.createUser("Eve", false);
-    const a = store.redeemInvite(store.createInvite(u.id, "pair"), "Phone")!;
-    const b = store.redeemInvite(store.createInvite(u.id, "pair"), "Laptop")!;
-    expect(store.auth(a.token)!.device.accent).toBeNull();
-    store.setAccent(a.device, "d81b60");
-    expect(store.auth(a.token)!.device.accent).toBe("d81b60");
-    expect(store.auth(b.token)!.device.accent).toBeNull();
-    expect(store.devices(u.id).find((d) => d.id === a.device)!.accent).toBe("d81b60");
-    store.setAccent(a.device, null);
-    expect(store.auth(a.token)!.device.accent).toBeNull();
+    store.redeemInvite(store.createInvite(u.id, "pair"), "Phone")!;
+    store.redeemInvite(store.createInvite(u.id, "pair"), "Laptop")!;
+    expect(store.colour(u.id)).toEqual({ mode: "default" });
+    store.setSeed(u.id, "d81b60");
+    expect(store.colour(u.id)).toEqual({ mode: "seed", accent: "d81b60" });
+    store.setSeed(u.id, null);
+    expect(store.colour(u.id)).toEqual({ mode: "default" });
     // Opening the database again runs the migrations again without trouble.
-    expect(new Store(dir).auth(b.token)!.device.id).toBe(b.device);
+    expect(new Store(dir).colour(u.id)).toEqual({ mode: "default" });
   });
 
   test("normAccent accepts six hex digits only", () => {
@@ -234,9 +235,13 @@ describe("accent colour per device", () => {
     }
   });
 
-  test("Me saves, links and resets the accent for this device only", async () => {
-    const me = () => store.auth(token())!.device;
+  test("Me saves, links and resets the account's accent", async () => {
+    const me = () => {
+      const c = store.colour(userId());
+      return { accent: c.mode === "seed" ? c.accent : null };
+    };
     const page = await req("GET", "/me");
+    expect(page.text).toContain("your account, on the website and all your devices");
     expect(page.text).toContain('name="accent"');
     expect(page.text).toContain('type="color"');
     expect(page.text).not.toContain("/theme/");
@@ -270,6 +275,53 @@ describe("accent colour per device", () => {
     await req("POST", "/me/accent", { reset: "1", accent: "custom", custom: "#123456", custom_was: "#123456" });
     expect(me().accent).toBeNull();
     expect((await req("GET", "/me")).text).not.toContain("/theme/");
+  });
+
+  test("system colours a phone sent: Me names the phone, every page links a hashed sheet of them", async () => {
+    const uid = userId();
+    const phone = store.redeemInvite(store.createInvite(uid, "pair"), "Pixel 9")!;
+    const light = { ...Object.fromEntries(Object.keys(roles).map((k) => [k, "#223344"])), primary: "#3a5f8c", surface: "#f7f9ff" };
+    const dark = { ...Object.fromEntries(Object.keys(roles).map((k) => [k, "#ccddee"])), primary: "#a8c8ff", surface: "#101418" };
+    store.setSystemColours(uid, light, dark, phone.device);
+    const sheet = async (withCookie = true) =>
+      app.fetch(new Request("https://split.test/theme/system.css", { headers: withCookie ? { cookie } : {} }));
+
+    const page = await req("GET", "/me");
+    expect(page.text).toContain("System colours are on");
+    expect(page.text).toContain("Pixel 9");
+    // No swatch is the current one, since the website can't pick system colours.
+    expect(page.text).not.toMatch(/name="accent"[^>]*checked/);
+
+    const home = await req("GET", "/");
+    const href = home.text.match(/href="(\/theme\/system\.css\?v=([0-9a-f]{12}))"/);
+    expect(href).not.toBeNull();
+    expect(home.text).toContain('content="#f7f9ff"');
+    expect(home.text).toContain('content="#101418"');
+    const res = await sheet();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/css");
+    expect(res.headers.get("cache-control")).toContain("private");
+    const css = await res.text();
+    expect(css).toBe(systemCss(light, dark));
+    expect(css).toContain("--md-primary: #3a5f8c;");
+    expect(css).toContain("--md-primary: #a8c8ff;");
+    // Money stays the default green.
+    expect(css).toContain(`--md-positive: ${palette(SEED, false).positive};`);
+    expect((await sheet(false)).status).toBe(404);
+
+    // New wallpaper colours, new URL.
+    store.setSystemColours(uid, { ...light, primary: "#5a3f8c" }, dark, phone.device);
+    const next = (await req("GET", "/")).text.match(/\/theme\/system\.css\?v=([0-9a-f]{12})/)![1];
+    expect(next).not.toBe(href![2]);
+
+    // Saving the form without a pick keeps them; a preset switches away.
+    await req("POST", "/me/accent", { custom: "#1e7a5f", custom_was: "#1e7a5f" });
+    expect(store.colour(uid).mode).toBe("system");
+    await req("POST", "/me/accent", { accent: "00838f", custom: "#1e7a5f", custom_was: "#1e7a5f" });
+    expect(store.colour(uid)).toEqual({ mode: "seed", accent: "00838f" });
+    expect((await req("GET", "/")).text).toContain('href="/theme/00838f.css"');
+    expect((await sheet()).status).toBe(404);
+    await req("POST", "/me/accent", { reset: "1" });
   });
 });
 
@@ -325,5 +377,138 @@ describe("website details", () => {
     const balances = await req("GET", `/l/${id}?tab=balances`);
     expect(balances.text).toContain("pays you");
     expect(balances.text).not.toContain(`pays ${stan.name}<`);
+  });
+});
+
+describe("groups on the website", () => {
+  /** Signs account `userId` in on a fresh session, runs `fn`, then goes back to the admin's session. */
+  const as = async (userId: string, fn: () => Promise<void>) => {
+    const saved = cookie;
+    cookie = "";
+    await req("POST", `/invite/${store.createInvite(userId, "pair")}`);
+    try {
+      await fn();
+    } finally {
+      cookie = saved;
+    }
+  };
+  const groupId = (name: string) => store.groups().find((g) => g.name === name)!.id;
+
+  test("the admin page makes a group, puts people in, and shows each person's groups as chips", async () => {
+    const olga = store.createUser("Olga", false);
+    const piet = store.createUser("Piet", false);
+    const page = await req("GET", "/admin");
+    expect(page.text).toContain("No groups yet");
+    expect(page.text).toContain("In no group");
+
+    expect((await req("POST", "/admin/groups", { name: "" })).location).toContain("err=");
+    const made = await req("POST", "/admin/groups", { name: "Neighbours" });
+    const g = groupId("Neighbours");
+    expect(made.location).toBe(`/admin?open=${g}#group-${g}`);
+    // The group's row is open when the page comes back.
+    expect((await req("GET", made.location!)).text).toContain(`id="group-${g}" open=""`);
+    await req("POST", `/admin/groups/${g}`, { action: "add", user: olga.id });
+    await req("POST", "/admin/groups/join", { group: g, user: piet.id });
+    expect(store.group(g)!.users.map((u) => u.name)).toEqual(["Olga", "Piet"]);
+
+    const after = (await req("GET", "/admin")).text;
+    expect(after).toContain(`id="group-${g}"`);
+    expect(after).toMatch(/class="chip input"[^>]*title="Take Olga out of Neighbours"/);
+    await req("POST", `/admin/groups/${g}`, { action: "rename", name: "Street" });
+    expect(store.group(g)!.name).toBe("Street");
+    await req("POST", `/admin/groups/${g}`, { action: "remove", user: piet.id, back: "users" });
+    expect(store.groupsOf(piet.id)).toEqual([]);
+    expect(store.groupsOf(olga.id)).toEqual([{ id: g, name: "Street" }]);
+    const gone = await req("POST", `/admin/groups/${g}`, { action: "delete" });
+    expect(new URL(gone.location!, "https://x").searchParams.get("ok")).toContain("Deleted Street");
+    expect(store.group(g)).toBeNull();
+  });
+
+  test("pickers show only people who share a group, and say why when nobody does", async () => {
+    const quinn = store.createUser("Quinn", false);
+    const rosa = store.createUser("Rosa", false);
+    const sam = store.createUser("Sam", false);
+    await as(quinn.id, async () => {
+      for (const p of ["/new", "/new?kind=direct"]) {
+        const r = await req("GET", p);
+        expect(r.text).toContain("No one to add yet. Ask an admin to put you in a group.");
+        expect(r.text).not.toContain("Rosa");
+      }
+    });
+    const g = store.createGroup("Quinn and Rosa");
+    store.addToGroup(g.id, quinn.id);
+    store.addToGroup(g.id, rosa.id);
+    await as(quinn.id, async () => {
+      const page = (await req("GET", "/new")).text;
+      expect(page).toContain(`value="${rosa.id}"`);
+      expect(page).not.toContain(`value="${sam.id}"`);
+      expect(page).not.toContain("No one to add yet");
+      // A forged form with Sam in it is refused by the server.
+      const forged = await req("POST", "/new", { kind: "group", name: "Sneaky", currency: "EUR", users: [rosa.id, sam.id] });
+      expect(forged.location).toContain("err=");
+      const made = await req("POST", "/new", { kind: "group", name: "Rent", currency: "EUR", users: [rosa.id] });
+      const id = made.location!.split("/").pop()!;
+      const more = (await req("GET", `/l/${id}?tab=more`)).text;
+      expect(more).not.toContain(`value="${sam.id}"`);
+      const add = await req("POST", `/l/${id}/members`, { user: sam.id });
+      expect(add.location).toContain("err=");
+      expect(store.ledgers.get(id)!.members.some((m) => m.user === sam.id)).toBe(false);
+    });
+  });
+
+  test("admins rename accounts and sign out their devices", async () => {
+    const tess = store.createUser("Tess", false);
+    const d = store.redeemInvite(store.createInvite(tess.id, "pair"), "Tess's tablet")!;
+    expect((await req("GET", "/admin")).text).toContain("Tess&#39;s tablet");
+    await req("POST", `/admin/users/${tess.id}`, { action: "name", name: "Tessa" });
+    expect(store.user(tess.id)!.name).toBe("Tessa");
+    expect((await req("POST", `/admin/users/${tess.id}`, { action: "name", name: " " })).location).toContain("err=");
+    await req("POST", `/admin/devices/${d.device}/revoke`);
+    expect(store.auth(d.token)).toBeNull();
+  });
+
+  test("repeating entries on their own: made, edited and listed like in the app", async () => {
+    const id = [...store.ledgers.keys()][0];
+    const state = store.ledgers.get(id)!;
+    const [s, a] = state.members.map((m) => m.id);
+    expect((await req("GET", `/l/${id}/rules/new`)).text).toContain("New repeating entry");
+    const base = {
+      kind: "expense",
+      amount: "12,50",
+      currency: "EUR",
+      title: "Gym",
+      date: "2026-12-01",
+      payer: s,
+      split_mode: "equal",
+      [`in_${s}`]: "1",
+      [`in_${a}`]: "1",
+      repeat_interval: "1",
+      repeat_mode: "confirm",
+      repeat_end: "",
+    };
+    expect((await req("POST", `/l/${id}/rules/save`, { ...base, repeat: "" })).location).toContain("err=");
+    const before = store.ledgers.get(id)!.entries.size;
+    expect((await req("POST", `/l/${id}/rules/save`, { ...base, repeat: "month" })).location).toBe(`/l/${id}?tab=more`);
+    const rule = [...store.ledgers.get(id)!.rules.values()].find((r) => r.template.title === "Gym")!;
+    expect(rule).toMatchObject({ mode: "confirm", every: "month", start: "2026-12-01" });
+    // No entry is added for a rule on its own.
+    expect(store.ledgers.get(id)!.entries.size).toBe(before);
+
+    const edit = (await req("GET", `/l/${id}/rules/${rule.id}/edit`)).text;
+    expect(edit).toContain("Edit repeating entry");
+    expect(edit).toContain(`name="rule_id" value="${rule.id}"`);
+    await req("POST", `/l/${id}/rules/save`, { ...base, rule_id: rule.id, title: "Gym card", repeat: "week", repeat_interval: "2" });
+    expect(store.ledgers.get(id)!.rules.get(rule.id)).toMatchObject({ every: "week", interval: 2, template: { title: "Gym card" } });
+    expect((await req("GET", `/l/${id}?tab=more`)).text).toContain(`/l/${id}/rules/${rule.id}/edit`);
+  });
+
+  test("stats have the app's quick ranges", async () => {
+    const id = [...store.ledgers.keys()][0];
+    const page = (await req("GET", `/l/${id}?tab=stats`)).text;
+    expect(page).toContain("All time");
+    expect(page).toContain("This month");
+    expect(page).toMatch(/class="chip active" href="\/l\/[^"]+\?tab=stats" aria-current="page">All time/);
+    const year = new Date().toISOString().slice(0, 4);
+    expect((await req("GET", `/l/${id}?tab=stats&from=${year}-01-01`)).text).toMatch(/class="chip active"[^>]*>This year/);
   });
 });

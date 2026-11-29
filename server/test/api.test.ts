@@ -6,6 +6,10 @@ import { buildApp } from "../src/app";
 import { wireLive } from "../src/http";
 import { runAutoRules } from "../src/jobs";
 import { Store } from "../src/store";
+import { palette, roles, SEED } from "../src/theme";
+
+/** A full role map in one colour, the shape a phone uploads for system colours. */
+const wallpaper = (hex: string) => Object.fromEntries(Object.keys(roles).map((k) => [k, hex]));
 
 const dir = mkdtempSync(join(tmpdir(), "splititer-test-"));
 const store = new Store(dir);
@@ -201,21 +205,60 @@ describe("api", () => {
     expect(store.users().length).toBe(before);
   });
 
-  test("accent per device, and its palette", async () => {
+  test("one colour per account: default, a seed, or system colours from a phone", async () => {
     const second = store.createInvite(annaId);
     const other = (await call("POST", "/api/pair", undefined, { token: second, device_name: "tablet" })).json.token as string;
+    expect((await call("GET", "/api/me/accent", anna)).json).toEqual({ mode: "default", accent: null, light: null, dark: null, device: null });
+
+    // A seed is the account's, so every device of Anna gets it.
     const r = await call("PUT", "/api/me/accent", anna, { accent: "#1E88E5" });
     expect(r.status).toBe(200);
-    expect(r.json.accent).toBe("1e88e5");
-    const mine = (await call("GET", "/api/me/devices", anna)).json;
-    expect(mine.find((d: any) => d.current).accent).toBe("1e88e5");
-    // Only the calling device changes.
-    expect((await call("GET", "/api/me/devices", other)).json.find((d: any) => d.current).accent).toBeNull();
+    expect(r.json).toMatchObject({ mode: "seed", accent: "1e88e5", device: null });
+    expect(r.json.light).toEqual(palette("#1e88e5", false));
+    expect((await call("GET", "/api/me/accent", other)).json).toEqual(r.json);
+    // Apps from 0.2 read the colour from their device row.
+    expect((await call("GET", "/api/me/devices", other)).json.find((d: any) => d.current).accent).toBe("1e88e5");
     // The default colour and null both mean no accent.
-    expect((await call("PUT", "/api/me/accent", anna, { accent: "1e7a5f" })).json.accent).toBeNull();
+    expect((await call("PUT", "/api/me/accent", anna, { accent: "1e7a5f" })).json.mode).toBe("default");
     expect((await call("PUT", "/api/me/accent", anna, { accent: null })).json.accent).toBeNull();
     expect((await call("PUT", "/api/me/accent", anna, { accent: "blue" })).status).toBe(422);
     expect((await call("PUT", "/api/me/accent", undefined, { accent: "1e88e5" })).status).toBe(401);
+
+    // System colours: every role, light and dark, as the phone read them. The other device renders them.
+    const light = wallpaper("#3a5f8c");
+    const dark = wallpaper("#a8c8ff");
+    const sys = await call("PUT", "/api/me/accent/system", anna, { light, dark });
+    expect(sys.status).toBe(200);
+    expect(sys.json.mode).toBe("system");
+    expect(sys.json.accent).toBeNull();
+    expect(sys.json.light.primary).toBe("#3a5f8c");
+    expect(sys.json.dark.surface).toBe("#a8c8ff");
+    // Money keeps the default greens.
+    expect(sys.json.light.positive).toBe(palette(SEED, false).positive);
+    expect(sys.json.dark.onPositiveContainer).toBe(palette(SEED, true).onPositiveContainer);
+    expect(sys.json.device).toMatchObject({ name: "test", current: true });
+    const seen = (await call("GET", "/api/me/accent", other)).json;
+    expect(seen.light).toEqual(sys.json.light);
+    expect(seen.device).toMatchObject({ name: "test", current: false });
+    expect((await call("GET", "/api/me/devices", other)).json.find((d: any) => d.current).accent).toBeNull();
+
+    // Only the known roles, all of them, as #rrggbb, light and dark both.
+    const bad = [
+      { light, dark: { ...dark, primary: "blue" } },
+      { light: { ...light, sparkle: "#ffffff" }, dark },
+      { light: { ...light, primary: "#12345" }, dark },
+      { light: (({ surfaceDim: _s, ...rest }) => rest)(light), dark },
+      { light },
+      { light, dark: [] },
+      {},
+    ];
+    for (const body of bad) expect((await call("PUT", "/api/me/accent/system", anna, body)).status).toBe(422);
+    expect((await call("GET", "/api/me/accent", anna)).json.light.primary).toBe("#3a5f8c");
+
+    // A seed from any device replaces system colours.
+    expect((await call("PUT", "/api/me/accent", other, { accent: "d81b60" })).json).toMatchObject({ mode: "seed", device: null });
+    expect((await call("GET", "/api/me/accent", anna)).json.mode).toBe("seed");
+    await call("PUT", "/api/me/accent", anna, { accent: null });
 
     // The palette needs no token and caches for good.
     const p = await call("GET", "/api/theme/1e88e5");
@@ -232,6 +275,35 @@ describe("api", () => {
     expect((await call("GET", "/api/theme/12345")).status).not.toBe(200);
   });
 
+  test("the colour moves from the most recently seen device to the account, once", () => {
+    const d = mkdtempSync(join(tmpdir(), "splititer-migrate-"));
+    const s = new Store(d);
+    const u = s.createUser("Old", false);
+    const plain = s.createUser("Plain", false);
+    const dev = (id: string, user: string, seen: string | null, accent: string | null) =>
+      s.db
+        .query("INSERT INTO devices (id, user_id, name, token_hash, created_at, last_seen_at, accent) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(id, user, id, "hash-" + id, "2026-01-01T00:00:00Z", seen, accent);
+    dev("phone", u.id, "2026-11-01T00:00:00Z", "1e88e5");
+    dev("laptop", u.id, "2026-11-20T00:00:00Z", "d81b60");
+    dev("tablet", u.id, "2026-11-29T00:00:00Z", null);
+    dev("old", u.id, "2025-01-01T00:00:00Z", "795548");
+    dev("plain-phone", plain.id, "2026-11-29T00:00:00Z", null);
+    // Back to how a 0.2 database looks: no colour columns on users.
+    for (const col of ["accent", "system_colours", "system_device"]) s.db.exec(`ALTER TABLE users DROP COLUMN ${col}`);
+    s.db.close();
+
+    const after = new Store(d);
+    expect(after.colour(u.id)).toEqual({ mode: "seed", accent: "d81b60" });
+    expect(after.colour(plain.id)).toEqual({ mode: "default" });
+    // The device column stays, and opening again changes nothing.
+    after.setSeed(u.id, "00838f");
+    after.db.close();
+    const again = new Store(d);
+    expect(again.colour(u.id)).toEqual({ mode: "seed", accent: "00838f" });
+    expect((again.db.query("SELECT accent FROM devices WHERE id = 'laptop'").get() as any).accent).toBe("d81b60");
+  });
+
   test("events are append-only in the database", () => {
     expect(() => store.db.exec("DELETE FROM events")).toThrow();
     expect(() => store.db.exec("UPDATE events SET type = 'x'")).toThrow();
@@ -246,6 +318,134 @@ describe("api", () => {
   test("cross-site form posts are refused", async () => {
     const r = await call("POST", "/api/me/invite", undefined, {}, { origin: "https://evil.example" });
     expect(r.status).toBe(403);
+  });
+});
+
+describe("groups", () => {
+  // Pairs through the store, so these tests stay clear of the pairing rate limit.
+  const pair = async (name: string) => {
+    const u = store.createUser(name, false);
+    return { token: store.redeemInvite(store.createInvite(u.id), "test")!.token, id: u.id };
+  };
+  const created = (name: string, members: { id: string; name: string; user: string | null }[]) => ({
+    id: crypto.randomUUID(),
+    type: "ledger.created",
+    data: { kind: "group", name, currency: "EUR", members },
+  });
+  const expense = (parts: string[]) => ({
+    id: crypto.randomUUID(),
+    type: "entry.created",
+    data: {
+      id: crypto.randomUUID(),
+      kind: "expense",
+      title: "Bread",
+      date: "2026-11-20",
+      currency: "EUR",
+      amount: 600,
+      rate: null,
+      payers: [{ member: parts[0], amount: 600 }],
+      split: { mode: "equal", parts: parts.map((member) => ({ member, value: 1 })) },
+      category: null,
+      note: null,
+      photo: null,
+    },
+  });
+
+  test("admins make, rename and delete groups, and put people in and out", async () => {
+    const { id: kim } = await pair("Kim");
+    expect((await call("POST", "/api/admin/groups", bob, { name: "Nope" })).status).toBe(403);
+    expect((await call("GET", "/api/admin/groups", bob)).status).toBe(403);
+    expect((await call("POST", "/api/admin/groups", anna, { name: "  " })).status).toBe(422);
+    const g = await call("POST", "/api/admin/groups", anna, { name: "Climbing" });
+    expect(g.status).toBe(201);
+    expect(g.json).toMatchObject({ name: "Climbing", users: [] });
+    expect((await call("POST", `/api/admin/groups/${g.json.id}`, anna, { name: "Bouldering" })).json.name).toBe("Bouldering");
+    expect((await call("POST", `/api/admin/groups/${g.json.id}/users`, anna, { user: "nobody" })).status).toBe(404);
+    const added = await call("POST", `/api/admin/groups/${g.json.id}/users`, anna, { user: kim });
+    expect(added.json.users).toEqual([{ id: kim, name: "Kim" }]);
+    // Twice is harmless.
+    await call("POST", `/api/admin/groups/${g.json.id}/users`, anna, { user: kim });
+    const rows = (await call("GET", "/api/admin/users", anna)).json;
+    expect(rows.find((u: any) => u.id === kim).groups).toEqual([{ id: g.json.id, name: "Bouldering" }]);
+    expect(rows.find((u: any) => u.id === bobId).groups).toEqual([]);
+    expect((await call("DELETE", `/api/admin/groups/${g.json.id}/users/${kim}`, anna)).json.users).toEqual([]);
+    expect((await call("DELETE", `/api/admin/groups/${g.json.id}`, anna)).status).toBe(200);
+    expect((await call("DELETE", `/api/admin/groups/${g.json.id}`, anna)).status).toBe(404);
+    expect((await call("GET", "/api/admin/groups", anna)).json.some((x: any) => x.id === g.json.id)).toBe(false);
+  });
+
+  test("people see only accounts that share a group; admins see everyone; no group sees nobody", async () => {
+    const gina = await pair("Gina");
+    const hugo = await pair("Hugo");
+    const ivy = await pair("Ivy");
+    const g = (await call("POST", "/api/admin/groups", anna, { name: "Flat" })).json;
+    await call("POST", `/api/admin/groups/${g.id}/users`, anna, { user: gina.id });
+    await call("POST", `/api/admin/groups/${g.id}/users`, anna, { user: hugo.id });
+
+    expect((await call("GET", "/api/users", gina.token)).json).toEqual([{ id: hugo.id, name: "Hugo" }]);
+    expect((await call("GET", "/api/users", ivy.token)).json).toEqual([]);
+    const all = (await call("GET", "/api/users", anna)).json.map((u: any) => u.id);
+    expect(all).toEqual(expect.arrayContaining([gina.id, hugo.id, ivy.id, bobId]));
+    expect(all).not.toContain(annaId);
+    // A disabled account is nobody's to pick.
+    store.updateUser(hugo.id, { disabled: true });
+    expect((await call("GET", "/api/users", gina.token)).json).toEqual([]);
+    store.updateUser(hugo.id, { disabled: false });
+  });
+
+  test("the server refuses unseen people, and members already in a ledger stay", async () => {
+    const lena = await pair("Lena");
+    const max = await pair("Max");
+    const noor = await pair("Noor");
+    const g = (await call("POST", "/api/admin/groups", anna, { name: "Lena and Max" })).json;
+    await call("POST", `/api/admin/groups/${g.id}/users`, anna, { user: lena.id });
+    await call("POST", `/api/admin/groups/${g.id}/users`, anna, { user: max.id });
+    const post = (ledger: string, token: string, ev: unknown) => call("POST", `/api/ledgers/${ledger}/events`, token, ev);
+
+    // Lena may start a ledger with Max, not with Noor.
+    const shared = "groups-shared";
+    expect((await post(shared, lena.token, created("Rent", [{ id: "l", name: "Lena", user: lena.id }, { id: "x", name: "Max", user: max.id }]))).status).toBe(201);
+    const refused = await post("groups-refused", lena.token, created("Nope", [{ id: "l", name: "Lena", user: lena.id }, { id: "n", name: "Noor", user: noor.id }]));
+    expect(refused.status).toBe(403);
+    expect(refused.json.error).toBe("not_visible");
+    expect(store.ledgers.has("groups-refused")).toBe(false);
+    // Nor add her later, nor link a guest to her.
+    expect((await post(shared, lena.token, { id: crypto.randomUUID(), type: "member.added", data: { id: "n", name: "Noor", user: noor.id } })).status).toBe(403);
+    expect((await post(shared, lena.token, { id: crypto.randomUUID(), type: "member.added", data: { id: "guest", name: "Guest", user: null } })).status).toBe(201);
+    expect((await post(shared, lena.token, { id: crypto.randomUUID(), type: "member.linked", data: { id: "guest", user: noor.id } })).status).toBe(403);
+    expect(store.ledgers.get(shared)!.members.some((m) => m.user === noor.id)).toBe(false);
+
+    // An admin can put Noor in with Lena. From then on they work together in that ledger as before.
+    const mixed = "groups-mixed";
+    expect(
+      (
+        await post(mixed, anna, created("Party", [
+          { id: "a", name: "Anna", user: annaId },
+          { id: "l", name: "Lena", user: lena.id },
+          { id: "n", name: "Noor", user: noor.id },
+        ]))
+      ).status,
+    ).toBe(201);
+    const seen = (await call("GET", `/api/ledgers/${mixed}`, lena.token)).json;
+    expect(seen.members.map((m: any) => m.name)).toEqual(["Anna", "Lena", "Noor"]);
+    expect((await post(mixed, lena.token, expense(["l", "n"]))).status).toBe(201);
+    expect((await call("GET", "/api/people", lena.token)).json.some((p: any) => p.user === noor.id)).toBe(true);
+    expect((await call("GET", "/api/users", lena.token)).json.some((u: any) => u.id === noor.id)).toBe(false);
+
+    // Taking Max out of the group hides him from new ledgers only.
+    await call("DELETE", `/api/admin/groups/${g.id}/users/${max.id}`, anna);
+    expect((await call("GET", "/api/users", lena.token)).json).toEqual([]);
+    expect((await post(shared, lena.token, expense(["l", "x"]))).status).toBe(201);
+    expect((await call("GET", `/api/ledgers/${shared}`, lena.token)).json.members.some((m: any) => m.name === "Max")).toBe(true);
+    // Lena takes Noor out and brings her back; she was a member already, so that is no new pick.
+    const settled = "groups-settled";
+    await post(settled, anna, created("Lunch", [
+      { id: "a", name: "Anna", user: annaId },
+      { id: "l", name: "Lena", user: lena.id },
+      { id: "n", name: "Noor", user: noor.id },
+    ]));
+    expect((await post(settled, lena.token, { id: crypto.randomUUID(), type: "member.left", data: { id: "n" } })).status).toBe(201);
+    expect((await post(settled, lena.token, { id: crypto.randomUUID(), type: "member.rejoined", data: { id: "n" } })).status).toBe(201);
   });
 });
 

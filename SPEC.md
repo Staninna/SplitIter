@@ -35,11 +35,25 @@ Every dependency is FOSS and AGPL-compatible, its licence noted where it is decl
   single-use **reset link** (`/reset/<token>`, valid 48 hours) and sends it outside SplitIter;
   opening it lets the person choose a new password and signs that device in.
 - Users see and revoke their own devices, and can make a pairing link for another device of their
-  own. Admins can disable accounts, set an account's email, revoke devices, make a new pairing or
-  reset link and promote admins.
+  own. Admins can rename and disable accounts, set an account's email, revoke devices, make a new
+  pairing or reset link and promote admins.
 - Admins see only the ledgers they are a member of.
 - The pairing and invite endpoints are rate-limited per client IP (`CF-Connecting-IP`).
 - State-changing web requests must carry a same-origin `Origin` header.
+
+### Groups: who sees whom
+
+- Admins keep **groups** of accounts: they create, rename and delete them and put people in or take
+  them out. An account can be in any number of groups.
+- Wherever an account can be picked (`GET /api/users`, the new-ledger page, adding a member, linking
+  a guest), a non-admin sees only active accounts that share at least one group with them. Admins
+  see everyone. An account in no group sees nobody, and the pickers say to ask an admin.
+- People already in a ledger together stay there: the ledger, its balances, entries and the
+  per-person totals work as before, also after a group changes. Hiding applies to picking new
+  people only.
+- The server enforces it. A `ledger.created`, `member.added` or `member.linked` that names an account
+  the author can't pick is refused with 403 `not_visible`, whichever client sends it.
+  `member.rejoined` brings back someone who was a member already, so it is never refused for this.
 
 ## Ledgers
 
@@ -154,9 +168,9 @@ The server validates each event against the replayed state, then appends it.
 | `ledger.created` | `{kind: "group"\|"direct", name, currency, members: [{id, name, user\|null}]}`; the author must be a member; direct ledgers have exactly 2 members and `name: ""` |
 | `ledger.updated` | `{name}` (groups only) |
 | `ledger.archived`, `ledger.unarchived` | `{}`; archived ledgers are read-only until unarchived |
-| `member.added` | `{id, name, user\|null}` (groups only; a user may appear once) |
+| `member.added` | `{id, name, user\|null}` (groups only; a user may appear once; 403 `not_visible` for an account the author can't pick, see Groups) |
 | `member.renamed` | `{id, name}` (guests only) |
-| `member.linked` | `{id, user}` (guest to account) |
+| `member.linked` | `{id, user}` (guest to account; 403 `not_visible` as for `member.added`) |
 | `member.left` | `{id}` (balance must be zero) |
 | `member.rejoined` | `{id}` |
 | `category.added` | `{id, name, emoji}` |
@@ -205,11 +219,13 @@ back to `Accept-Language`, then English.
 | `POST /api/reset` `{token, password, device_name}` | `{token, user}`; 400 `invalid_reset` |
 | `GET /api/me` / `PATCH /api/me` `{name?, iban?, locale?}` | `{id, name, email, has_password, iban, locale, admin}` |
 | `POST /api/me/password` `{current?, new}` | the user; 403 `wrong_password` |
-| `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices: `[{id, user_id, name, created_at, last_seen_at, revoked_at, accent, current}]`; `current` marks the calling device |
+| `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices: `[{id, user_id, name, created_at, last_seen_at, revoked_at, accent, current}]`; `current` marks the calling device; `accent` is the account's seed (null for the default and for system colours), kept for apps from 0.2 |
 | `POST /api/me/invite` | `{url}` pairing link for another own device |
-| `PUT /api/me/accent` `{accent: "rrggbb"\|null}` | `{accent}` for the calling device; the default colour and null both store null; 422 `invalid` for anything else |
+| `GET /api/me/accent` | the account's colour, see below |
+| `PUT /api/me/accent` `{accent: "rrggbb"\|null}` | sets a seed for the account and answers like `GET`; the default colour and null both mean the default theme; replaces system colours; 422 `invalid` for anything else |
+| `PUT /api/me/accent/system` `{light, dark}` | system colours: the role maps the calling phone read from its wallpaper; answers like `GET`; 422 `invalid` unless `light` and `dark` each hold every role name of `roles` in `theme.ts`, as `#rrggbb`, and nothing else |
 | `GET /api/theme/{rrggbb}` | `{accent, light, dark}`, every colour role of `palette()` as `#rrggbb` per scheme, money colours included; no token needed, cached for a year (`immutable`) |
-| `GET /api/users` | `[{id, name}]` active users, to add to ledgers |
+| `GET /api/users` | `[{id, name}]` the active accounts the caller can add to a ledger, the caller not included: those sharing a group with them, or everyone for an admin |
 | `GET /api/ledgers` | `[{id, kind, name, currency, archived, balance, seq, members, updated_at}]` (balance is mine; `members` is the count of members who have not left; for direct ledgers `name` is the other person's name) |
 | `GET /api/ledgers/{id}` | full state, see below |
 | `POST /api/ledgers/{id}/events` | `{seq, duplicate}`; 201 when new, 200 for a duplicate, 409 `exists` when the event ID belongs to another ledger |
@@ -223,7 +239,21 @@ back to `Accept-Language`, then English.
 | `GET /api/photos/{uuid}` | the JPEG |
 | `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | Web Push (website only) |
 | `GET /api/stream` | SSE, `event: ledger`, `data: {ledger, seq}` |
-| `GET /api/admin/users`, `POST /api/admin/users` `{name, email?, admin}` (409 `exists` or 422 for the email before any account is made), `POST /api/admin/users/{id}` `{name?, email?, admin?, disabled?}`, `POST /api/admin/users/{id}/invite`, `POST /api/admin/users/{id}/reset`, `DELETE /api/admin/devices/{id}` | admin |
+| `GET /api/admin/users`, `POST /api/admin/users` `{name, email?, admin}` (409 `exists` or 422 for the email before any account is made), `POST /api/admin/users/{id}` `{name?, email?, admin?, disabled?}`, `POST /api/admin/users/{id}/invite`, `POST /api/admin/users/{id}/reset`, `DELETE /api/admin/devices/{id}` | admin; user rows carry `devices` and `groups: [{id, name}]` |
+| `GET /api/admin/groups`, `POST /api/admin/groups` `{name}` (201), `POST /api/admin/groups/{id}` `{name}`, `DELETE /api/admin/groups/{id}`, `POST /api/admin/groups/{id}/users` `{user}`, `DELETE /api/admin/groups/{id}/users/{user}` | admin; a group is `{id, name, created_at, users: [{id, name}]}`; names have 1 to 60 characters (422 otherwise) |
+
+The account's colour (`GET /api/me/accent`), the same on the website and every device:
+
+```json
+{"mode": "default" | "seed" | "system", "accent": "rrggbb" | null,
+ "light": {"primary": "#…", "…": "#…"} | null, "dark": {…} | null,
+ "device": {"id": "…", "name": "Pixel 9", "current": true} | null}
+```
+
+`light` and `dark` hold every role to render as-is, money colours included: the seed's
+`palette()` for `seed`, the uploaded roles plus the default money colours for `system`, null for
+`default`. `device` is the phone that sent system colours; `current` says whether that is the
+caller.
 
 Ledger state (`GET /api/ledgers/{id}`):
 
@@ -257,20 +287,31 @@ colour roles (light and dark), the Expressive shape scale (pill buttons, 28 px c
 press), emphasised type, spring-like motion, top app bar, FAB, navigation bar on phones and rail on
 wide screens, bottom sheets as `<dialog>`.
 
-Pages: home (ledgers, per-person totals), ledger (entries, balances and settle, activity, stats,
-rules, members), entry form, entry history, new ledger, profile (name, IBAN, language, colour,
-devices, pair another device, notifications), admin (users), pairing.
+Pages: home (ledgers, per-person totals), ledger (entries, balances and settle, activity, stats
+with quick ranges and any date range, rules, members), entry form, repeating-entry form (new and
+edit), entry history, new ledger, profile (name, IBAN, language, colour, devices, pair another
+device, notifications), admin (users with their groups and devices, groups), pairing.
 
 The navigation bar holds destinations only (home, profile, admin); creating a ledger or an entry is
 the FAB. Full-screen forms (new ledger, entry form) hide the navigation bar and show a close icon.
 
-**Accent colour per device.** Under profile, a signed-in browser can pick an accent: a preset
-swatch or any colour. It belongs to that device, not the account, and is stored in the nullable
-`devices.accent` column as six lower-case hex digits (null is the default green). The server makes
-a tonal-spot scheme from it (light and dark) and serves it at `GET /theme/<hex>.css`, which only
-accepts six lower-case hex digits and caches for a year (`immutable`). Pages link it after
-`tokens.css` when the device has an accent, and the `theme-color` meta follows the scheme's surface.
-Money colours stay green and red whatever the accent.
+**One colour for the account.** The colour belongs to the account, so the website and every device
+show the same one. It is the default theme, a seed (a preset swatch or any colour, stored in
+`users.accent` as six lower-case hex digits) or **system colours**: the full light and dark role
+maps a phone on Android 12 or newer read from its wallpaper (`users.system_colours`, JSON), and the
+device that sent them (`users.system_device`). Accounts from 0.2 took the accent of their most
+recently seen device that had one; the old `devices.accent` column stays, unused.
+
+For a seed the server makes a tonal-spot scheme (light and dark) and serves it at
+`GET /theme/<hex>.css`, which only accepts six lower-case hex digits and caches for a year
+(`immutable`). For system colours it serves the stored roles at `GET /theme/system.css` to the
+signed-in account (`private`, `immutable`); pages link it with `?v=` and a hash of the sheet, so a
+new palette gets a new URL. Pages link either sheet after `tokens.css`, and the `theme-color` meta
+follows its surface. Money colours stay the default greens in every state.
+
+Under profile, picking a preset or any colour switches the account to it, also away from system
+colours. With system colours on, the page says so and names the phone they come from. Turning them
+on is for the app only, since a browser can't read the wallpaper.
 
 Open tabs refresh over SSE. Web Push (VAPID keys made on first start) notifies when no tab is open.
 

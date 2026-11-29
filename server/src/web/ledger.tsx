@@ -33,7 +33,7 @@ import {
 import { rateFor } from "../rates";
 import { newId } from "../store";
 import { Avatar, dateLabel, Empty, Icon, icons, Money, Notice, Page, relTime } from "./layout";
-import { back, base, CURRENCIES, errMsg, Flash, qrSvg, tr, type WebCtx } from "./routes";
+import { back, base, CURRENCIES, errMsg, Flash, NobodyToPick, qrSvg, tr, type WebCtx } from "./routes";
 import { BarList, MonthChart } from "./stats";
 
 const TABS = ["entries", "balances", "activity", "stats", "more"] as const;
@@ -368,8 +368,31 @@ export function ledgerRoutes() {
       const from = c.req.query("from");
       const to = c.req.query("to");
       const s = stats(store, state, locale, isDate(from) ? from : undefined, isDate(to) ? to : undefined);
+      // The app's quick ranges; the date fields below stay for any other range.
+      const day = today();
+      const ranges = [
+        { label: "stats.range.all", from: "" },
+        { label: "stats.range.month", from: day.slice(0, 8) + "01" },
+        { label: "stats.range.year", from: day.slice(0, 5) + "01-01" },
+      ];
+      const fromNow = isDate(from) ? from : "";
+      const toNow = isDate(to) ? to : "";
       body = (
         <>
+          <nav class="range-chips" aria-label={t("tab.stats")}>
+            {ranges.map((r) => {
+              const active = !toNow && fromNow === r.from;
+              return (
+                <a
+                  class={active ? "chip active" : "chip"}
+                  href={`/l/${state.id}?tab=stats${r.from ? `&from=${r.from}` : ""}`}
+                  aria-current={active ? "page" : undefined}
+                >
+                  {t(r.label)}
+                </a>
+              );
+            })}
+          </nav>
           <form method="get" action={`/l/${state.id}`} class="filters">
             <input type="hidden" name="tab" value="stats" />
             <label class="field">
@@ -727,6 +750,75 @@ export function ledgerRoutes() {
     return act(c, state, "rule.stopped", { id: c.req.param("rid") }, `/l/${state.id}?tab=more`);
   });
 
+  // A repeating entry on its own, as the app makes them: the entry form with a schedule and no entry.
+  app.get("/:id/rules/new", (c) => {
+    const state = ledgerOr404(c);
+    if (!state || state.archived) return notFound(c);
+    const me = memberOfUser(state, c.get("user").id)!;
+    const active = state.members.filter((m) => !m.left);
+    const prefill: Partial<Entry> = {
+      kind: "expense",
+      date: today(),
+      currency: state.currency,
+      payers: [{ member: me.id, amount: 0 }],
+      split: { mode: "equal", parts: active.map((m) => ({ member: m.id, value: 1 })) },
+    };
+    return c.html(<EntryForm c={c} state={state} entry={prefill} schedule={{ id: null, mode: "auto", every: "month", interval: 1, end: null }} />);
+  });
+
+  app.get("/:id/rules/:rid/edit", (c) => {
+    const state = ledgerOr404(c);
+    if (!state || state.archived) return notFound(c);
+    const r = state.rules.get(c.req.param("rid"));
+    if (!r || r.stopped) return notFound(c);
+    return c.html(
+      <EntryForm
+        c={c}
+        state={state}
+        entry={{ ...r.template, date: r.start }}
+        schedule={{ id: r.id, mode: r.mode, every: r.every, interval: r.interval, end: r.end }}
+      />,
+    );
+  });
+
+  app.post("/:id/rules/save", async (c) => {
+    const state = ledgerOr404(c);
+    if (!state) return notFound(c);
+    const t = tr(c);
+    const store = c.get("store");
+    const u = c.get("user");
+    const f = await c.req.formData();
+    const ruleId = String(f.get("rule_id") ?? "");
+    const formUrl = ruleId ? `/l/${state.id}/rules/${ruleId}/edit` : `/l/${state.id}/rules/new`;
+    let parsed: ReturnType<typeof parseEntryForm>;
+    try {
+      parsed = parseEntryForm(f, state, t);
+      if (!parsed.repeat) throw new Error(t("rule.every.need"));
+    } catch (e) {
+      return back(c, formUrl, { err: (e as Error).message });
+    }
+    try {
+      if (parsed.newCategory) {
+        const cid = newId();
+        store.append(state.id, { id: newId(), type: "category.added", data: { id: cid, ...parsed.newCategory } }, u.id);
+        parsed.entry.category = cid;
+      }
+      const { date, rule: _r, occurrence: _o, ...template } = parsed.entry;
+      store.append(
+        state.id,
+        {
+          id: String(f.get("event_id") || newId()),
+          type: ruleId ? "rule.updated" : "rule.created",
+          data: { id: ruleId || newId(), ...parsed.repeat, start: date, template },
+        },
+        u.id,
+      );
+    } catch (e) {
+      return back(c, formUrl, { err: errMsg(e) });
+    }
+    return c.redirect(`/l/${state.id}?tab=more`, 303);
+  });
+
   // ---- members, categories, settings ------------------------------------------------------------------
   app.post("/:id/members", async (c) => {
     const state = ledgerOr404(c);
@@ -821,7 +913,8 @@ function More({ c, state, t, locale }: { c: WebCtx; state: LedgerState; t: T; lo
   const u = c.get("user");
   const bal = balances(state);
   const ro = state.archived;
-  const users = store.users().filter((x) => !x.disabled);
+  // New people come from those you share a group with; members already here stay either way.
+  const users = store.pickable(u.id);
   const memberUsers = new Set(state.members.filter((m) => m.user && !m.left).map((m) => m.user));
   const addable = users.filter((x) => !memberUsers.has(x.id));
   const linkable = users.filter((x) => !state.members.some((m) => m.user === x.id));
@@ -870,6 +963,7 @@ function More({ c, state, t, locale }: { c: WebCtx; state: LedgerState; t: T; lo
                           {t("more.rename")}
                         </button>
                       </form>
+                      {linkable.length === 0 && users.length === 0 && <NobodyToPick t={t} />}
                       {linkable.length > 0 && (
                         <form method="post" action={`/l/${state.id}/members/${m.id}`} class="row">
                           <input type="hidden" name="action" value="link" />
@@ -902,6 +996,7 @@ function More({ c, state, t, locale }: { c: WebCtx; state: LedgerState; t: T; lo
         </div>
         {!ro && state.kind === "group" && (
           <form method="post" action={`/l/${state.id}/members`} class="card stack">
+            {users.length === 0 && <NobodyToPick t={t} />}
             {addable.length > 0 && (
               <label class="field">
                 <span>{t("more.addmember")}</span>
@@ -949,14 +1044,27 @@ function More({ c, state, t, locale }: { c: WebCtx; state: LedgerState; t: T; lo
                   </span>
                 </span>
                 {!r.stopped && !ro && (
-                  <form method="post" action={`/l/${state.id}/rules/${r.id}/stop`}>
-                    <button class="btn text small" type="submit">
-                      {t("stop")}
-                    </button>
-                  </form>
+                  <>
+                    <a class="icon-btn" href={`/l/${state.id}/rules/${r.id}/edit`} aria-label={t("rule.edit")} title={t("rule.edit")}>
+                      <Icon d={icons.edit} size={20} />
+                    </a>
+                    <form method="post" action={`/l/${state.id}/rules/${r.id}/stop`}>
+                      <button class="btn text small" type="submit">
+                        {t("stop")}
+                      </button>
+                    </form>
+                  </>
                 )}
               </div>
             ))}
+          </div>
+        )}
+        {!ro && (
+          <div class="actions-end">
+            <a class="btn tonal" href={`/l/${state.id}/rules/new`}>
+              <Icon d={icons.repeat} size={18} />
+              {t("rule.new")}
+            </a>
           </div>
         )}
       </section>
@@ -1043,12 +1151,15 @@ function EntryForm({
   entry,
   entryId,
   rule,
+  schedule,
 }: {
   c: WebCtx;
   state: LedgerState;
   entry: Partial<Entry>;
   entryId?: string;
   rule?: { id: string; occurrence: string };
+  /** Edits a repeating entry instead: its schedule, and `id` null for a new one. */
+  schedule?: { id: string | null; mode: "auto" | "confirm"; every: "week" | "month" | "year"; interval: number; end: string | null };
 }) {
   const t = tr(c);
   const locale = c.get("locale");
@@ -1065,7 +1176,8 @@ function EntryForm({
   const isTransfer = kind === "transfer" || kind === "payment";
   const amountText = entry.amount ? plain(entry.amount, currency) : "";
   const cats = categoryList(state, locale);
-  const title = entryId ? t("form.edit") : t("form.new");
+  const title = schedule ? t(schedule.id ? "rule.edit" : "rule.new") : entryId ? t("form.edit") : t("form.new");
+  const closeTo = schedule ? `/l/${state.id}?tab=more` : entryId ? `/l/${state.id}/e/${entryId}` : `/l/${state.id}`;
   const fromM = isTransfer ? payers[0]?.member : me.id;
   // A new transfer starts from the equal split prefill, so only an exact split names the receiver.
   const toM = (isTransfer && entry.split?.mode === "exact" ? entry.split.parts[0]?.member : undefined) ?? members.find((m) => m.id !== me.id)?.id;
@@ -1073,11 +1185,11 @@ function EntryForm({
   const nameOf = (mid: string) => (mid === me.id ? t("you.cap") : memberName(store, state, mid));
   const KINDS = ["expense", "income", "transfer", "payment"] as const;
   return (
-    <Page {...base(c)} title={title} nav={null} close back={entryId ? `/l/${state.id}/e/${entryId}` : `/l/${state.id}`} ledger={state.id}>
+    <Page {...base(c)} title={title} nav={null} close back={closeTo} ledger={state.id}>
       <Flash c={c} />
       <form
         method="post"
-        action={`/l/${state.id}/save`}
+        action={schedule ? `/l/${state.id}/rules/save` : `/l/${state.id}/save`}
         class="entry-form stack"
         id="entry-form"
         data-ledger={state.id}
@@ -1090,6 +1202,7 @@ function EntryForm({
       >
         <input type="hidden" name="event_id" value={newId()} />
         {entryId && <input type="hidden" name="entry_id" value={entryId} />}
+        {schedule?.id && <input type="hidden" name="rule_id" value={schedule.id} />}
         {rule && (
           <>
             <input type="hidden" name="rule" value={rule.id} />
@@ -1144,7 +1257,7 @@ function EntryForm({
             <input name="title" value={entry.title ?? ""} maxlength={200} placeholder={t("form.title.placeholder")} />
           </label>
           <label class="field">
-            <span>{t("form.date")}</span>
+            <span>{schedule ? t("rule.start") : t("form.date")}</span>
             <input type="date" name="date" value={entry.date ?? today()} required />
           </label>
         </div>
@@ -1287,8 +1400,9 @@ function EntryForm({
           </div>
         </div>
 
-        {!entryId && !rule && (
-          <details class="card repeat only-shared">
+        {((!entryId && !rule) || schedule) && (
+          // A schedule is always open on its own form, and there it may repeat any kind of entry.
+          <details class={schedule ? "card repeat" : "card repeat only-shared"} open={!!schedule}>
             <summary>
               <Icon d={icons.repeat} size={20} />
               <span class="grow">{t("form.repeat")}</span>
@@ -1298,31 +1412,33 @@ function EntryForm({
               <div class="row">
                 <label class="field repeat-n">
                   <span>{t("form.repeat.interval")}</span>
-                  <input name="repeat_interval" value="1" inputmode="numeric" />
+                  <input name="repeat_interval" value={String(schedule?.interval ?? 1)} inputmode="numeric" />
                 </label>
                 <label class="field grow">
                   <span>{t("form.repeat")}</span>
                   <select name="repeat">
-                    <option value="">{t("form.repeat.none")}</option>
-                    <option value="week">{t("form.repeat.week")}</option>
-                    <option value="month">{t("form.repeat.month")}</option>
-                    <option value="year">{t("form.repeat.year")}</option>
+                    {!schedule && <option value="">{t("form.repeat.none")}</option>}
+                    {(["week", "month", "year"] as const).map((x) => (
+                      <option value={x} selected={schedule?.every === x}>
+                        {t("form.repeat." + x)}
+                      </option>
+                    ))}
                   </select>
                 </label>
               </div>
               <div class="stack-tight">
                 <label class="check">
-                  <input type="radio" name="repeat_mode" value="auto" checked /> {t("form.repeat.auto")}
+                  <input type="radio" name="repeat_mode" value="auto" checked={(schedule?.mode ?? "auto") === "auto"} /> {t("form.repeat.auto")}
                 </label>
                 <label class="check">
-                  <input type="radio" name="repeat_mode" value="confirm" /> {t("form.repeat.confirm")}
+                  <input type="radio" name="repeat_mode" value="confirm" checked={schedule?.mode === "confirm"} /> {t("form.repeat.confirm")}
                 </label>
               </div>
               <label class="field">
                 <span>
                   {t("form.repeat.end")} ({t("optional")})
                 </span>
-                <input type="date" name="repeat_end" />
+                <input type="date" name="repeat_end" value={schedule?.end ?? ""} />
               </label>
             </div>
           </details>

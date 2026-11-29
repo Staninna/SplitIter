@@ -14,7 +14,7 @@ import {
   validate,
 } from "../src/domain";
 
-const ctx: Context = { userActive: (u) => ["u1", "u2", "u3"].includes(u), photoInLedger: () => true };
+const ctx: Context = { userActive: (u) => ["u1", "u2", "u3"].includes(u), canPick: () => true, photoInLedger: () => true };
 
 let seq = 0;
 function run(events: { type: string; data: any; user?: string }[], state: LedgerState | null = null) {

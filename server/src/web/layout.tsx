@@ -6,7 +6,7 @@ import { raw } from "hono/html";
 import type { Locale, T } from "../i18n";
 import { format } from "../money";
 import type { User } from "../store";
-import { surfaces } from "../theme";
+import { pageTheme } from "../theme";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -25,8 +25,8 @@ export interface PageProps {
   locale: Locale;
   title: string;
   user?: User | null;
-  /** The signed-in device's accent colour (six hex digits), or null for the default theme. */
-  accent?: string | null;
+  /** The account's colour: a stylesheet to link after tokens.css, and the theme-color surfaces. */
+  theme?: { href: string | null; light: string; dark: string };
   back?: string;
   /** Show a close icon instead of the back arrow, for full-screen forms. */
   close?: boolean;
@@ -100,7 +100,7 @@ function NavItem({ href, label, icon, active }: { href: string; label: string; i
 export function Page(p: PageProps) {
   const { t, user } = p;
   const nav = !!user && p.nav !== null && p.nav !== undefined;
-  const sf = surfaces(p.accent ?? null);
+  const sf = p.theme ?? pageTheme({ mode: "default" });
   return (
     <>
       {raw("<!doctype html>")}
@@ -114,7 +114,7 @@ export function Page(p: PageProps) {
           <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
           <link rel="manifest" href="/static/manifest.webmanifest" />
           <link rel="stylesheet" href={asset("tokens.css")} id="tokens-css" />
-          {p.accent && <link rel="stylesheet" href={`/theme/${p.accent}.css`} id="accent-css" />}
+          {sf.href && <link rel="stylesheet" href={sf.href} id="accent-css" />}
           <link rel="stylesheet" href={asset("app.css")} />
           <script src="/static/htmx.min.js" defer></script>
           <script src={asset("app.js")} defer></script>
