@@ -253,9 +253,20 @@ describe("passwords", () => {
     expect((await call("POST", "/api/me/password", tok, { current: "first-password", new: "short" })).status).toBe(422);
     expect((await call("POST", "/api/me/password", tok, { current: "first-password", new: "second-password" })).status).toBe(200);
     expect((await call("POST", "/api/login", undefined, { email: "pia@example.org", password: "second-password" })).status).toBe(200);
-    const reset = await call("POST", `/api/admin/users/${u.id}`, anna, { password: "admin-set-pass" });
-    expect(reset.status).toBe(200);
-    expect((await call("POST", "/api/login", undefined, { email: "pia@example.org", password: "admin-set-pass" })).status).toBe(200);
-    expect(JSON.stringify(reset.json)).not.toContain("argon2");
+    // Admins can't set a password, only hand out a reset link.
+    await call("POST", `/api/admin/users/${u.id}`, anna, { password: "admin-set-pass" });
+    expect((await call("POST", "/api/login", undefined, { email: "pia@example.org", password: "admin-set-pass" })).status).toBe(401);
+    const link = await call("POST", `/api/admin/users/${u.id}/reset`, anna);
+    expect(link.json.reset_url).toStartWith("https://split.test/reset/");
+    const token = link.json.reset_url.split("/").pop();
+    expect((await call("POST", "/api/reset", undefined, { token, password: "short" })).status).toBe(422);
+    const done = await call("POST", "/api/reset", undefined, { token, password: "my-own-choice" });
+    expect(done.status).toBe(200);
+    expect(JSON.stringify(done.json)).not.toContain("argon2");
+    expect((await call("POST", "/api/reset", undefined, { token, password: "again-again" })).status).toBe(400);
+    expect((await call("POST", "/api/login", undefined, { email: "pia@example.org", password: "my-own-choice" })).status).toBe(200);
+    // A reset link is not a pairing link.
+    const other = await call("POST", `/api/admin/users/${u.id}/reset`, anna);
+    expect((await call("POST", "/api/pair", undefined, { token: other.json.reset_url.split("/").pop() })).status).toBe(400);
   });
 });

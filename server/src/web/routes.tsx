@@ -1,8 +1,728 @@
-import { Hono } from "hono";
-import type { Env } from "../http";
+/** @jsxImportSource hono/jsx */
+// Website routes: sign-in, pairing, home, new ledger, profile and admin. Ledger pages live in
+// ledger.tsx. Forms post here; handlers append events through the same store as the API.
+
+import { Hono, type Context } from "hono";
+import { deleteCookie, setCookie } from "hono/cookie";
+import QRCode from "qrcode";
+import { pairingUrl, resetUrl } from "../api";
+import { DomainError } from "../domain";
+import { COOKIE, clientIp, deviceName, type Env, normIban, prettyIban, rateLimited } from "../http";
+import { type T, translator } from "../i18n";
+import { format, isCurrency } from "../money";
+import { ledgerSummary, people } from "../present";
+import { newId } from "../store";
+import { Avatar, Balance, Icon, icons, Notice, Page, relTime } from "./layout";
+import { ledgerRoutes } from "./ledger";
+
+export type WebCtx = Context<Env>;
+
+export const tr = (c: WebCtx) => translator(c.get("locale"));
+
+/** Redirect after a form post, with an optional message for the next page. */
+export function back(c: WebCtx, to: string, msg?: { err?: string; ok?: string }) {
+  const u = new URL(to, "http://x");
+  if (msg?.err) u.searchParams.set("err", msg.err);
+  if (msg?.ok) u.searchParams.set("ok", msg.ok);
+  return c.redirect(u.pathname + u.search + u.hash, 303);
+}
+
+export function Flash({ c }: { c: WebCtx }) {
+  const err = c.req.query("err");
+  const ok = c.req.query("ok");
+  return (
+    <>
+      {err && <Notice kind="error">{err}</Notice>}
+      {ok && <Notice kind="ok">{ok}</Notice>}
+    </>
+  );
+}
+
+export const errMsg = (e: unknown) => (e instanceof DomainError ? e.message : "something went wrong");
+
+export async function qrSvg(text: string): Promise<string> {
+  return QRCode.toString(text, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#191c1a", light: "#ffffff" } });
+}
+
+function signIn(c: WebCtx, token: string) {
+  const secure = c.get("config").publicUrl.startsWith("https://");
+  setCookie(c, COOKIE, token, { httpOnly: true, secure, sameSite: "Lax", path: "/", maxAge: 400 * 86400 });
+}
+
+export const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "RON", "ISK", "JPY", "CAD", "AUD", "NZD", "TRY", "THB", "IDR", "MXN", "BRL", "ZAR", "INR", "CNY", "KRW", "SGD"];
+
+export function LinkBox({ url, qr, t }: { url: string; qr: string; t: T }) {
+  return (
+    <div class="linkbox">
+      <div class="qr" dangerouslySetInnerHTML={{ __html: qr }} />
+      <div class="row">
+        <input class="grow mono" value={url} readonly aria-label="link" />
+        <button class="btn tonal" type="button" data-copy={url} data-copied={t("copied")}>
+          <Icon d={icons.copy} size={18} /> {t("copy")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Hero({ children }: { children?: any }) {
+  return (
+    <section class="card narrow hero">
+      <img src="/static/icon.svg" width="72" height="72" alt="" class="hero-icon" />
+      {children}
+    </section>
+  );
+}
 
 export function web() {
   const app = new Hono<Env>();
-  app.get("/", (c) => c.text("SplitIter"));
+
+  // ---- signed out ---------------------------------------------------------------------------------
+  app.get("/login", (c) => {
+    if (c.get("user")) return c.redirect("/", 303);
+    const t = tr(c);
+    return c.html(
+      <Page t={t} locale={c.get("locale")} title={t("login.title")} nav={null}>
+        <Hero>
+          <p class="lead">{t("login.lead")}</p>
+          <Flash c={c} />
+          <form method="post" action="/login" class="stack" hx-boost="false">
+            <label class="field">
+              <span>{t("login.email")}</span>
+              <input type="email" name="email" autocomplete="username" required autofocus />
+            </label>
+            <label class="field">
+              <span>{t("login.password")}</span>
+              <input type="password" name="password" autocomplete="current-password" required />
+            </label>
+            <button class="btn filled wide" type="submit">
+              {t("login.button")}
+            </button>
+          </form>
+          <p class="muted small">{t("login.help")}</p>
+        </Hero>
+      </Page>,
+    );
+  });
+
+  app.post("/login", async (c) => {
+    const t = tr(c);
+    const f = await c.req.formData();
+    const email = String(f.get("email") ?? "").trim().toLowerCase();
+    if (rateLimited("login:" + clientIp(c), 10) || rateLimited("login:" + email, 10)) return back(c, "/login", { err: t("login.slow") });
+    const r = await c.get("store").login(email, String(f.get("password") ?? ""), deviceName(c.req.header("user-agent")));
+    if (!r) return back(c, "/login", { err: t("login.wrong") });
+    signIn(c, r.token);
+    return c.redirect("/", 303);
+  });
+
+  app.post("/logout", (c) => {
+    const d = c.get("device");
+    if (d) c.get("store").revokeDevice(d.id);
+    deleteCookie(c, COOKIE, { path: "/" });
+    return c.redirect("/login", 303);
+  });
+
+  app.get("/invite/:token", (c) => {
+    const t = tr(c);
+    const token = c.req.param("token");
+    const u = c.get("store").inviteUser(token, "pair");
+    return c.html(
+      <Page t={t} locale={c.get("locale")} title={t("pair.title")} nav={null}>
+        <Hero>
+          {u ? (
+            <>
+              <p class="lead">{t("pair.text", { name: u.name })}</p>
+              <form method="post" action={`/invite/${token}`} hx-boost="false">
+                <button class="btn filled wide" type="submit">
+                  {t("pair.button")}
+                </button>
+              </form>
+              <p class="muted small">{t("pair.android")}</p>
+            </>
+          ) : (
+            <Notice kind="error">{t("pair.invalid")}</Notice>
+          )}
+        </Hero>
+      </Page>,
+    );
+  });
+
+  app.post("/invite/:token", (c) => {
+    if (rateLimited("pair:" + clientIp(c), 20)) return c.text("too many tries, wait a bit", 429);
+    const r = c.get("store").redeemInvite(c.req.param("token"), deviceName(c.req.header("user-agent")));
+    if (!r) return c.redirect(`/invite/${c.req.param("token")}`, 303);
+    signIn(c, r.token);
+    return c.redirect("/?welcome=1", 303);
+  });
+
+  app.get("/reset/:token", (c) => {
+    const t = tr(c);
+    const token = c.req.param("token");
+    const u = c.get("store").inviteUser(token, "reset");
+    return c.html(
+      <Page t={t} locale={c.get("locale")} title={t("reset.title")} nav={null}>
+        <Hero>
+          <Flash c={c} />
+          {u ? (
+            <>
+              <p class="lead">{t("reset.text", { name: u.name })}</p>
+              <form method="post" action={`/reset/${token}`} class="stack" hx-boost="false">
+                <input type="hidden" name="username" value={u.email ?? u.name} autocomplete="username" />
+                <label class="field">
+                  <span>{t("me.password.new")}</span>
+                  <input type="password" name="password" minlength={8} autocomplete="new-password" required autofocus />
+                </label>
+                <button class="btn filled wide" type="submit">
+                  {t("reset.button")}
+                </button>
+              </form>
+            </>
+          ) : (
+            <Notice kind="error">{t("reset.invalid")}</Notice>
+          )}
+        </Hero>
+      </Page>,
+    );
+  });
+
+  app.post("/reset/:token", async (c) => {
+    const token = c.req.param("token");
+    if (rateLimited("reset:" + clientIp(c), 20)) return c.text("too many tries, wait a bit", 429);
+    const f = await c.req.formData();
+    try {
+      const r = await c.get("store").redeemReset(token, String(f.get("password") ?? ""), deviceName(c.req.header("user-agent")));
+      if (!r) return c.redirect(`/reset/${token}`, 303);
+      signIn(c, r.token);
+      return back(c, "/me", { ok: tr(c)("me.password.changed") });
+    } catch {
+      return back(c, `/reset/${token}`, { err: tr(c)("me.password.short") });
+    }
+  });
+
+  // Everything below needs a signed-in user.
+  app.use("*", async (c, next) => {
+    if (!c.get("user")) return c.redirect("/login", 303);
+    await next();
+  });
+
+  // ---- home -----------------------------------------------------------------------------------------
+  app.get("/", (c) => {
+    const t = tr(c);
+    const locale = c.get("locale");
+    const store = c.get("store");
+    const u = c.get("user");
+    const all = store.ledgersOf(u.id).map((l) => ledgerSummary(store, l, u.id));
+    all.sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
+    const active = all.filter((l) => !l.archived);
+    const archived = all.filter((l) => l.archived);
+    const ppl = people(store, u.id);
+    const Row = ({ l }: { l: (typeof all)[number] }) => (
+      <a class="list-item" href={`/l/${l.id}`}>
+        <Avatar name={l.name} />
+        <span class="li-main">
+          <span class="li-title">{l.name}</span>
+          <span class="li-sub">{l.kind === "group" ? t("members", { n: l.members }) : t("home.direct")}</span>
+        </span>
+        <Balance amount={l.balance} currency={l.currency} locale={locale} t={t} />
+      </a>
+    );
+    return c.html(
+      <Page t={t} locale={locale} title={t("home.title")} user={u} nav="home" fab={{ href: "/new", label: t("nav.new") }}>
+        {c.req.query("welcome") && <Notice kind="ok">{t("pair.done")}</Notice>}
+        <Flash c={c} />
+        {active.length === 0 && <p class="empty">{t("home.empty")}</p>}
+        {active.length > 0 && <div class="list card">{active.map((l) => <Row l={l} />)}</div>}
+        <h2 class="section">{t("home.people")}</h2>
+        {ppl.length === 0 ? (
+          <p class="muted">{t("home.people.empty")}</p>
+        ) : (
+          <div class="list card">
+            {ppl.map((p) => (
+              <div class="list-item">
+                <Avatar name={p.name} />
+                <span class="li-main">
+                  <span class="li-title">{p.name}</span>
+                </span>
+                <span class="li-end">
+                  {p.totals.map((x) => (
+                    <span class={x.amount > 0 ? "money pos" : "money neg"}>
+                      {x.amount > 0
+                        ? t("owes.you", { amount: format(x.amount, x.currency, locale) })
+                        : t("you.owe", { amount: format(-x.amount, x.currency, locale) })}
+                    </span>
+                  ))}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        {archived.length > 0 && (
+          <details class="archived">
+            <summary>
+              {t("home.archived")} ({archived.length})
+            </summary>
+            <div class="list card">{archived.map((l) => <Row l={l} />)}</div>
+          </details>
+        )}
+      </Page>,
+    );
+  });
+
+  // ---- new ledger -----------------------------------------------------------------------------------
+  app.get("/new", (c) => {
+    const t = tr(c);
+    const store = c.get("store");
+    const u = c.get("user");
+    const others = store.users().filter((x) => !x.disabled && x.id !== u.id);
+    const kind = c.req.query("kind") === "direct" ? "direct" : "group";
+    return c.html(
+      <Page t={t} locale={c.get("locale")} title={t("new.title")} user={u} nav="new" back="/">
+        <Flash c={c} />
+        <div class="segmented" role="tablist">
+          <a class={kind === "group" ? "seg active" : "seg"} href="/new?kind=group" role="tab" aria-selected={kind === "group"}>
+            {t("new.group")}
+          </a>
+          <a class={kind === "direct" ? "seg active" : "seg"} href="/new?kind=direct" role="tab" aria-selected={kind === "direct"}>
+            {t("new.direct")}
+          </a>
+        </div>
+        <p class="muted">{kind === "group" ? t("new.group.help") : t("new.direct.help")}</p>
+        <form method="post" action="/new" class="card stack">
+          <input type="hidden" name="kind" value={kind} />
+          {kind === "group" && (
+            <label class="field">
+              <span>{t("new.name")}</span>
+              <input name="name" required maxlength={100} placeholder={t("new.name.placeholder")} autofocus />
+            </label>
+          )}
+          <label class="field">
+            <span>{t("new.currency")}</span>
+            <select name="currency">
+              {CURRENCIES.map((x) => (
+                <option value={x} selected={x === "EUR"}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          </label>
+          {kind === "group" ? (
+            <>
+              <fieldset class="field">
+                <legend>{t("new.people")}</legend>
+                <label class="check">
+                  <input type="checkbox" checked disabled /> {u.name} ({t("you")})
+                </label>
+                {others.map((o) => (
+                  <label class="check">
+                    <input type="checkbox" name="users" value={o.id} /> {o.name}
+                  </label>
+                ))}
+              </fieldset>
+              <label class="field">
+                <span>{t("new.guests")}</span>
+                <textarea name="guests" rows={3}></textarea>
+                <small class="muted">{t("new.guests.help")}</small>
+              </label>
+            </>
+          ) : (
+            <>
+              <label class="field">
+                <span>{t("new.with")}</span>
+                <select name="with">
+                  <option value="">{t("new.with.pick")}</option>
+                  {others.map((o) => (
+                    <option value={o.id}>{o.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label class="field">
+                <span>{t("new.with.guest")}</span>
+                <input name="guest" maxlength={60} />
+              </label>
+            </>
+          )}
+          <button class="btn filled" type="submit">
+            {t("create")}
+          </button>
+        </form>
+      </Page>,
+    );
+  });
+
+  app.post("/new", async (c) => {
+    const store = c.get("store");
+    const u = c.get("user");
+    const f = await c.req.formData();
+    const kind = f.get("kind") === "direct" ? "direct" : "group";
+    const currency = String(f.get("currency") ?? "EUR");
+    if (!isCurrency(currency)) return back(c, "/new", { err: "currency" });
+    const members: { id: string; name: string; user: string | null }[] = [{ id: newId(), name: u.name, user: u.id }];
+    if (kind === "group") {
+      for (const id of f.getAll("users")) {
+        const o = store.user(String(id));
+        if (o && !o.disabled && o.id !== u.id) members.push({ id: newId(), name: o.name, user: o.id });
+      }
+      for (const g of String(f.get("guests") ?? "").split(/\r?\n/)) {
+        const name = g.trim();
+        if (name) members.push({ id: newId(), name: name.slice(0, 60), user: null });
+      }
+    } else {
+      const w = String(f.get("with") ?? "");
+      const o = w ? store.user(w) : null;
+      if (o && !o.disabled && o.id !== u.id) members.push({ id: newId(), name: o.name, user: o.id });
+      else {
+        const g = String(f.get("guest") ?? "").trim();
+        if (!g) return back(c, "/new?kind=direct", { err: tr(c)("new.with.need") });
+        members.push({ id: newId(), name: g.slice(0, 60), user: null });
+      }
+    }
+    const id = newId();
+    try {
+      store.append(id, { id: newId(), type: "ledger.created", data: { kind, name: String(f.get("name") ?? ""), currency, members } }, u.id);
+    } catch (e) {
+      return back(c, `/new?kind=${kind}`, { err: errMsg(e) });
+    }
+    return c.redirect(`/l/${id}`, 303);
+  });
+
+  // ---- profile --------------------------------------------------------------------------------------
+  app.get("/me", async (c) => {
+    const t = tr(c);
+    const locale = c.get("locale");
+    const store = c.get("store");
+    const u = c.get("user");
+    const devices = store.devices(u.id);
+    const link = c.req.query("link");
+    return c.html(
+      <Page
+        t={t}
+        locale={locale}
+        title={t("me.title")}
+        user={u}
+        nav="me"
+        actions={
+          <form method="post" action="/logout" hx-boost="false">
+            <button class="icon-btn" type="submit" aria-label={t("me.logout")} title={t("me.logout")}>
+              <Icon d={icons.logout} />
+            </button>
+          </form>
+        }
+      >
+        <Flash c={c} />
+        <form method="post" action="/me" class="card stack">
+          <label class="field">
+            <span>{t("me.name")}</span>
+            <input name="name" value={u.name} required maxlength={60} />
+          </label>
+          <label class="field">
+            <span>{t("me.iban")}</span>
+            <input name="iban" value={u.iban ? prettyIban(u.iban) : ""} autocomplete="off" spellcheck={false} placeholder="NL00 BANK 0123 4567 89" />
+            <small class="muted">{t("me.iban.help")}</small>
+          </label>
+          <label class="field">
+            <span>{t("me.language")}</span>
+            <select name="locale">
+              <option value="" selected={!u.locale}>
+                {t("me.language.auto")}
+              </option>
+              <option value="en" selected={u.locale === "en"}>
+                English
+              </option>
+              <option value="nl" selected={u.locale === "nl"}>
+                Nederlands
+              </option>
+            </select>
+          </label>
+          <button class="btn filled" type="submit">
+            {t("save")}
+          </button>
+        </form>
+
+        <h2 class="section">{t("me.signin")}</h2>
+        <form method="post" action="/me/password" class="card stack" hx-boost="false">
+          <p class="muted small">{u.email ? t("me.signin.email", { email: u.email }) : t("me.signin.noemail")}</p>
+          <input type="hidden" name="username" value={u.email ?? ""} autocomplete="username" />
+          {u.has_password && (
+            <label class="field">
+              <span>{t("me.password.current")}</span>
+              <input type="password" name="current" autocomplete="current-password" required />
+            </label>
+          )}
+          <label class="field">
+            <span>{t("me.password.new")}</span>
+            <input type="password" name="new" minlength={8} autocomplete="new-password" required disabled={!u.email} />
+          </label>
+          <button class="btn tonal" type="submit" disabled={!u.email}>
+            {u.has_password ? t("me.password.change") : t("me.password.set")}
+          </button>
+        </form>
+
+        <h2 class="section">{t("me.push")}</h2>
+        <div class="card stack" id="push-card" data-on={t("me.push.on")} data-off={t("me.push.off")} data-unsupported={t("me.push.unsupported")} data-blocked={t("me.push.blocked")} data-enabled={t("me.push.enabled")}>
+          <button class="btn tonal" type="button" id="push-toggle" hidden>
+            {t("me.push.on")}
+          </button>
+          <p class="muted small" id="push-status"></p>
+        </div>
+
+        <h2 class="section">{t("me.devices")}</h2>
+        <div class="list card">
+          {devices.map((d) => (
+            <div class="list-item">
+              <span class="li-main">
+                <span class="li-title">
+                  {d.name}
+                  {d.id === c.get("device").id && <span class="chip small">{t("me.device.this")}</span>}
+                </span>
+                <span class="li-sub">{t("me.device.seen", { time: relTime(d.last_seen_at ?? d.created_at, locale) })}</span>
+              </span>
+              {d.id !== c.get("device").id && (
+                <form method="post" action={`/me/devices/${d.id}/revoke`}>
+                  <button class="btn text" type="submit">
+                    {t("me.device.revoke")}
+                  </button>
+                </form>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <h2 class="section" id="pair">
+          {t("me.pair")}
+        </h2>
+        <div class="card stack">
+          <p class="muted small">{t("me.pair.help")}</p>
+          {link ? (
+            <LinkBox url={link} t={t} qr={await qrSvg(link)} />
+          ) : (
+            <form method="post" action="/me/invite">
+              <button class="btn tonal" type="submit">
+                {t("me.pair.make")}
+              </button>
+            </form>
+          )}
+        </div>
+      </Page>,
+    );
+  });
+
+  app.post("/me", async (c) => {
+    const t = tr(c);
+    const store = c.get("store");
+    const u = c.get("user");
+    const f = await c.req.formData();
+    const name = String(f.get("name") ?? "").trim();
+    const ibanRaw = String(f.get("iban") ?? "").trim();
+    const locale = String(f.get("locale") ?? "");
+    if (name.length < 1 || name.length > 60) return back(c, "/me", { err: t("me.name.invalid") });
+    let iban: string | null = null;
+    if (ibanRaw) {
+      iban = normIban(ibanRaw);
+      if (!iban) return back(c, "/me", { err: t("me.iban.invalid") });
+    }
+    const loc = locale === "en" || locale === "nl" ? locale : null;
+    store.updateUser(u.id, { name });
+    store.db.query("UPDATE users SET iban = ?, locale = ? WHERE id = ?").run(iban, loc, u.id);
+    return back(c, "/me", { ok: translator(loc ?? c.get("locale"))("me.saved") });
+  });
+
+  app.post("/me/password", async (c) => {
+    const t = tr(c);
+    const store = c.get("store");
+    const u = c.get("user");
+    if (!u.email) return back(c, "/me", { err: t("me.signin.noemail") });
+    if (rateLimited("password:" + u.id, 10)) return back(c, "/me", { err: t("login.slow") });
+    const f = await c.req.formData();
+    if (u.has_password && !(await store.checkPassword(u.id, String(f.get("current") ?? ""))))
+      return back(c, "/me", { err: t("me.password.wrong") });
+    try {
+      await store.setPassword(u.id, String(f.get("new") ?? ""));
+    } catch {
+      return back(c, "/me", { err: t("me.password.short") });
+    }
+    return back(c, "/me", { ok: t("me.password.changed") });
+  });
+
+  app.post("/me/invite", (c) => {
+    if (rateLimited("selfinvite:" + c.get("user").id, 10)) return back(c, "/me", { err: tr(c)("login.slow") });
+    const token = c.get("store").createInvite(c.get("user").id, "pair");
+    return c.redirect(`/me?link=${encodeURIComponent(pairingUrl(c.get("config").publicUrl, token))}#pair`, 303);
+  });
+
+  app.post("/me/devices/:id/revoke", (c) => {
+    c.get("store").revokeDevice(c.req.param("id"), c.get("user").id);
+    return back(c, "/me");
+  });
+
+  // ---- admin ----------------------------------------------------------------------------------------
+  const admin = new Hono<Env>();
+  admin.use("*", async (c, next) => {
+    if (!c.get("user").admin) return c.text(tr(c)("error.forbidden"), 403);
+    await next();
+  });
+
+  admin.get("/", async (c) => {
+    const t = tr(c);
+    const locale = c.get("locale");
+    const store = c.get("store");
+    const me = c.get("user");
+    const link = c.req.query("link");
+    const linkFor = c.req.query("for") ?? "";
+    const reset = c.req.query("kind") === "reset";
+    return c.html(
+      <Page t={t} locale={locale} title={t("admin.title")} user={me} nav="admin">
+        <Flash c={c} />
+        {link && (
+          <div class="card stack" id="link">
+            <h2 class="card-title">{t(reset ? "admin.reset.for" : "admin.link", { name: linkFor })}</h2>
+            <p class="muted small">{t(reset ? "admin.reset.help" : "admin.link.help", { name: linkFor })}</p>
+            <LinkBox url={link} t={t} qr={await qrSvg(link)} />
+          </div>
+        )}
+        <form method="post" action="/admin/users" class="card stack">
+          <h2 class="card-title">{t("admin.new")}</h2>
+          <label class="field">
+            <span>{t("admin.name")}</span>
+            <input name="name" required maxlength={60} />
+          </label>
+          <label class="field">
+            <span>{t("admin.email.optional")}</span>
+            <input type="email" name="email" />
+          </label>
+          <label class="check">
+            <input type="checkbox" name="admin" value="1" /> {t("admin.makeadmin")}
+          </label>
+          <button class="btn filled" type="submit">
+            {t("create")}
+          </button>
+        </form>
+        <div class="list card">
+          {store.users().map((x) => (
+            <details class="list-item expand">
+              <summary>
+                <Avatar name={x.name} />
+                <span class="li-main">
+                  <span class="li-title">
+                    {x.name}
+                    {x.admin && <span class="chip small">{t("admin.admin")}</span>}
+                    {x.disabled && <span class="chip small warn">{t("admin.disabled")}</span>}
+                  </span>
+                  <span class="li-sub">
+                    {x.email ? `${x.email}, ` : ""}
+                    {t("admin.devices", { n: store.devices(x.id).length })}
+                  </span>
+                </span>
+              </summary>
+              <div class="expand-body stack">
+                <form method="post" action={`/admin/users/${x.id}`} class="row">
+                  <input type="hidden" name="action" value="email" />
+                  <label class="field grow">
+                    <span>{t("login.email")}</span>
+                    <input type="email" name="email" value={x.email ?? ""} />
+                  </label>
+                  <button class="btn tonal" type="submit">
+                    {t("save")}
+                  </button>
+                </form>
+                <div class="row wrap">
+                  {!x.disabled && (
+                    <form method="post" action={`/admin/users/${x.id}`}>
+                      <input type="hidden" name="action" value="invite" />
+                      <button class="btn tonal" type="submit">
+                        {t("admin.invite")}
+                      </button>
+                    </form>
+                  )}
+                  {!x.disabled && x.email && (
+                    <form method="post" action={`/admin/users/${x.id}`}>
+                      <input type="hidden" name="action" value="reset" />
+                      <button class="btn tonal" type="submit">
+                        {t("admin.reset")}
+                      </button>
+                    </form>
+                  )}
+                  {x.id !== me.id && (
+                    <>
+                      <form method="post" action={`/admin/users/${x.id}`}>
+                        <input type="hidden" name="action" value={x.admin ? "unadmin" : "admin"} />
+                        <button class="btn outlined" type="submit">
+                          {x.admin ? t("admin.unadmin") : t("admin.makeadmin")}
+                        </button>
+                      </form>
+                      <form method="post" action={`/admin/users/${x.id}`}>
+                        <input type="hidden" name="action" value={x.disabled ? "enable" : "disable"} />
+                        <button class={x.disabled ? "btn outlined" : "btn outlined danger"} type="submit">
+                          {x.disabled ? t("admin.enable") : t("admin.disable")}
+                        </button>
+                      </form>
+                    </>
+                  )}
+                </div>
+              </div>
+            </details>
+          ))}
+        </div>
+      </Page>,
+    );
+  });
+
+  admin.post("/users", async (c) => {
+    const store = c.get("store");
+    const f = await c.req.formData();
+    const name = String(f.get("name") ?? "").trim();
+    if (name.length < 1 || name.length > 60) return back(c, "/admin", { err: tr(c)("me.name.invalid") });
+    const email = String(f.get("email") ?? "").trim();
+    if (email && store.userByEmail(email)) return back(c, "/admin", { err: tr(c)("admin.email.taken") });
+    const u = store.createUser(name, f.get("admin") === "1");
+    try {
+      if (email) store.setEmail(u.id, email);
+    } catch (e) {
+      return back(c, "/admin", { err: errMsg(e) });
+    }
+    const url = pairingUrl(c.get("config").publicUrl, store.createInvite(u.id, "pair"));
+    return c.redirect(`/admin?link=${encodeURIComponent(url)}&for=${encodeURIComponent(u.name)}#link`, 303);
+  });
+
+  admin.post("/users/:id", async (c) => {
+    const store = c.get("store");
+    const me = c.get("user");
+    const u = store.user(c.req.param("id"));
+    if (!u) return back(c, "/admin");
+    const f = await c.req.formData();
+    const action = String(f.get("action") ?? "");
+    const self = u.id === me.id;
+    const pub = c.get("config").publicUrl;
+    const name = encodeURIComponent(u.name);
+    try {
+      switch (action) {
+        case "email":
+          store.setEmail(u.id, String(f.get("email") ?? "").trim() || null);
+          break;
+        case "invite":
+          return c.redirect(`/admin?link=${encodeURIComponent(pairingUrl(pub, store.createInvite(u.id, "pair")))}&for=${name}#link`, 303);
+        case "reset":
+          return c.redirect(`/admin?kind=reset&link=${encodeURIComponent(resetUrl(pub, store.createInvite(u.id, "reset")))}&for=${name}#link`, 303);
+        case "admin":
+          store.updateUser(u.id, { admin: true });
+          break;
+        case "unadmin":
+          if (!self) store.updateUser(u.id, { admin: false });
+          break;
+        case "disable":
+          if (!self) store.updateUser(u.id, { disabled: true });
+          break;
+        case "enable":
+          store.updateUser(u.id, { disabled: false });
+          break;
+      }
+    } catch (e) {
+      return back(c, "/admin", { err: errMsg(e) });
+    }
+    return back(c, "/admin");
+  });
+
+  app.route("/admin", admin);
+  app.route("/l", ledgerRoutes());
   return app;
 }

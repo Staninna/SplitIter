@@ -147,6 +147,8 @@ export class Store {
     const cols = new Set((this.db.query("PRAGMA table_info(users)").all() as any[]).map((c) => c.name));
     if (!cols.has("email")) this.db.exec("ALTER TABLE users ADD COLUMN email TEXT");
     if (!cols.has("password_hash")) this.db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT");
+    const inv = new Set((this.db.query("PRAGMA table_info(invites)").all() as any[]).map((c) => c.name));
+    if (!inv.has("purpose")) this.db.exec("ALTER TABLE invites ADD COLUMN purpose TEXT NOT NULL DEFAULT 'pair'");
     this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL");
   }
 
@@ -257,38 +259,50 @@ export class Store {
 
   // ---- invites and devices -----------------------------------------------------------------
 
-  createInvite(userId: string, days = 7): string {
+  /**
+   * A single-use link token. "pair" links sign a device in; "reset" links let the person choose a
+   * new password (and sign that device in). A new link replaces any unused one of the same kind.
+   */
+  createInvite(userId: string, purpose: "pair" | "reset" = "pair", days = 7): string {
     const token = randomToken();
-    const expires = new Date(Date.now() + days * 86400_000).toISOString();
-    // A new link replaces any unused one for the same user.
-    this.db.query("UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL").run(now(), userId);
-    this.db.query("INSERT INTO invites (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(
-      hashToken(token),
-      userId,
-      now(),
-      expires,
-    );
+    const hours = purpose === "reset" ? 48 : days * 24;
+    const expires = new Date(Date.now() + hours * 3600_000).toISOString();
+    this.db
+      .query("UPDATE invites SET used_at = ? WHERE user_id = ? AND purpose = ? AND used_at IS NULL")
+      .run(now(), userId, purpose);
+    this.db
+      .query("INSERT INTO invites (token_hash, user_id, created_at, expires_at, purpose) VALUES (?, ?, ?, ?, ?)")
+      .run(hashToken(token), userId, now(), expires, purpose);
     return token;
   }
 
-  /** The user an unused, unexpired invite belongs to. */
-  inviteUser(token: string): User | null {
+  /** The user an unused, unexpired link of that kind belongs to. */
+  inviteUser(token: string, purpose: "pair" | "reset" = "pair"): User | null {
     const r = this.db
-      .query("SELECT user_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
-      .get(hashToken(token), now()) as any;
+      .query("SELECT user_id FROM invites WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?")
+      .get(hashToken(token), purpose, now()) as any;
     if (!r) return null;
     const u = this.user(r.user_id);
     return u && !u.disabled ? u : null;
   }
 
-  /** Spends the invite and creates a device. Returns the device token, or null. */
+  /** Spends a pairing link and creates a device. Returns the device token, or null. */
   redeemInvite(token: string, deviceName: string): { token: string; user: User; device: string } | null {
     return this.db.transaction(() => {
-      const user = this.inviteUser(token);
+      const user = this.inviteUser(token, "pair");
       if (!user) return null;
       this.db.query("UPDATE invites SET used_at = ? WHERE token_hash = ?").run(now(), hashToken(token));
       return this.newDevice(user, deviceName);
     })();
+  }
+
+  /** Spends a reset link: sets the new password and signs this device in. */
+  async redeemReset(token: string, password: string, deviceName: string) {
+    const user = this.inviteUser(token, "reset");
+    if (!user) return null;
+    await this.setPassword(user.id, password);
+    this.db.query("UPDATE invites SET used_at = ? WHERE token_hash = ?").run(now(), hashToken(token));
+    return this.newDevice(user, deviceName);
   }
 
   /** The user and device behind a device token. */

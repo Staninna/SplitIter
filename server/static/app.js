@@ -1,0 +1,282 @@
+// SplitIter website behaviour: copy buttons, the entry form, photos, live updates, notifications.
+// Everything works without this file; it makes the forms friendlier and pages live.
+"use strict";
+
+(() => {
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+  function snack(text) {
+    const s = $("#snackbar");
+    if (!s) return;
+    s.textContent = text;
+    s.classList.add("show");
+    clearTimeout(snack.t);
+    snack.t = setTimeout(() => s.classList.remove("show"), 2500);
+  }
+
+  // ---- money parsing, same rules as the server -------------------------------------------------
+  function parseAmount(input, digits) {
+    let s = String(input).trim().replace(/[\s€$£¥]/g, "");
+    if (!s) return null;
+    const lc = s.lastIndexOf(",");
+    const ld = s.lastIndexOf(".");
+    let dec = null;
+    if (lc >= 0 && ld >= 0) dec = lc > ld ? "," : ".";
+    else if (lc >= 0 || ld >= 0) {
+      const sep = lc >= 0 ? "," : ".";
+      const count = s.split(sep).length - 1;
+      dec = count === 1 && s.length - s.lastIndexOf(sep) - 1 !== 3 ? sep : null;
+    }
+    let ip = s;
+    let frac = "";
+    if (dec) {
+      const i = s.lastIndexOf(dec);
+      ip = s.slice(0, i);
+      frac = s.slice(i + 1);
+    }
+    ip = ip.replace(/[.,]/g, "");
+    if (!/^\d*$/.test(ip) || !/^\d*$/.test(frac) || (!ip && !frac) || frac.length > digits) return null;
+    return Number(ip || "0") * 10 ** digits + Number((frac + "0".repeat(digits)).slice(0, digits) || "0");
+  }
+
+  function allocate(total, weights) {
+    const sum = weights.reduce((a, b) => a + b, 0);
+    if (sum <= 0) return weights.map(() => 0);
+    const out = weights.map((w) => Math.floor((total * w) / sum));
+    let left = total - out.reduce((a, b) => a + b, 0);
+    const rem = weights.map((w, i) => ({ i, r: (total * w) % sum })).sort((a, b) => b.r - a.r || a.i - b.i);
+    for (let k = 0; left > 0; k++, left--) out[rem[k % rem.length].i]++;
+    return out;
+  }
+
+  // ---- copy buttons ------------------------------------------------------------------------------
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-copy]");
+    if (!b) return;
+    e.preventDefault();
+    try {
+      await navigator.clipboard.writeText(b.dataset.copy);
+    } catch {
+      const i = document.createElement("textarea");
+      i.value = b.dataset.copy;
+      document.body.append(i);
+      i.select();
+      document.execCommand("copy");
+      i.remove();
+    }
+    snack(b.dataset.copied || "Copied");
+  });
+
+  // ---- entry form ----------------------------------------------------------------------------------
+  function initEntryForm(form) {
+    if (!form || form.dataset.ready) return;
+    form.dataset.ready = "1";
+    const ledger = form.dataset.ledger;
+    const ledgerCur = form.dataset.ledgerCurrency;
+    const locale = form.dataset.locale === "nl" ? "nl-NL" : "en-IE";
+    const cur = () => form.elements.currency.value;
+    const digitsOf = (c) => new Intl.NumberFormat("en", { style: "currency", currency: c }).resolvedOptions().maximumFractionDigits;
+    const fmt = (minor, c) =>
+      new Intl.NumberFormat(locale, { style: "currency", currency: c }).format(minor / 10 ** digitsOf(c));
+
+    // Rate: shown when the entry currency differs; pre-filled from the ECB, still editable.
+    const rateField = $(".rate-field", form);
+    const rateInput = form.elements.rate;
+    const rateNote = $(".rate-note", form);
+    const rateLabel = $(".rate-label", form);
+    let rateAuto = !rateInput.value;
+    rateInput.addEventListener("input", () => (rateAuto = false));
+    async function updateRate() {
+      const c = cur();
+      const foreign = c !== ledgerCur;
+      rateField.hidden = !foreign;
+      rateInput.required = foreign;
+      if (rateLabel) rateLabel.textContent = rateLabel.dataset.template.replace("{from}", c);
+      if (!foreign || !rateAuto) return;
+      try {
+        const r = await fetch(`/l/${ledger}/rate?from=${c}&date=${form.elements.date.value}`, { headers: { accept: "application/json" } });
+        if (r.ok) {
+          const j = await r.json();
+          rateInput.value = j.rate;
+          rateNote.textContent = form.dataset.rateEcb.replace("{date}", j.date);
+        } else {
+          rateInput.value = "";
+          rateNote.textContent = form.dataset.rateNone;
+        }
+      } catch {}
+      preview();
+    }
+    form.elements.currency.addEventListener("change", updateRate);
+    form.elements.date.addEventListener("change", () => cur() !== ledgerCur && rateAuto && updateRate());
+    if (cur() !== ledgerCur && !rateInput.value) updateRate();
+
+    // Split preview: what each person's share is, and what is left for exact amounts.
+    function preview() {
+      const c = cur();
+      const d = digitsOf(c);
+      const amount = parseAmount(form.elements.amount.value, d) || 0;
+      const mode = form.elements.split_mode?.value || "equal";
+      const rows = $$(".split-rows .member-row", form);
+      const weights = rows.map((row) => {
+        const on = $("input[type=checkbox]", row).checked;
+        if (!on) return 0;
+        if (mode === "shares") return Math.max(0, parseInt($(".split-shares", row).value || "0", 10) || 0);
+        if (mode === "exact") return parseAmount($(".split-exact", row).value || "0", d) || 0;
+        return 1;
+      });
+      const shares = mode === "exact" ? weights : allocate(amount, weights);
+      rows.forEach((row, i) => {
+        const out = $(".split-preview", row);
+        out.textContent = mode !== "exact" && weights[i] > 0 && amount > 0 ? fmt(shares[i], c) : "";
+      });
+      const left = $(".split-left", form);
+      if (left) {
+        const rest = amount - weights.reduce((a, b) => a + b, 0);
+        left.textContent = form.dataset.left.replace("{amount}", fmt(rest, c));
+        left.classList.toggle("neg", rest !== 0);
+      }
+    }
+    form.addEventListener("input", preview);
+    form.addEventListener("change", preview);
+    preview();
+
+    // A new category.
+    const cat = form.elements.category;
+    const newCat = $(".new-category", form);
+    if (cat && newCat) {
+      const sync = () => (newCat.hidden = cat.value !== "__new");
+      cat.addEventListener("change", sync);
+      sync();
+    }
+
+    // Photo: scaled to 1600 px and re-encoded as JPEG (which drops EXIF and GPS), then uploaded.
+    const photoInput = $(".photo-input", form);
+    const photoField = form.elements.photo;
+    const photoPreview = $(".photo-preview", form);
+    const photoRemove = $(".photo-remove", form);
+    photoInput?.addEventListener("change", async () => {
+      const file = photoInput.files?.[0];
+      if (!file) return;
+      const save = form.querySelector("button[type=submit]");
+      save.disabled = true;
+      try {
+        const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+        const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(bmp.width * scale);
+        canvas.height = Math.round(bmp.height * scale);
+        canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.8));
+        const id = crypto.randomUUID();
+        const res = await fetch(`/api/photos/${id}?ledger=${ledger}`, { method: "PUT", body: blob, headers: { "content-type": "image/jpeg" } });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || res.status);
+        photoField.value = id;
+        photoPreview.innerHTML = "";
+        const img = document.createElement("img");
+        img.src = URL.createObjectURL(blob);
+        photoPreview.append(img);
+        photoRemove.hidden = false;
+      } catch (err) {
+        snack(String(err.message || err));
+      } finally {
+        save.disabled = false;
+        photoInput.value = "";
+      }
+    });
+    photoRemove?.addEventListener("click", () => {
+      photoField.value = "";
+      photoPreview.innerHTML = "";
+      photoRemove.hidden = true;
+    });
+
+    // Multiple payers: start with the full amount on the first payer.
+    form.elements.multi?.addEventListener("change", () => {
+      if (!form.elements.multi.checked) return;
+      const inputs = $$(".payer-multi input", form);
+      if (inputs.every((i) => !i.value)) {
+        const chosen = form.elements.payer?.value;
+        const target = inputs.find((i) => i.name === `pay_${chosen}`) || inputs[0];
+        if (target) target.value = form.elements.amount.value;
+      }
+    });
+  }
+
+  // ---- notifications (Web Push) --------------------------------------------------------------------
+  async function initPush() {
+    const card = $("#push-card");
+    if (!card || card.dataset.ready) return;
+    card.dataset.ready = "1";
+    const btn = $("#push-toggle");
+    const status = $("#push-status");
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      status.textContent = card.dataset.unsupported;
+      return;
+    }
+    const reg = await navigator.serviceWorker.register("/sw.js");
+    const render = async () => {
+      const sub = await reg.pushManager.getSubscription();
+      btn.hidden = false;
+      if (Notification.permission === "denied") {
+        btn.hidden = true;
+        status.textContent = card.dataset.blocked;
+      } else {
+        btn.textContent = sub ? card.dataset.off : card.dataset.on;
+        status.textContent = sub ? card.dataset.enabled : "";
+      }
+    };
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          await fetch("/api/push/unsubscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+          await sub.unsubscribe();
+        } else {
+          const perm = await Notification.requestPermission();
+          if (perm === "granted") {
+            const { key } = await (await fetch("/api/push/key")).json();
+            const raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0));
+            const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+            await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(s) });
+          }
+        }
+      } catch (err) {
+        snack(String(err.message || err));
+      }
+      btn.disabled = false;
+      render();
+    });
+    render();
+  }
+
+  // ---- live updates over SSE -------------------------------------------------------------------------
+  let source = null;
+  function initLive() {
+    if (source || document.body.dataset.signedIn !== "1" || !("EventSource" in window)) return;
+    source = new EventSource("/api/stream");
+    source.addEventListener("ledger", (e) => {
+      const { ledger } = JSON.parse(e.data);
+      const main = $("#main");
+      if (!main) return;
+      const here = main.dataset.ledger;
+      const onHome = location.pathname === "/";
+      if (here !== ledger && !onHome) return;
+      // Leave pages with a form being filled in alone.
+      if ($("#entry-form") || document.activeElement?.matches("input, textarea, select")) return;
+      if (window.htmx) {
+        htmx.ajax("GET", location.pathname + location.search, { target: "#main", select: "#main", swap: "outerHTML" });
+      }
+    });
+  }
+
+  function init() {
+    initEntryForm($("#entry-form"));
+    initPush();
+    initLive();
+    if (document.body.dataset.signedIn === "1" && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+  document.addEventListener("htmx:load", init);
+})();

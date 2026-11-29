@@ -22,6 +22,7 @@ import { rateFor } from "./rates";
 import type { Store, User } from "./store";
 
 export const pairingUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/$/, "")}/invite/${token}`;
+export const resetUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/$/, "")}/reset/${token}`;
 
 export const meJson = (u: User) => ({
   id: u.id,
@@ -64,6 +65,20 @@ export function api() {
     const r = email && password ? await c.get("store").login(email, password, name) : null;
     if (!r) return c.json({ error: "invalid_login", message: "wrong email or password" }, 401);
     return c.json({ token: r.token, user: meJson(r.user) });
+  });
+
+  app.post("/reset", async (c) => {
+    if (rateLimited("reset:" + clientIp(c), 20)) return c.json({ error: "rate_limited", message: "too many tries, wait a bit" }, 429);
+    const b = await c.req.json().catch(() => ({}));
+    const token = typeof b.token === "string" ? b.token.trim() : "";
+    const name = typeof b.device_name === "string" && b.device_name.trim() ? b.device_name.trim() : deviceName(c.req.header("user-agent"));
+    try {
+      const r = token ? await c.get("store").redeemReset(token, String(b.password ?? ""), name) : null;
+      if (!r) return c.json({ error: "invalid_reset", message: "this reset link was used or has expired" }, 400);
+      return c.json({ token: r.token, user: meJson(r.user) });
+    } catch (e) {
+      return errorJson(c, e);
+    }
   });
 
   app.get("/healthz", (c) => c.json({ ok: true }));
@@ -387,9 +402,8 @@ export function api() {
     if (typeof b.admin === "boolean") patch.admin = b.admin;
     if (typeof b.disabled === "boolean") patch.disabled = b.disabled;
     try {
+      // Admins never set passwords; they hand out a reset link (POST /users/:id/reset).
       if (b.email !== undefined) store.setEmail(u.id, b.email ? String(b.email) : null);
-      // An admin can set a new password, for someone who forgot theirs.
-      if (typeof b.password === "string" && b.password) await store.setPassword(u.id, b.password);
     } catch (e) {
       return errorJson(c, e);
     }
@@ -402,6 +416,13 @@ export function api() {
     const u = store.user(c.req.param("id"));
     if (!u || u.disabled) return c.json({ error: "not_found", message: "no such active user" }, 404);
     return c.json({ invite_url: pairingUrl(c.get("config").publicUrl, store.createInvite(u.id)) });
+  });
+
+  admin.post("/users/:id/reset", (c) => {
+    const store = c.get("store");
+    const u = store.user(c.req.param("id"));
+    if (!u || u.disabled) return c.json({ error: "not_found", message: "no such active user" }, 404);
+    return c.json({ reset_url: resetUrl(c.get("config").publicUrl, store.createInvite(u.id, "reset")) });
   });
 
   admin.delete("/devices/:id", (c) => {

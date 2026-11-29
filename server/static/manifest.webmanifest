@@ -1,0 +1,10 @@
+{
+  "name": "SplitIter",
+  "short_name": "SplitIter",
+  "description": "Who paid what, and who owes whom.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5fbf6",
+  "theme_color": "#186b53",
+  "icons": [{ "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

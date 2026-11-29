@@ -3,11 +3,11 @@
 //   bun run cli create-user <name> [--email <email>]    new account, prints its pairing link
 //   bun run cli invite <name or email>                  new pairing link for an existing account
 //   bun run cli set-email <name> <email>                sign-in email of an account
-//   bun run cli set-password <name or email>            reads the new password from stdin
+//   bun run cli reset-link <name or email>              single-use link to choose a new password
 //   bun run cli users                                   list accounts
 //   bun run cli backup                                  write a backup now
 
-import { pairingUrl } from "./api";
+import { pairingUrl, resetUrl } from "./api";
 import { today } from "./dates";
 import { Store, type User } from "./store";
 
@@ -35,11 +35,6 @@ function find(key: string): User {
   return u;
 }
 
-async function readStdin(): Promise<string> {
-  const text = await new Response(Bun.stdin.stream()).text();
-  return text.replace(/\r?\n$/, "");
-}
-
 switch (cmd) {
   case "create-admin":
   case "create-user": {
@@ -63,11 +58,10 @@ switch (cmd) {
     console.log(`email of ${u.name} is now ${email}`);
     break;
   }
-  case "set-password": {
+  case "reset-link": {
     const u = find(args.join(" "));
-    const pw = await readStdin();
-    await store.setPassword(u.id, pw);
-    console.log(`password of ${u.name} set`);
+    console.log(`Password reset link for ${u.name} (single use, 48 hours):`);
+    console.log(resetUrl(publicUrl, store.createInvite(u.id, "reset")));
     break;
   }
   case "users":
@@ -78,6 +72,6 @@ switch (cmd) {
     console.log(store.backup(today()));
     break;
   default:
-    die("commands: create-admin, create-user, invite, set-email, set-password, users, backup");
+    die("commands: create-admin, create-user, invite, set-email, reset-link, users, backup");
 }
 store.db.close();
