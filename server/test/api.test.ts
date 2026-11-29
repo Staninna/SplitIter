@@ -189,6 +189,49 @@ describe("api", () => {
     expect((await call("POST", "/api/admin/users", bob, { name: "X" })).status).toBe(403);
   });
 
+  test("admin creates a user with an email", async () => {
+    const r = await call("POST", "/api/admin/users", anna, { name: "Eva", email: " Eva@Example.org ", admin: true });
+    expect(r.status).toBe(201);
+    expect(r.json.user.email).toBe("eva@example.org");
+    expect(r.json.user.admin).toBe(true);
+    const before = store.users().length;
+    // A taken or broken email is refused before any account is made.
+    expect((await call("POST", "/api/admin/users", anna, { name: "Eva 2", email: "eva@example.org" })).status).toBe(409);
+    expect((await call("POST", "/api/admin/users", anna, { name: "Eva 3", email: "not-an-email" })).status).toBe(422);
+    expect(store.users().length).toBe(before);
+  });
+
+  test("accent per device, and its palette", async () => {
+    const second = store.createInvite(annaId);
+    const other = (await call("POST", "/api/pair", undefined, { token: second, device_name: "tablet" })).json.token as string;
+    const r = await call("PUT", "/api/me/accent", anna, { accent: "#1E88E5" });
+    expect(r.status).toBe(200);
+    expect(r.json.accent).toBe("1e88e5");
+    const mine = (await call("GET", "/api/me/devices", anna)).json;
+    expect(mine.find((d: any) => d.current).accent).toBe("1e88e5");
+    // Only the calling device changes.
+    expect((await call("GET", "/api/me/devices", other)).json.find((d: any) => d.current).accent).toBeNull();
+    // The default colour and null both mean no accent.
+    expect((await call("PUT", "/api/me/accent", anna, { accent: "1e7a5f" })).json.accent).toBeNull();
+    expect((await call("PUT", "/api/me/accent", anna, { accent: null })).json.accent).toBeNull();
+    expect((await call("PUT", "/api/me/accent", anna, { accent: "blue" })).status).toBe(422);
+    expect((await call("PUT", "/api/me/accent", undefined, { accent: "1e88e5" })).status).toBe(401);
+
+    // The palette needs no token and caches for good.
+    const p = await call("GET", "/api/theme/1e88e5");
+    expect(p.status).toBe(200);
+    expect(p.res.headers.get("cache-control")).toContain("immutable");
+    expect(p.json.accent).toBe("1e88e5");
+    for (const scheme of [p.json.light, p.json.dark]) {
+      expect(scheme.primary).toMatch(/^#[0-9a-f]{6}$/);
+      expect(scheme.surfaceContainerHighest).toMatch(/^#[0-9a-f]{6}$/);
+      expect(scheme.positive).toMatch(/^#[0-9a-f]{6}$/);
+    }
+    expect(p.json.light.primary).not.toBe(p.json.dark.primary);
+    expect((await call("GET", "/api/theme/1E88E5")).status).not.toBe(200);
+    expect((await call("GET", "/api/theme/12345")).status).not.toBe(200);
+  });
+
   test("events are append-only in the database", () => {
     expect(() => store.db.exec("DELETE FROM events")).toThrow();
     expect(() => store.db.exec("UPDATE events SET type = 'x'")).toThrow();

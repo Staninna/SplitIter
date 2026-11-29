@@ -20,6 +20,7 @@ import {
 import { entryHistory, exportCsv, exportJson, ledgerJson, ledgerName, ledgerSummary, people, stats } from "./present";
 import { rateFor } from "./rates";
 import type { Store, User } from "./store";
+import { normAccent, palette, SEED } from "./theme";
 
 export const pairingUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/$/, "")}/invite/${token}`;
 export const resetUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/$/, "")}/reset/${token}`;
@@ -83,6 +84,14 @@ export function api() {
 
   app.get("/healthz", (c) => c.json({ ok: true }));
 
+  // The colour roles of an accent, for the app to theme itself without a colour library. Like
+  // /theme/<hex>.css it depends only on the colour, so it caches for good.
+  app.get("/theme/:hex{[0-9a-f]{6}}", (c) => {
+    const seed = "#" + c.req.param("hex");
+    c.header("cache-control", "public, max-age=31536000, immutable");
+    return c.json({ accent: c.req.param("hex"), light: palette(seed, false), dark: palette(seed, true) });
+  });
+
   app.use("*", requireApiUser);
 
   app.post("/me/password", async (c) => {
@@ -137,6 +146,20 @@ export function api() {
   app.delete("/me/devices/:id", (c) => {
     const ok = c.get("store").revokeDevice(c.req.param("id"), c.get("user").id);
     return ok ? c.json({ ok: true }) : c.json({ error: "not_found", message: "no such device" }, 404);
+  });
+
+  // The calling device's accent colour, as POST /me/accent sets it on the website.
+  app.put("/me/accent", async (c) => {
+    const b = await c.req.json().catch(() => ({}));
+    let accent: string | null = null;
+    if (b?.accent !== null && b?.accent !== undefined && b?.accent !== "") {
+      accent = normAccent(String(b.accent));
+      if (!accent) return c.json({ error: "invalid", message: "accent must be six hex digits or null" }, 422);
+    }
+    // The default seed is the default theme, saved as no accent.
+    if (accent === SEED.slice(1).toLowerCase()) accent = null;
+    c.get("store").setAccent(c.get("device").id, accent);
+    return c.json({ accent });
   });
 
   app.post("/me/invite", (c) => {
@@ -385,9 +408,14 @@ export function api() {
     const b = await c.req.json().catch(() => ({}));
     const name = String(b?.name ?? "").trim();
     if (name.length < 1 || name.length > 60) return c.json({ error: "invalid", message: "name must be 1 to 60 characters" }, 422);
+    const email = typeof b?.email === "string" ? b.email.trim() : "";
+    // Checked before the account exists, so a bad email doesn't leave a half-made user behind.
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return c.json({ error: "invalid", message: "that email address is not valid" }, 422);
+    if (email && store.userByEmail(email)) return c.json({ error: "exists", message: "another account has that email" }, 409);
     const u = store.createUser(name, !!b?.admin);
+    if (email) store.setEmail(u.id, email);
     const token = store.createInvite(u.id);
-    return c.json({ user: meJson(u), invite_url: pairingUrl(c.get("config").publicUrl, token) }, 201);
+    return c.json({ user: meJson(store.user(u.id)!), invite_url: pairingUrl(c.get("config").publicUrl, token) }, 201);
   });
 
   admin.post("/users/:id", async (c) => {

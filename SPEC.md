@@ -193,9 +193,10 @@ means the queue can't succeed by retrying: the app shows it as failed and lets t
 
 ## JSON API
 
-All under `/api`, all except pairing need a device token. Rate-limited endpoints (pair, login,
-reset, password change, self invite) answer 429 `rate_limited`. Text in responses follows the
-profile `locale`; when none is set, the server falls back to `Accept-Language`, then English.
+All under `/api`, all except pairing, login, reset and the theme palette need a device token.
+Rate-limited endpoints (pair, login, reset, password change, self invite) answer 429
+`rate_limited`. Text in responses follows the profile `locale`; when none is set, the server falls
+back to `Accept-Language`, then English.
 
 | Method and path | Returns |
 |---|---|
@@ -206,6 +207,8 @@ profile `locale`; when none is set, the server falls back to `Accept-Language`, 
 | `POST /api/me/password` `{current?, new}` | the user; 403 `wrong_password` |
 | `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices: `[{id, user_id, name, created_at, last_seen_at, revoked_at, accent, current}]`; `current` marks the calling device |
 | `POST /api/me/invite` | `{url}` pairing link for another own device |
+| `PUT /api/me/accent` `{accent: "rrggbb"\|null}` | `{accent}` for the calling device; the default colour and null both store null; 422 `invalid` for anything else |
+| `GET /api/theme/{rrggbb}` | `{accent, light, dark}`, every colour role of `palette()` as `#rrggbb` per scheme, money colours included; no token needed, cached for a year (`immutable`) |
 | `GET /api/users` | `[{id, name}]` active users, to add to ledgers |
 | `GET /api/ledgers` | `[{id, kind, name, currency, archived, balance, seq, members, updated_at}]` (balance is mine; `members` is the count of members who have not left; for direct ledgers `name` is the other person's name) |
 | `GET /api/ledgers/{id}` | full state, see below |
@@ -220,7 +223,7 @@ profile `locale`; when none is set, the server falls back to `Accept-Language`, 
 | `GET /api/photos/{uuid}` | the JPEG |
 | `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | Web Push (website only) |
 | `GET /api/stream` | SSE, `event: ledger`, `data: {ledger, seq}` |
-| `GET /api/admin/users`, `POST /api/admin/users` `{name, admin}`, `POST /api/admin/users/{id}` `{name?, email?, admin?, disabled?}`, `POST /api/admin/users/{id}/invite`, `POST /api/admin/users/{id}/reset`, `DELETE /api/admin/devices/{id}` | admin |
+| `GET /api/admin/users`, `POST /api/admin/users` `{name, email?, admin}` (409 `exists` or 422 for the email before any account is made), `POST /api/admin/users/{id}` `{name?, email?, admin?, disabled?}`, `POST /api/admin/users/{id}/invite`, `POST /api/admin/users/{id}/reset`, `DELETE /api/admin/devices/{id}` | admin |
 
 Ledger state (`GET /api/ledgers/{id}`):
 
