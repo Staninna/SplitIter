@@ -245,7 +245,9 @@ describe("accent colour per device", () => {
     expect((await req("POST", "/me/accent", { accent: "1e88e5", custom: "#1e7a5f", custom_was: "#1e7a5f" })).location).toContain("ok=");
     expect(me().accent).toBe("1e88e5");
     const home = await req("GET", "/");
-    expect(home.text).toMatch(/href="\/static\/tokens\.css"\/?><link rel="stylesheet" href="\/theme\/1e88e5\.css"/);
+    expect(home.text).toMatch(/href="\/static\/tokens\.css\?v=[0-9a-f]{10}" id="tokens-css"\/?><link rel="stylesheet" href="\/theme\/1e88e5\.css"/);
+    // Stylesheets carry a content version, so a deploy never meets an old cached copy.
+    expect(home.text).toMatch(/href="\/static\/app\.css\?v=[0-9a-f]{10}"/);
     expect(home.text).toContain('name="theme-color"');
     expect(home.text).not.toContain("style=");
 

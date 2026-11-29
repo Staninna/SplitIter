@@ -272,7 +272,7 @@
         link = document.createElement("link");
         link.rel = "stylesheet";
         link.id = "accent-css";
-        $('link[href="/static/tokens.css"]').after(link);
+        $("#tokens-css").after(link);
       }
       link.href = `/theme/${hex}.css`;
     };

@@ -7,6 +7,18 @@ import type { Locale, T } from "../i18n";
 import { format } from "../money";
 import type { User } from "../store";
 import { surfaces } from "../theme";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+// A version for the stylesheets and scripts, from their contents. Pages link them with ?v=, so a
+// deploy never pairs new HTML with an old cached stylesheet.
+const ASSET_V = (() => {
+  const dir = join(import.meta.dir, "..", "..", "static");
+  const h = new Bun.CryptoHasher("sha256");
+  for (const f of ["tokens.css", "app.css", "app.js"]) h.update(readFileSync(join(dir, f)));
+  return h.digest("hex").slice(0, 10);
+})();
+const asset = (name: string) => `/static/${name}?v=${ASSET_V}`;
 
 export interface PageProps {
   t: T;
@@ -102,11 +114,11 @@ export function Page(p: PageProps) {
           <title>{p.title === t("app") ? t("app") : `${p.title} · ${t("app")}`}</title>
           <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
           <link rel="manifest" href="/static/manifest.webmanifest" />
-          <link rel="stylesheet" href="/static/tokens.css" />
+          <link rel="stylesheet" href={asset("tokens.css")} id="tokens-css" />
           {p.accent && <link rel="stylesheet" href={`/theme/${p.accent}.css`} id="accent-css" />}
-          <link rel="stylesheet" href="/static/app.css" />
+          <link rel="stylesheet" href={asset("app.css")} />
           <script src="/static/htmx.min.js" defer></script>
-          <script src="/static/app.js" defer></script>
+          <script src={asset("app.js")} defer></script>
         </head>
         <body hx-boost="true" data-signed-in={user ? "1" : "0"} class={bodyClass || undefined}>
           {nav && (
