@@ -1,0 +1,131 @@
+package nl.staninna.splititer.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonObject
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+
+/**
+ * The server said no. [status] 4xx means retrying can't help; 5xx means it may later.
+ * [code] and [message] come from the `{"error", "message"}` body when there is one.
+ */
+class HttpError(val status: Int, val code: String, message: String) : IOException(message) {
+    /** 4xx, except a timeout or "too many requests", which pass. */
+    val permanent: Boolean get() = status in 400..499 && status != 408 && status != 429
+}
+
+private val JSON = "application/json; charset=utf-8".toMediaType()
+private val JPEG = "image/jpeg".toMediaType()
+
+/** The SplitIter JSON API on one server, as one device. Every call blocks on [Dispatchers.IO]. */
+class Api(baseUrl: String, private val token: String?, private val http: OkHttpClient) {
+    private val base: HttpUrl = baseUrl.toHttpUrl()
+
+    private fun url(vararg segments: String, query: Map<String, String?> = emptyMap()): HttpUrl =
+        base.newBuilder().apply {
+            addPathSegment("api")
+            segments.forEach { addPathSegment(it) }
+            query.forEach { (k, v) -> if (v != null) addQueryParameter(k, v) }
+        }.build()
+
+    private suspend fun send(request: Request.Builder): ByteArray = withContext(Dispatchers.IO) {
+        if (token != null) request.header("Authorization", "Bearer $token")
+        http.newCall(request.build()).execute().use { response ->
+            val bytes = response.body.bytes()
+            if (!response.isSuccessful) {
+                val body = runCatching { ApiJson.decodeFromString(ApiErrorBody.serializer(), bytes.decodeToString()) }.getOrNull()
+                throw HttpError(response.code, body?.error.orEmpty(), body?.message?.takeIf { it.isNotBlank() } ?: "HTTP ${response.code}")
+            }
+            bytes
+        }
+    }
+
+    private suspend fun getText(url: HttpUrl): String = send(Request.Builder().url(url).get()).decodeToString()
+
+    private suspend fun <T> get(url: HttpUrl, serializer: KSerializer<T>): T =
+        ApiJson.decodeFromString(serializer, getText(url))
+
+    private fun <T> body(serializer: KSerializer<T>, value: T): RequestBody =
+        ApiJson.encodeToString(serializer, value).toRequestBody(JSON)
+
+    suspend fun pair(token: String, deviceName: String): PairResponse {
+        val bytes = send(Request.Builder().url(url("pair")).post(body(PairRequest.serializer(), PairRequest(token, deviceName))))
+        return ApiJson.decodeFromString(PairResponse.serializer(), bytes.decodeToString())
+    }
+
+    /** Email and password sign-in; answers like [pair]. 401 `invalid_login`, 429 when rate-limited. */
+    suspend fun login(email: String, password: String, deviceName: String): PairResponse {
+        val bytes = send(Request.Builder().url(url("login")).post(body(LoginRequest.serializer(), LoginRequest(email, password, deviceName))))
+        return ApiJson.decodeFromString(PairResponse.serializer(), bytes.decodeToString())
+    }
+
+    /** [current] only when the account has a password already. 403 `wrong_password`, 422 too short. */
+    suspend fun changePassword(current: String?, new: String) {
+        val patch = kotlinx.serialization.json.buildJsonObject {
+            if (current != null) put("current", kotlinx.serialization.json.JsonPrimitive(current))
+            put("new", kotlinx.serialization.json.JsonPrimitive(new))
+        }
+        send(Request.Builder().url(url("me", "password")).post(body(JsonObject.serializer(), patch)))
+    }
+
+    suspend fun meRaw(): String = getText(url("me"))
+
+    /** Only the fields in [patch] change; a null clears IBAN or language. */
+    suspend fun patchMe(patch: JsonObject): Me {
+        val bytes = send(Request.Builder().url(url("me")).patch(body(JsonObject.serializer(), patch)))
+        return ApiJson.decodeFromString(Me.serializer(), bytes.decodeToString())
+    }
+
+    suspend fun devices(): List<Device> = get(url("me", "devices"), ListSerializer(Device.serializer()))
+
+    suspend fun revokeDevice(id: String) {
+        send(Request.Builder().url(url("me", "devices", id)).delete())
+    }
+
+    suspend fun invite(): InviteLink {
+        val bytes = send(Request.Builder().url(url("me", "invite")).post(ByteArray(0).toRequestBody(JSON)))
+        return ApiJson.decodeFromString(InviteLink.serializer(), bytes.decodeToString())
+    }
+
+    suspend fun usersRaw(): String = getText(url("users"))
+    suspend fun ledgersRaw(): String = getText(url("ledgers"))
+    suspend fun peopleRaw(): String = getText(url("people"))
+    suspend fun ledgerRaw(id: String): String = getText(url("ledgers", id))
+
+    suspend fun postEvent(ledgerId: String, event: EventEnvelope): EventResult {
+        val bytes = send(Request.Builder().url(url("ledgers", ledgerId, "events")).post(body(EventEnvelope.serializer(), event)))
+        return runCatching { ApiJson.decodeFromString(EventResult.serializer(), bytes.decodeToString()) }.getOrDefault(EventResult())
+    }
+
+    suspend fun entryHistoryRaw(ledgerId: String, entryId: String): String = getText(url("ledgers", ledgerId, "entries", entryId))
+
+    suspend fun statsRaw(ledgerId: String, from: String?, to: String?): String =
+        getText(url("ledgers", ledgerId, "stats", query = mapOf("from" to from, "to" to to)))
+
+    /** `export.csv` or `export.json`. */
+    suspend fun export(ledgerId: String, file: String): ByteArray = send(Request.Builder().url(url("ledgers", ledgerId, file)).get())
+
+    suspend fun changes(since: Long): Changes = get(url("changes", query = mapOf("since" to since.toString())), Changes.serializer())
+
+    /** Ledger-currency units per one [from] unit, or null when the server has no rate. */
+    suspend fun rate(from: String, to: String, date: String?): RateResponse? = try {
+        get(url("rates", query = mapOf("from" to from, "to" to to, "date" to date)), RateResponse.serializer())
+    } catch (e: HttpError) {
+        if (e.status == 404) null else throw e
+    }
+
+    suspend fun putPhoto(uuid: String, ledgerId: String, jpeg: ByteArray) {
+        send(Request.Builder().url(url("photos", uuid, query = mapOf("ledger" to ledgerId))).put(jpeg.toRequestBody(JPEG)))
+    }
+
+    suspend fun photo(uuid: String): ByteArray = send(Request.Builder().url(url("photos", uuid)).get())
+}

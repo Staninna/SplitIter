@@ -1,0 +1,143 @@
+package nl.staninna.splititer.ui
+
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import nl.staninna.splititer.AppContainer
+import nl.staninna.splititer.R
+import nl.staninna.splititer.data.Session
+import nl.staninna.splititer.domain.parseInvite
+import nl.staninna.splititer.ui.entry.EntryEditorScreen
+import nl.staninna.splititer.ui.entry.EntryHistoryScreen
+import nl.staninna.splititer.ui.home.HomeScreen
+import nl.staninna.splititer.ui.ledger.LedgerScreen
+import nl.staninna.splititer.ui.newledger.NewLedgerScreen
+import nl.staninna.splititer.ui.profile.ProfileScreen
+
+/** What the entry editor opens with. */
+enum class EditorMode { ENTRY, RULE }
+
+@Composable
+fun SplitIterNavHost(
+    container: AppContainer,
+    session: Session,
+    openLedger: MutableStateFlow<String?>,
+    invite: String?,
+    onInviteHandled: () -> Unit,
+) {
+    val nav = rememberNavController()
+    val ledgerToOpen by openLedger.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(ledgerToOpen) {
+        val id = ledgerToOpen ?: return@LaunchedEffect
+        openLedger.value = null
+        nav.navigate("ledger/$id") { launchSingleTop = true }
+    }
+
+    // A pairing link opened on a phone that is already paired: switch only when asked to.
+    if (invite != null) {
+        val parsed = parseInvite(invite)
+        AlertDialog(
+            onDismissRequest = onInviteHandled,
+            title = { Text(stringResource(R.string.repair_title)) },
+            text = {
+                Text(
+                    if (parsed == null) stringResource(R.string.pair_invalid_link)
+                    else stringResource(R.string.repair_text, session.name, parsed.baseUrl),
+                )
+            },
+            confirmButton = {
+                if (parsed != null) {
+                    TextButton(onClick = { scope.launch { container.signOut(revoked = false) } }) {
+                        Text(stringResource(R.string.repair_switch))
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = onInviteHandled) { Text(stringResource(R.string.repair_keep)) } },
+        )
+    }
+
+    NavHost(nav, startDestination = "home") {
+        composable("home") {
+            HomeScreen(
+                container = container,
+                session = session,
+                onOpenLedger = { nav.navigate("ledger/$it") },
+                onNewLedger = { nav.navigate("new") },
+                onProfile = { nav.navigate("profile") },
+            )
+        }
+        composable("new") {
+            NewLedgerScreen(
+                container = container,
+                session = session,
+                onBack = { nav.popBackStack() },
+                onCreated = { id -> nav.navigate("ledger/$id") { popUpTo("home") } },
+            )
+        }
+        composable("ledger/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+            val id = entry.arguments?.getString("id").orEmpty()
+            LedgerScreen(
+                container = container,
+                ledgerId = id,
+                onBack = { nav.popBackStack() },
+                onAddEntry = { kind -> nav.navigate("ledger/$id/edit?kind=$kind") },
+                onEditEntry = { entryId -> nav.navigate("ledger/$id/edit?entry=$entryId") },
+                onOpenEntry = { entryId -> nav.navigate("ledger/$id/entry/$entryId") },
+                onNewRule = { nav.navigate("ledger/$id/edit?mode=${EditorMode.RULE.name}") },
+                onEditRule = { ruleId -> nav.navigate("ledger/$id/edit?mode=${EditorMode.RULE.name}&rule=$ruleId") },
+            )
+        }
+        composable(
+            "ledger/{id}/edit?entry={entry}&rule={rule}&kind={kind}&mode={mode}",
+            arguments = listOf(
+                navArgument("id") { type = NavType.StringType },
+                navArgument("entry") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("rule") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("kind") { type = NavType.StringType; defaultValue = "expense" },
+                navArgument("mode") { type = NavType.StringType; defaultValue = EditorMode.ENTRY.name },
+            ),
+        ) { entry ->
+            val args = entry.arguments
+            EntryEditorScreen(
+                container = container,
+                ledgerId = args?.getString("id").orEmpty(),
+                entryId = args?.getString("entry"),
+                ruleId = args?.getString("rule"),
+                initialKind = args?.getString("kind") ?: "expense",
+                mode = EditorMode.valueOf(args?.getString("mode") ?: EditorMode.ENTRY.name),
+                onDone = { nav.popBackStack() },
+            )
+        }
+        composable(
+            "ledger/{id}/entry/{entry}",
+            arguments = listOf(navArgument("id") { type = NavType.StringType }, navArgument("entry") { type = NavType.StringType }),
+        ) { entry ->
+            val id = entry.arguments?.getString("id").orEmpty()
+            val entryId = entry.arguments?.getString("entry").orEmpty()
+            EntryHistoryScreen(
+                container = container,
+                ledgerId = id,
+                entryId = entryId,
+                onBack = { nav.popBackStack() },
+                onEdit = { nav.navigate("ledger/$id/edit?entry=$entryId") },
+            )
+        }
+        composable("profile") {
+            ProfileScreen(container = container, session = session, onBack = { nav.popBackStack() })
+        }
+    }
+}

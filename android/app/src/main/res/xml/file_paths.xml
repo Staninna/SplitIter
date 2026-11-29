@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only folders in the cache: exports handed to another app, and the camera's shot before it is
+     scaled into the outbox. -->
+<paths>
+    <cache-path name="export" path="export/" />
+    <cache-path name="camera" path="camera/" />
+</paths>

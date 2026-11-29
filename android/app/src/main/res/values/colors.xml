@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The background and primary colours of the generated light scheme (Tokens.kt). -->
+    <color name="window_background">#FFF5FBF6</color>
+    <color name="launcher_background">#FF186B53</color>
+    <color name="launcher_foreground">#FFFFFFFF</color>
+</resources>
