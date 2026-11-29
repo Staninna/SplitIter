@@ -33,6 +33,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -268,6 +269,44 @@ class AdminAndAccentTest {
         pause(1_500)
         assertNull(accent)
         assertEquals(2, calls.count { it.startsWith("GET /api/theme/") })
+    }
+
+    @Test
+    fun systemColoursStayOnThisPhoneAndAPresetTurnsThemOff() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val container = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as SplitIterApp).container()
+        pair()
+        tap("profile")
+        compose.onNodeWithTag("accent_system").performScrollTo()
+        pause()
+
+        tap("accent_system")
+        compose.waitUntil(10_000) { runBlocking { container.settings.useSystemColors.first() } }
+        pause(2_000)
+        assertEquals(0, calls.count { it.startsWith("PUT /api/me/accent") })
+
+        tap("accent_1e88e5")
+        waitForCall("PUT /api/me/accent {\"accent\":\"1e88e5\"}")
+        compose.waitUntil(10_000) { runBlocking { !container.settings.useSystemColors.first() } }
+        pause(1_500)
+    }
+
+    @Test
+    fun switchingLanguageRedrawsInPlaceWithoutRecreatingTheActivity() {
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
+        pair()
+        tap("profile")
+        val before = compose.activity
+        compose.onNodeWithTag("language_nl").performScrollTo()
+        tap("language_nl")
+        compose.waitUntilAtLeastOneExists(hasText("Kleur"), 10_000)
+        assertTrue("the activity was recreated", compose.activity === before)
+        pause(1_500)
+        tap("language_en")
+        compose.waitUntilAtLeastOneExists(hasText("Colour"), 10_000)
+        assertTrue("the activity was recreated", compose.activity === before)
+        pause(1_000)
+        tap("language_")
     }
 
     @Test

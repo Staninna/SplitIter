@@ -36,7 +36,8 @@ class MainActivity : ComponentActivity() {
         val container = (application as SplitIterApp).container()
         setContent {
             val accent by container.accentTheme.collectAsStateWithLifecycle(null)
-            SplitIterTheme(accent) {
+            val system by container.settings.useSystemColors.collectAsStateWithLifecycle(false)
+            SplitIterTheme(accent, system) {
                 // Test tags double as resource IDs, so UI Automator and adb scripts find them.
                 Surface(Modifier.semantics { testTagsAsResourceId = true }) {
                     val pairing by container.pairing.collectAsStateWithLifecycle()

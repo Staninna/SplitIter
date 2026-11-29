@@ -1,5 +1,6 @@
 package nl.staninna.splititer.ui.profile
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,11 +77,14 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
     val theme by container.accentTheme.collectAsStateWithLifecycle(null)
     val current = theme?.accent
     val shown = current ?: DEFAULT_ACCENT
+    val system by container.settings.useSystemColors.collectAsStateWithLifecycle(false)
+    val canSystem = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     var custom by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
     fun pick(hex: String?) {
         val accent = hex?.takeIf { it != DEFAULT_ACCENT }
+        if (system) scope.launch { container.settings.setSystemColors(false) }
         if (accent == current) return
         saving = true
         scope.launch {
@@ -99,11 +105,24 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (canSystem) {
+                val wallpaper = remember(context) { dynamicLightColorScheme(context).primary }
+                Swatch(
+                    color = wallpaper,
+                    label = stringResource(R.string.colour_system),
+                    selected = system,
+                    enabled = !saving,
+                    tag = "accent_system",
+                    icon = if (system) null else Icons.Outlined.Wallpaper,
+                    iconTint = Color.White,
+                    onClick = { scope.launch { container.settings.setSystemColors(true) } },
+                )
+            }
             ACCENT_PRESETS.forEachIndexed { i, hex ->
                 Swatch(
                     color = colorOf(hex),
                     label = stringResource(PRESET_LABELS[i]),
-                    selected = hex == shown,
+                    selected = !system && hex == shown,
                     enabled = !saving,
                     tag = "accent_$hex",
                     onClick = { pick(hex) },
@@ -113,14 +132,21 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
             Swatch(
                 color = if (isCustom) colorOf(shown) else MaterialTheme.colorScheme.surfaceContainerHighest,
                 label = stringResource(R.string.colour_custom),
-                selected = isCustom,
+                selected = !system && isCustom,
                 enabled = !saving,
                 tag = "accent_custom",
                 icon = if (isCustom) null else Icons.Outlined.Palette,
                 onClick = { custom = true },
             )
         }
-        if (current != null) {
+        if (system) {
+            Text(
+                stringResource(R.string.colour_system_help),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (current != null || system) {
             TextButton(onClick = { pick(null) }, enabled = !saving, modifier = Modifier.testTag("accent_reset")) {
                 Text(stringResource(R.string.colour_reset))
             }
@@ -148,6 +174,7 @@ private fun Swatch(
     tag: String,
     onClick: () -> Unit,
     icon: ImageVector? = null,
+    iconTint: Color? = null,
 ) {
     val onColor = if (color.luminance() > 0.5f) Color.Black else Color.White
     Box(
@@ -163,7 +190,7 @@ private fun Swatch(
     ) {
         when {
             selected -> Icon(Icons.Outlined.Check, null, tint = onColor)
-            icon != null -> Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            icon != null -> Icon(icon, null, tint = iconTint ?: MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

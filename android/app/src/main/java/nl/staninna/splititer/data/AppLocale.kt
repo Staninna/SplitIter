@@ -26,7 +26,11 @@ object AppLocale {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
         }
 
-    /** Switches the language; the activity redraws in it. */
+    /**
+     * Switches the language. On Android 13 and later the activity handles the locale change itself
+     * (`configChanges` in the manifest) and Compose redraws in place, so nothing flickers; older
+     * versions recreate the activity.
+     */
     fun set(activity: Activity?, context: Context, tag: String?) {
         if (current(context) == tag) return
         if (Build.VERSION.SDK_INT >= 33) {

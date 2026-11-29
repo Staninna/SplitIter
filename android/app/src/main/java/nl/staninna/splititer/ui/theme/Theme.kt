@@ -1,6 +1,10 @@
 package nl.staninna.splititer.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -18,15 +22,24 @@ val LocalMoneyColors = staticCompositionLocalOf { LightMoney }
 
 /**
  * Material 3 Expressive on the generated SplitIter scheme ([LightTokens], [DarkTokens] from
- * tools/gen-tokens.ts), not the wallpaper's colours, so the app matches the website. With an
- * [accent], the colour roles come from the scheme the server made for it.
+ * tools/gen-tokens.ts) by default, so the app matches the website. With an
+ * [accent], the colour roles come from the scheme the server made for it. With [system] on
+ * Android 12 and newer, they come from the wallpaper instead; money keeps its default greens.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SplitIterTheme(accent: AccentTheme? = null, content: @Composable () -> Unit) {
+fun SplitIterTheme(accent: AccentTheme? = null, system: Boolean = false, content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
-    val roles = if (dark) accent?.dark else accent?.light
-    val scheme = remember(roles, dark) { schemeFrom(roles, if (dark) DarkTokens else LightTokens) }
+    val context = LocalContext.current
+    val dynamic = system && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val roles = if (dynamic) null else if (dark) accent?.dark else accent?.light
+    val scheme = remember(roles, dark, dynamic) {
+        when {
+            dynamic && dark -> dynamicDarkColorScheme(context)
+            dynamic -> dynamicLightColorScheme(context)
+            else -> schemeFrom(roles, if (dark) DarkTokens else LightTokens)
+        }
+    }
     val money = remember(roles, dark) { moneyFrom(roles, if (dark) DarkMoney else LightMoney) }
     CompositionLocalProvider(LocalMoneyColors provides money) {
         MaterialExpressiveTheme(

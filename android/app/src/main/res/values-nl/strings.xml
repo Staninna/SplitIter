@@ -85,6 +85,8 @@
     <string name="colour_brown">Bruin</string>
     <string name="colour_custom">Eigen kleur</string>
     <string name="colour_default">Standaard groen</string>
+    <string name="colour_system">Systeemkleuren</string>
+    <string name="colour_system_help">SplitIter gebruikt op deze telefoon de kleuren van je achtergrond. De website houdt zijn eigen kleur.</string>
     <string name="colour_help">Kies een accentkleur voor SplitIter op deze telefoon. Je andere apparaten houden hun eigen kleur.</string>
     <string name="colour_hex">Hexcode</string>
     <string name="colour_hue">Tint</string>

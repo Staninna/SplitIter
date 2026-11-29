@@ -86,6 +86,8 @@
     <string name="colour_brown">Brown</string>
     <string name="colour_custom">Any colour</string>
     <string name="colour_default">Default green</string>
+    <string name="colour_system">System colours</string>
+    <string name="colour_system_help">SplitIter uses your wallpaper colours on this phone. The website keeps its own colour.</string>
     <string name="colour_help">Pick an accent for SplitIter on this phone. Your other devices keep their own.</string>
     <string name="colour_hex">Hex code</string>
     <string name="colour_hue">Hue</string>
