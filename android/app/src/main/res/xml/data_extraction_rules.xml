@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Seedvault (device-to-device transfer) backs up the whole app except the photo cache: the Room
+    database with the cached ledgers and the queue of changes not synced yet, the photos waiting in
+    files/outbox for upload, and the DataStore settings with the server URL and the device token.
+    The token is stored without Keystore encryption on purpose, so a restore keeps the phone paired.
+    files/photo-cache holds receipt photos the server already has; they download again when opened.
+    WorkManager keeps its queue in noBackupFilesDir and exports live in cacheDir; backups include
+    neither, and the app plans its jobs again when it starts. Both sections stay identical, and
+    backup_rules.xml mirrors them for Android 11 and older.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="photo-cache/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="photo-cache/" />
+    </device-transfer>
+</data-extraction-rules>

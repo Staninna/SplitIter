@@ -1,0 +1,99 @@
+package nl.staninna.splititer.data
+
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+
+/** A member of a ledger about to be created. [user] is null for a guest. */
+data class NewMember(val id: String, val name: String, val user: String?)
+
+/** The `data` objects of the ledger events in SPEC.md. */
+object Events {
+    const val LEDGER_CREATED = "ledger.created"
+    const val LEDGER_UPDATED = "ledger.updated"
+    const val LEDGER_ARCHIVED = "ledger.archived"
+    const val LEDGER_UNARCHIVED = "ledger.unarchived"
+    const val MEMBER_ADDED = "member.added"
+    const val MEMBER_RENAMED = "member.renamed"
+    const val MEMBER_LINKED = "member.linked"
+    const val MEMBER_LEFT = "member.left"
+    const val MEMBER_REJOINED = "member.rejoined"
+    const val CATEGORY_ADDED = "category.added"
+    const val ENTRY_CREATED = "entry.created"
+    const val ENTRY_REVISED = "entry.revised"
+    const val ENTRY_VOIDED = "entry.voided"
+    const val ENTRY_RESTORED = "entry.restored"
+    const val RULE_CREATED = "rule.created"
+    const val RULE_UPDATED = "rule.updated"
+    const val RULE_STOPPED = "rule.stopped"
+    const val RULE_SKIPPED = "rule.skipped"
+
+    private fun member(m: NewMember) = buildJsonObject {
+        put("id", m.id)
+        put("name", m.name)
+        if (m.user == null) put("user", JsonNull) else put("user", m.user)
+    }
+
+    fun ledgerCreated(kind: String, name: String, currency: String, members: List<NewMember>) = buildJsonObject {
+        put("kind", kind)
+        put("name", if (kind == "direct") "" else name)
+        put("currency", currency)
+        put("members", buildJsonArray { members.forEach { add(member(it)) } })
+    }
+
+    fun ledgerUpdated(name: String) = buildJsonObject { put("name", name) }
+
+    fun empty() = JsonObject(emptyMap())
+
+    fun memberAdded(m: NewMember) = member(m)
+
+    fun memberRenamed(id: String, name: String) = buildJsonObject {
+        put("id", id)
+        put("name", name)
+    }
+
+    fun memberLinked(id: String, user: String) = buildJsonObject {
+        put("id", id)
+        put("user", user)
+    }
+
+    fun categoryAdded(id: String, name: String, emoji: String) = buildJsonObject {
+        put("id", id)
+        put("name", name)
+        put("emoji", emoji)
+    }
+
+    /** `member.left`, `member.rejoined`, `entry.voided`, `entry.restored`, `rule.stopped`. */
+    fun id(id: String) = buildJsonObject { put("id", id) }
+
+    fun entry(id: String, entry: Entry) = buildJsonObject {
+        put("id", id)
+        ApiJson.encodeToJsonElement(Entry.serializer(), entry).jsonObject.forEach { (k, v) -> put(k, v) }
+    }
+
+    fun rule(id: String, mode: String, every: String, interval: Int, start: String, end: String?, template: Entry) = buildJsonObject {
+        put("id", id)
+        put("mode", mode)
+        put("every", every)
+        put("interval", interval)
+        put("start", start)
+        if (end == null) put("end", JsonNull) else put("end", end)
+        put("template", JsonObject(ApiJson.encodeToJsonElement(Entry.serializer(), template).jsonObject - "date"))
+    }
+
+    fun ruleSkipped(id: String, occurrence: String) = buildJsonObject {
+        put("id", id)
+        put("occurrence", occurrence)
+    }
+
+    /** The entry inside a queued `entry.created` or `entry.revised`, to show it as not synced yet. */
+    fun queuedEntry(event: QueuedEvent): Entry? =
+        if (event.type == ENTRY_CREATED || event.type == ENTRY_REVISED) {
+            runCatching { ApiJson.decodeFromString(Entry.serializer(), event.data) }.getOrNull()
+        } else {
+            null
+        }
+}
