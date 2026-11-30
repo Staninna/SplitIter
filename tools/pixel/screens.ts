@@ -5,10 +5,12 @@
 // its own, where test tags do not show up as resource IDs). `scroll` then drags the content up
 // by that many dp on both sides, without a fling, to compare collapsed top bars and folded FABs.
 // `signedOut` screens are captured before either side signs in; `as: "bea"` screens after both
-// sides signed in again as Bea, a normal user. In a web URL, {bea}, {group} and {beaLink} become
-// Bea's account ID, the seeded group's ID and a pairing link for Bea; {alex} and {alexLink} the same
-// for Alex; {alexDevice} and {beaDevice} the first device the seed paired for each (the one the
-// app's first Revoke button names); {base} the server's address, URL-encoded.
+// sides signed in again as Bea, a normal user; `as: "cleo"` screens last, after both sides opened
+// a pairing link for Cleo, a new account that has not finished setup. In a web URL, {bea},
+// {group} and {beaLink} become Bea's account ID, the seeded group's ID and a pairing link for Bea;
+// {alex} and {alexLink} the same for Alex; {alexDevice} and {beaDevice} the first device the seed
+// paired for each (the one the app's first Revoke button names); {base} the server's address,
+// URL-encoded.
 //
 // `webClick` lists CSS selectors the website clicks after loading, for states the page switches
 // in place (a split mode) and has no address for. `webScroll` scrolls the
@@ -26,7 +28,7 @@ export interface Screen {
   app: string[];
   scroll?: number;
   signedOut?: boolean;
-  as?: "bea";
+  as?: "bea" | "cleo";
   webClick?: string[];
   webScroll?: number;
 }
@@ -97,6 +99,7 @@ export const SCREENS: Screen[] = [
   { name: "me", web: "/me", app: ["profile"] },
   { name: "me-name", web: "/me?dialog=name", app: ["profile", "profile_name"] },
   { name: "me-iban", web: "/me?dialog=iban", app: ["profile", "profile_iban"] },
+  { name: "me-alias", web: "/me?dialog=alias", app: ["profile", "profile_alias"] },
   { name: "me-password", web: "/me?dialog=password", app: ["profile", "profile_password"] },
   { name: "me-colour", web: "/me?dialog=colour", app: ["profile", "accent_custom"], webScroll: 300 },
   { name: "me-signout", web: "/me?dialog=signout", app: ["profile", "text:Sign out|Afmelden"], webScroll: 900 },
@@ -117,4 +120,6 @@ export const SCREENS: Screen[] = [
 
   { name: "home-user", web: "/", app: [], as: "bea" },
   { name: "me-user", web: "/me", app: ["profile"], as: "bea" },
+
+  { name: "setup", web: "/setup", app: [], as: "cleo" },
 ];

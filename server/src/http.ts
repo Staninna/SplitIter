@@ -3,7 +3,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import { DomainError } from "./domain";
-import { type Locale, pickLocale } from "./i18n";
+import { type Locale, pickLocale, translator } from "./i18n";
 import type { Device, Store, User } from "./store";
 
 export interface Config {
@@ -45,8 +45,26 @@ export const identify: MiddlewareHandler<Env> = async (c, next) => {
   await next();
 };
 
+/**
+ * What an account without a password may still do on the API: read itself and its colour, finish
+ * setup, and sign out. Apps from 0.4 set a password on their profile instead of the setup screen;
+ * that counts too once the account has a sign-in name.
+ */
+function allowedBeforeSetup(c: Context<Env>): boolean {
+  const m = c.req.method;
+  const p = c.req.path;
+  const u = c.get("user");
+  if (m === "GET") return p === "/api/me" || p === "/api/me/accent";
+  if (m === "POST" && (p === "/api/me/setup" || p === "/api/logout")) return true;
+  if (m === "POST" && p === "/api/me/password") return !!(u.email || u.alias);
+  return m === "DELETE" && p === `/api/me/devices/${c.get("device").id}`;
+}
+
 export const requireApiUser: MiddlewareHandler<Env> = async (c, next) => {
-  if (!c.get("user")) return c.json({ error: "unauthorized", message: "pair this device first" }, 401);
+  const u = c.get("user");
+  if (!u) return c.json({ error: "unauthorized", message: "pair this device first" }, 401);
+  if (!u.has_password && !allowedBeforeSetup(c))
+    return c.json({ error: "setup_required", message: translator(c.get("locale"))("setup.required", { url: c.get("config").publicUrl }) }, 403);
   await next();
 };
 

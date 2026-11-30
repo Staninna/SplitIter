@@ -1,5 +1,5 @@
 // Admin, as the app has it: the accounts page (accounts, groups, the new account and new group
-// dialogs), an account's page (name, email, admin, disabled, groups, links, devices) and a group's
+// dialogs), an account's page (name, email, username, admin, disabled, groups, links, devices) and a group's
 // page (name, people, delete), and what groups mean for who sees whom. Every change shows right
 // after the swap, after a reload, and in what the server stored.
 
@@ -103,7 +103,8 @@ describe("accounts", () => {
     await op.goto(link);
     expect(await text(op, ".welcome-text")).toBe(en("pair.text", { name: "Gus" }));
     await settle(op, () => op.click('form[action^="/invite/"] button'));
-    expect(new URL(op.url()).pathname).toBe("/");
+    // A new account chooses how to sign in first.
+    expect(new URL(op.url()).pathname).toBe("/setup");
     await other.close();
     expect((await user(gus.id)).devices.length).toBe(1);
   });
@@ -173,6 +174,52 @@ describe("accounts", () => {
     await click(p, ".top-bar .nav-icon");
     expect(await text(p, `#user-${id} .li-title .name`)).toBe("Hanna");
     expect(await text(p, `#user-${id} .sub-line`)).toContain("hanna@example.org");
+  });
+
+  test("set and clear an account's username; a bad or taken one is refused", async () => {
+    const made = await w.api(w.alex.token, "POST", "/api/admin/users", { name: "Kees" });
+    const id = made.user.id;
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await openAccount(p, id);
+    // Without an email or a username there is nothing to reset a password for.
+    expect(await p.locator(save("reset")).isDisabled()).toBe(true);
+    expect(await text(p, ".links-card .card-help")).toBe(en("admin.reset.needsemail"));
+    expect(await p.locator(save("alias")).isDisabled()).toBe(true);
+    await p.fill(field("alias", "alias"), "Kees.V");
+    await click(p, save("alias"));
+    expect((await flash(p)).ok).toBe(en("me.saved"));
+    await nowAndAfterReload(p, async () => {
+      expect(await p.inputValue(field("alias", "alias"))).toBe("kees.v");
+      expect(await p.locator(save("alias")).isDisabled()).toBe(true);
+      expect(await p.locator(save("reset")).isDisabled()).toBe(false);
+    });
+    expect((await user(id)).alias).toBe("kees.v");
+
+    // Not a username: comes back with what was typed and why; the server keeps the old one.
+    await p.fill(field("alias", "alias"), "k");
+    await click(p, save("alias"));
+    expect((await flash(p)).err).toBe(en("alias.invalid"));
+    expect(await p.inputValue(field("alias", "alias"))).toBe("k");
+    expect((await user(id)).alias).toBe("kees.v");
+    // Taken by Bea.
+    await w.api(w.bea.token, "PATCH", "/api/me", { alias: "bea.taken" });
+    await p.fill(field("alias", "alias"), "bea.taken");
+    await click(p, save("alias"));
+    expect((await flash(p)).err).toBe(en("alias.taken"));
+    expect((await user(id)).alias).toBe("kees.v");
+    await w.api(w.bea.token, "PATCH", "/api/me", { alias: null });
+
+    // The accounts list shows it next to the devices.
+    await p.goto("/admin");
+    expect(await text(p, `#user-${id} .sub-line`)).toContain("kees.v");
+
+    // Cleared.
+    await openAccount(p, id);
+    await p.fill(field("alias", "alias"), "");
+    await click(p, save("alias"));
+    await nowAndAfterReload(p, async () => expect(await p.inputValue(field("alias", "alias"))).toBe(""));
+    expect((await user(id)).alias).toBeNull();
   });
 
   test("a name typed but not saved is gone after leaving and coming Back", async () => {

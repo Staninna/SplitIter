@@ -1,6 +1,6 @@
 /** @jsxImportSource hono/jsx */
 // The profile page, a copy of the app's ProfileScreen: you at the top, then your name, IBAN,
-// email and password as rows that open a dialog each, your colour, language, notifications,
+// email, username and password as rows that open a dialog each, your colour, language, notifications,
 // devices and the server. Every value comes from the account as the server has it.
 
 import { prettyIban } from "../http";
@@ -13,7 +13,7 @@ import type { ShapeName } from "./shapes";
 
 /** A refused change from a profile dialog: the dialog again, with what was typed and why. */
 export interface ProfileTyped {
-  dialog: "name" | "iban" | "password" | "colour";
+  dialog: "name" | "iban" | "alias" | "password" | "colour";
   value?: string;
   err: string;
 }
@@ -45,6 +45,8 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
   ];
   const revoking = dialog === "revoke" ? devices.find((d) => d.id === c.req.query("d") && d.id !== device.id) : undefined;
   const thisDevice = devices.find((d) => d.id === device.id);
+  // What a password manager files the password under: the email, or else the username.
+  const signInName = u.email ?? u.alias;
 
   return c.html(
     <Page {...base(c)} title={t("me.profile")} nav="me" back="/">
@@ -68,11 +70,12 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
         <Row lead={<IconBadge icon={icons.badge} />} title={t("me.yourname")} sub={u.name} href={openHref(here, "name")} id="row-name" />
         <Row lead={<IconBadge icon={icons.accountBalance} />} title={t("me.iban")} sub={u.iban ? prettyIban(u.iban) : t("me.iban.hint")} href={openHref(here, "iban")} id="row-iban" />
         {u.email && <Row lead={<IconBadge icon={icons.mail} />} title={t("login.email")} sub={u.email} id="row-email" />}
+        <Row lead={<IconBadge icon={icons.alternateEmail} />} title={t("alias")} sub={u.alias ?? t("alias.none")} href={openHref(here, "alias")} id="row-alias" />
         <Row
           lead={<IconBadge icon={icons.key} />}
           title={t(u.has_password ? "me.password.change" : "me.password.set")}
-          sub={t(!u.email ? "me.signin.noemail" : u.has_password ? "me.password.changeexplain" : "me.password.setexplain")}
-          href={u.email ? openHref(here, "password") : undefined}
+          sub={t(!signInName ? "me.signin.noemail" : u.has_password ? "me.password.changeexplain" : "me.password.setexplain")}
+          href={signInName ? openHref(here, "password") : undefined}
           id="row-password"
         />
       </div>
@@ -222,7 +225,24 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
           action="/me"
         />
       )}
-      {dialog === "password" && u.email && <PasswordDialog t={t} close={close} hasPassword={u.has_password} email={u.email} err={typed?.err} />}
+      {dialog === "alias" && (
+        <TextInputDialog
+          t={t}
+          close={close}
+          icon={icons.alternateEmail}
+          title={t("alias")}
+          label={t("alias")}
+          name="alias"
+          value={typed?.value ?? u.alias ?? ""}
+          maxlength={32}
+          supporting={t("alias.rule")}
+          error={typed?.err}
+          allowBlank
+          verbatim
+          action="/me"
+        />
+      )}
+      {dialog === "password" && signInName && <PasswordDialog t={t} close={close} hasPassword={u.has_password} username={signInName} err={typed?.err} />}
       {dialog === "colour" && <ColourDialog t={t} close={close} hex={typed?.value ?? accent ?? ACCENTS[0].hex} err={typed?.err} />}
       {dialog === "signout" && thisDevice && (
         <ConfirmDialog
@@ -255,12 +275,12 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
 }
 
 /** Set a password, or change it with the current one (the app's PasswordDialog). */
-function PasswordDialog({ t, close, hasPassword, email, err }: { t: T; close: string; hasPassword: boolean; email: string; err?: string }) {
+function PasswordDialog({ t, close, hasPassword, username, err }: { t: T; close: string; hasPassword: boolean; username: string; err?: string }) {
   return (
     <Dialog t={t} close={close} icon={icons.key} title={t(hasPassword ? "me.password.change" : "me.password.set")}>
       <form method="post" action="/me/password" id="dialog-form" class="dialog-fields" hx-boost="false">
         <p class="dialog-text">{t(hasPassword ? "me.password.changeexplain" : "me.password.setexplain")}</p>
-        <input type="hidden" name="username" value={email} autocomplete="username" />
+        <input type="hidden" name="username" value={username} autocomplete="username" />
         {hasPassword && (
           <label class="field">
             <span>{t("me.password.current")}</span>

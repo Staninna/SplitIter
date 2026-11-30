@@ -119,7 +119,7 @@ function signIn(c: WebCtx, token: string) {
  * The welcome pages (the app's WelcomeScreen): its mark, the name in display type, a line of text
  * and the page's own form under it.
  */
-function Hero({ title, text, children }: { title: string; text?: string; children?: any }) {
+function Hero({ title, text, small, children }: { title: string; text?: string; small?: boolean; children?: any }) {
   return (
     <section class="welcome">
       <span class="welcome-art" aria-hidden="true">
@@ -128,10 +128,138 @@ function Hero({ title, text, children }: { title: string; text?: string; childre
         <span class="w-dot"></span>
         <span class="w-cookie sh-cookie9sided">€</span>
       </span>
-      <h1 class="welcome-title">{title}</h1>
+      <h1 class={small ? "welcome-title small" : "welcome-title"}>{title}</h1>
       {text && <p class="welcome-text">{text}</p>}
       {children}
     </section>
+  );
+}
+
+/**
+ * An outlined field with a leading icon, as the welcome pages draw them. A label too long for one
+ * line wraps, as the app's does; `err` replaces the help under it.
+ */
+function WelcomeField(p: { label: string; icon: string; help?: string; err?: string; children: any }) {
+  return (
+    <label class={p.err ? "field with-icon long-label invalid" : "field with-icon long-label"}>
+      <span>{p.label}</span>
+      {p.children}
+      <Icon d={p.icon} />
+      {(p.err || p.help) && <small class="supporting">{p.err ?? p.help}</small>}
+    </label>
+  );
+}
+
+/**
+ * Sign in (the app's WelcomeScreen): paste a pairing link, or an email or username and the
+ * password. `typed` is a refused sign-in: the password tab again with what was typed and why.
+ */
+function loginPage(c: WebCtx, typed?: { login: string; err: string }) {
+  const t = tr(c);
+  const email = !!typed || c.req.query("mode") === "email";
+  const origin = new URL(c.get("config").publicUrl).origin;
+  return c.html(
+    <Page {...base(c)} title={t("login.title")} nav={null} bare>
+      <Hero title={t("app")} text={t("welcome.text")}>
+        {!typed && <Flash c={c} />}
+        <input type="radio" name="mode" id="mode-link" class="mode-input" checked={!email} />
+        <input type="radio" name="mode" id="mode-email" class="mode-input" checked={email} />
+        <div class="segmented" role="radiogroup" aria-label={t("login.title")}>
+          <label class="seg mode-link" for="mode-link">
+            <span>{t("welcome.mode.link")}</span>
+          </label>
+          <label class="seg mode-email" for="mode-email">
+            <span>{t("welcome.mode.email")}</span>
+          </label>
+        </div>
+        <form method="get" action="/pair" class="welcome-mode by-link">
+          <div class="welcome-card">
+            <WelcomeField label={t("welcome.link")} icon={icons.link}>
+              <input name="link" inputmode="url" autocomplete="off" required placeholder={origin + "/invite/…"} />
+            </WelcomeField>
+          </div>
+          <button class="btn filled wide" type="submit">
+            {t("welcome.pair")}
+          </button>
+          <p class="welcome-hint">{t("welcome.hint")}</p>
+        </form>
+        <form method="post" action="/login" class="welcome-mode by-email" hx-boost="false">
+          <div class="welcome-card">
+            {/* The app asks which server; here it is this one, shown as the app shows it. */}
+            <label class="field">
+              <span>{t("login.server")}</span>
+              <input value={origin} readonly tabindex={-1} aria-readonly="true" />
+            </label>
+            <WelcomeField label={t("login.name")} icon={icons.email}>
+              <input name="login" value={typed?.login ?? ""} autocomplete="username" autocapitalize="none" spellcheck={false} required />
+            </WelcomeField>
+            <WelcomeField label={t("login.password")} icon={icons.lock} err={typed?.err}>
+              <input type="password" name="password" autocomplete="current-password" required autofocus={!!typed} />
+            </WelcomeField>
+          </div>
+          <button class="btn filled wide" type="submit">
+            {t("login.button")}
+          </button>
+          <p class="welcome-hint">{t("login.help")}</p>
+        </form>
+      </Hero>
+    </Page>,
+  );
+}
+
+type SetupField = "email" | "alias" | "password" | "other";
+
+/**
+ * Finish setting up (the app's SetupScreen): an email, unless an admin set one, which shows
+ * read-only; a username; a password; and signing out. `typed` is a refused setup: what was
+ * typed, and the reason under the field it is about.
+ */
+function setupPage(c: WebCtx, typed?: { email: string; alias: string; field: SetupField; err: string }) {
+  const t = tr(c);
+  const u = c.get("user");
+  const err = (f: SetupField) => (typed?.field === f ? typed.err : undefined);
+  return c.html(
+    // No signed-in page scripts here: live updates and push answer 403 until setup is done.
+    <Page {...base(c)} user={null} title={t("setup.title")} nav={null} bare>
+      <Hero title={t("setup.title")} text={t("setup.text", { name: u.name })} small>
+        {typed ? err("other") && <Notice kind="error">{err("other")}</Notice> : <Flash c={c} />}
+        <form method="post" action="/setup" class="welcome-mode" hx-boost="false">
+          <div class="welcome-card">
+            {u.email ? (
+              <WelcomeField label={t("login.email")} icon={icons.email}>
+                <input type="email" value={u.email} readonly autocomplete="username" />
+              </WelcomeField>
+            ) : (
+              <WelcomeField label={t("setup.email")} icon={icons.email} err={err("email")}>
+                <input type="email" name="email" value={typed?.email ?? ""} autocomplete="email" autofocus={typed?.field === "email"} />
+              </WelcomeField>
+            )}
+            <WelcomeField label={u.email ? t("alias") : t("setup.alias")} icon={icons.person} help={t("alias.rule")} err={err("alias")}>
+              <input
+                name="alias"
+                value={typed?.alias ?? u.alias ?? ""}
+                maxlength={32}
+                autocomplete={u.email ? "off" : "username"}
+                autocapitalize="none"
+                spellcheck={false}
+                autofocus={typed?.field === "alias"}
+              />
+            </WelcomeField>
+            <WelcomeField label={t("login.password")} icon={icons.lock} help={t("me.password.rule")} err={err("password")}>
+              <input type="password" name="password" minlength={8} maxlength={200} autocomplete="new-password" required autofocus={typed?.field === "password"} />
+            </WelcomeField>
+          </div>
+          <button class="btn filled wide" type="submit">
+            {t("setup.button")}
+          </button>
+        </form>
+        <form method="post" action="/logout" hx-boost="false">
+          <button class="btn text" type="submit">
+            {t("setup.signout")}
+          </button>
+        </form>
+      </Hero>
+    </Page>,
   );
 }
 
@@ -141,56 +269,7 @@ export function web() {
   // ---- signed out ---------------------------------------------------------------------------------
   app.get("/login", (c) => {
     if (c.get("user")) return c.redirect("/", 303);
-    const t = tr(c);
-    const email = c.req.query("mode") === "email";
-    return c.html(
-      <Page {...base(c)} title={t("login.title")} nav={null} bare>
-        <Hero title={t("app")} text={t("welcome.text")}>
-          <Flash c={c} />
-          <input type="radio" name="mode" id="mode-link" class="mode-input" checked={!email} />
-          <input type="radio" name="mode" id="mode-email" class="mode-input" checked={email} />
-          <div class="segmented" role="radiogroup" aria-label={t("login.title")}>
-            <label class="seg mode-link" for="mode-link">
-              <span>{t("welcome.mode.link")}</span>
-            </label>
-            <label class="seg mode-email" for="mode-email">
-              <span>{t("welcome.mode.email")}</span>
-            </label>
-          </div>
-          <form method="get" action="/pair" class="welcome-mode by-link">
-            <div class="welcome-card">
-              <label class="field with-icon">
-                <span>{t("welcome.link")}</span>
-                <input name="link" inputmode="url" autocomplete="off" required placeholder={new URL(c.get("config").publicUrl).origin + "/invite/…"} />
-                <Icon d={icons.link} />
-              </label>
-            </div>
-            <button class="btn filled wide" type="submit">
-              {t("welcome.pair")}
-            </button>
-            <p class="welcome-hint">{t("welcome.hint")}</p>
-          </form>
-          <form method="post" action="/login" class="welcome-mode by-email" hx-boost="false">
-            <div class="welcome-card">
-              <label class="field with-icon">
-                <span>{t("login.email")}</span>
-                <input type="email" name="email" autocomplete="username" required />
-                <Icon d={icons.email} />
-              </label>
-              <label class="field with-icon">
-                <span>{t("login.password")}</span>
-                <input type="password" name="password" autocomplete="current-password" required />
-                <Icon d={icons.lock} />
-              </label>
-            </div>
-            <button class="btn filled wide" type="submit">
-              {t("login.button")}
-            </button>
-            <p class="welcome-hint">{t("login.help")}</p>
-          </form>
-        </Hero>
-      </Page>,
-    );
+    return loginPage(c);
   });
 
   // A pairing link pasted on the sign-in page: on to its own page.
@@ -203,10 +282,14 @@ export function web() {
   app.post("/login", async (c) => {
     const t = tr(c);
     const f = await c.req.formData();
-    const email = String(f.get("email") ?? "").trim().toLowerCase();
-    if (rateLimited("login:" + clientIp(c), 10) || rateLimited("login:" + email, 10)) return back(c, "/login?mode=email", { err: t("login.slow") });
-    const r = await c.get("store").login(email, String(f.get("password") ?? ""), deviceName(c.req.header("user-agent")));
-    if (!r) return back(c, "/login?mode=email", { err: t("login.wrong") });
+    // An email or an alias; `email` is the field's name on pages from before aliases.
+    const typed = String(f.get("login") ?? f.get("email") ?? "");
+    const login = typed.trim().toLowerCase();
+    // A refused sign-in keeps what was typed, with the reason under the password, as in the app.
+    const refuse = (err: string) => refused(c, loginPage(c, { login: typed, err }));
+    if (rateLimited("login:" + clientIp(c), 10) || rateLimited("login:" + login, 10)) return refuse(t("login.slow"));
+    const r = await c.get("store").login(login, String(f.get("password") ?? ""), deviceName(c.req.header("user-agent")));
+    if (!r) return refuse(t("login.wrong"));
     signIn(c, r.token);
     return c.redirect("/", 303);
   });
@@ -296,10 +379,44 @@ export function web() {
     }
   });
 
-  // Everything below needs a signed-in user.
+  // Everything below needs a signed-in user, and one without a password finishes setup first.
   app.use("*", async (c, next) => {
-    if (!c.get("user")) return c.redirect("/login", 303);
+    const u = c.get("user");
+    if (!u) return c.redirect("/login", 303);
+    if (!u.has_password && c.req.path !== "/setup") return c.redirect("/setup", 303);
     await next();
+  });
+
+  // ---- setup: a sign-in name and a password, as the app's setup screen asks -----------------------
+  app.get("/setup", (c) => {
+    if (c.get("user").has_password) return c.redirect("/", 303);
+    return setupPage(c);
+  });
+
+  app.post("/setup", async (c) => {
+    const t = tr(c);
+    const u = c.get("user");
+    if (u.has_password) return c.redirect("/", 303);
+    const f = await c.req.formData();
+    const typed = { email: String(f.get("email") ?? ""), alias: String(f.get("alias") ?? "") };
+    // A refused setup comes back with what was typed and the reason under its field.
+    const refuse = (field: SetupField, err: string) => refused(c, setupPage(c, { ...typed, field, err }));
+    if (rateLimited("password:" + u.id, 10)) return refuse("other", t("login.slow"));
+    const fields: Record<string, [SetupField, string]> = {
+      invalid_email: ["email", t("email.invalid")],
+      email_taken: ["email", t("admin.email.taken")],
+      invalid_alias: ["alias", t("alias.invalid")],
+      alias_taken: ["alias", t("alias.taken")],
+      name_required: ["alias", t("setup.needname")],
+      invalid_password: ["password", t("me.password.short")],
+    };
+    try {
+      await c.get("store").finishSetup(u.id, { ...typed, password: String(f.get("password") ?? "") });
+    } catch (e) {
+      const [field, err] = (e instanceof DomainError && fields[e.code]) || ["other", errMsg(e, t)];
+      return refuse(field, err);
+    }
+    return c.redirect("/?welcome=1", 303);
   });
 
   // ---- home -----------------------------------------------------------------------------------------
@@ -589,6 +706,18 @@ export function web() {
       change.iban = typed.trim() ? normIban(typed.trim()) : null;
       if (typed.trim() && !change.iban) return refused(c, profilePage(c, { dialog: "iban", value: typed, err: t("me.iban.invalid") }));
     }
+    if (f.has("alias")) {
+      const typed = String(f.get("alias") ?? "");
+      const refuse = (err: string) => refused(c, profilePage(c, { dialog: "alias", value: typed, err }));
+      // Keep one way to sign in with the password.
+      if (!typed.trim() && !u.email && u.alias) return refuse(t("alias.required"));
+      try {
+        // Checked before it is stored, so a refused one changes nothing.
+        store.setAlias(u.id, typed.trim() || null);
+      } catch (e) {
+        return refuse(e instanceof DomainError && e.code === "alias_taken" ? t("alias.taken") : t("alias.invalid"));
+      }
+    }
     store.updateUser(u.id, change);
     return back(c, "/me", { ok: t("me.saved") });
   });
@@ -604,7 +733,7 @@ export function web() {
     const t = tr(c);
     const store = c.get("store");
     const u = c.get("user");
-    if (!u.email) return back(c, "/me", { err: t("me.signin.noemail") });
+    if (!u.email && !u.alias) return back(c, "/me", { err: t("me.signin.noemail") });
     if (rateLimited("password:" + u.id, 10)) return back(c, "/me", { err: t("login.slow") });
     const f = await c.req.formData();
     if (u.has_password && !(await store.checkPassword(u.id, String(f.get("current") ?? ""))))

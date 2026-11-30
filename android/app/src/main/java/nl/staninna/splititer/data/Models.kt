@@ -31,11 +31,28 @@ data class Me(
     val locale: String? = null,
     val admin: Boolean = false,
     val email: String? = null,
+    /** A sign-in name next to or instead of the email; never holds an `@`. */
+    val alias: String? = null,
     @SerialName("has_password") val hasPassword: Boolean = false,
+    /** No password yet: the app shows only the setup screen. Servers before 0.5 leave it out. */
+    @SerialName("setup_required") val setupRequired: Boolean = false,
 )
 
+/**
+ * [login] is an email or an alias. Servers before 0.5 read only [email], so it carries the same
+ * text; newer ones read [login] first.
+ */
 @Serializable
-data class LoginRequest(val email: String, val password: String, @SerialName("device_name") val deviceName: String)
+data class LoginRequest(
+    val login: String,
+    val email: String,
+    val password: String,
+    @SerialName("device_name") val deviceName: String,
+)
+
+/** Finishes setup: [email] counts only while the account has none; an empty [alias] removes it. */
+@Serializable
+data class SetupRequest(val email: String?, val alias: String?, val password: String)
 
 @Serializable
 data class Device(
@@ -58,6 +75,7 @@ data class AdminUser(
     val id: String,
     val name: String = "",
     val email: String? = null,
+    val alias: String? = null,
     @SerialName("has_password") val hasPassword: Boolean = false,
     val admin: Boolean = false,
     val disabled: Boolean = false,

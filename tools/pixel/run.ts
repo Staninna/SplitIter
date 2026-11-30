@@ -123,7 +123,19 @@ try {
     const jobFile = join(DIR, "app-job.json");
     writeFileSync(
       jobFile,
-      JSON.stringify({ serial: SERIAL, pkg: PKG, apk: APK, invite: await fixture.invite(), inviteBea: await fixture.inviteBea(), port, dark: opt.dark, screens, out: DIR, insets }),
+      JSON.stringify({
+        serial: SERIAL,
+        pkg: PKG,
+        apk: APK,
+        invite: await fixture.invite(),
+        inviteBea: await fixture.inviteBea(),
+        inviteCleo: await fixture.inviteCleo(),
+        port,
+        dark: opt.dark,
+        screens,
+        out: DIR,
+        insets,
+      }),
     );
     const p = Bun.spawnSync(
       [join(SHARED, "heavy.sh"), "run", "splititer", "--", join(SHARED, "emu.sh"), "run", "splititer", "--", "bun", join(HERE, "app.ts"), jobFile],
@@ -134,14 +146,19 @@ try {
 
   // The website: signed-out screens first, then signed in as the same person through the pairing page.
   await chrome.phone(CSS_WIDTH, cssHeight, insets.density, opt.dark, locale === "nl" ? "nl-NL,nl" : "en-US,en");
-  const ordered = [...screens.filter((s) => s.signedOut), ...screens.filter((s) => !s.signedOut && !s.as), ...screens.filter((s) => s.as === "bea")];
+  const ordered = [
+    ...screens.filter((s) => s.signedOut),
+    ...screens.filter((s) => !s.signedOut && !s.as),
+    ...screens.filter((s) => s.as === "bea"),
+    ...screens.filter((s) => s.as === "cleo"),
+  ];
   let signedInAs: string | null = null;
 
   const results: Record<string, { percent: number }> = {};
   for (const s of ordered) {
     const who = s.signedOut ? null : (s.as ?? "alex");
     if (who && who !== signedInAs) {
-      await chrome.go(who === "bea" ? await fixture.inviteBea() : await fixture.invite());
+      await chrome.go(who === "bea" ? await fixture.inviteBea() : who === "cleo" ? await fixture.inviteCleo() : await fixture.invite());
       await chrome.click("form[action^='/invite/'] button");
       signedInAs = who;
     }

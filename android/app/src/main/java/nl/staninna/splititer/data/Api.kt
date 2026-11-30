@@ -22,8 +22,8 @@ import java.io.IOException
  * [code] and [message] come from the `{"error", "message"}` body when there is one.
  */
 class HttpError(val status: Int, val code: String, message: String) : IOException(message) {
-    /** 4xx, except a timeout or "too many requests", which pass. */
-    val permanent: Boolean get() = status in 400..499 && status != 408 && status != 429
+    /** 4xx, except a timeout, "too many requests" and "finish setup first", which pass. */
+    val permanent: Boolean get() = status in 400..499 && status != 408 && status != 429 && code != "setup_required"
 }
 
 private val JSON = "application/json; charset=utf-8".toMediaType()
@@ -65,10 +65,25 @@ class Api(baseUrl: String, private val token: String?, private val http: OkHttpC
         return ApiJson.decodeFromString(PairResponse.serializer(), bytes.decodeToString())
     }
 
-    /** Email and password sign-in; answers like [pair]. 401 `invalid_login`, 429 when rate-limited. */
-    suspend fun login(email: String, password: String, deviceName: String): PairResponse {
-        val bytes = send(Request.Builder().url(url("login")).post(body(LoginRequest.serializer(), LoginRequest(email, password, deviceName))))
+    /** Sign-in with an email or alias and the password; answers like [pair]. 401 `invalid_login`, 429 when rate-limited. */
+    suspend fun login(login: String, password: String, deviceName: String): PairResponse {
+        val request = LoginRequest(login, login, password, deviceName)
+        val bytes = send(Request.Builder().url(url("login")).post(body(LoginRequest.serializer(), request)))
         return ApiJson.decodeFromString(PairResponse.serializer(), bytes.decodeToString())
+    }
+
+    /**
+     * Finishes setup for an account without a password. 422 `invalid_email`, `invalid_alias`,
+     * `name_required` or `invalid_password`; 409 `email_taken`, `alias_taken` or `already_set_up`.
+     */
+    suspend fun setup(request: SetupRequest): Me {
+        val bytes = send(Request.Builder().url(url("me", "setup")).post(body(SetupRequest.serializer(), request)))
+        return ApiJson.decodeFromString(Me.serializer(), bytes.decodeToString())
+    }
+
+    /** Revokes this device's token on the server. */
+    suspend fun logout() {
+        send(Request.Builder().url(url("logout")).post(ByteArray(0).toRequestBody(JSON)))
     }
 
     /** [current] only when the account has a password already. 403 `wrong_password`, 422 too short. */

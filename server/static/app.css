@@ -3337,6 +3337,12 @@ details.qr-pop[open] > .qr-fig {
   font-weight: 500;
 }
 
+/* The setup screen's title is the app's display small, emphasised. */
+.welcome-title.small {
+  font-size: 36px;
+  line-height: 44px;
+}
+
 .welcome-text {
   font-size: 16px;
   line-height: 24px;
@@ -3709,14 +3715,19 @@ details.admin-row > summary {
 }
 
 .dialog .field.invalid .supporting,
-.dialog .field.invalid > span:first-child {
+.dialog .field.invalid > span:first-child,
+.welcome-card .field.invalid .supporting,
+.welcome-card .field.invalid > span:first-child {
   color: var(--md-error);
 }
 
 /* A refused field keeps its error outline while hovered or focused, as in the app. */
 .dialog .field.invalid > input:not([type="checkbox"]):not([type="radio"]),
 .dialog .field.invalid > input:not([type="checkbox"]):not([type="radio"]):hover,
-.dialog .field.invalid > input:not([type="checkbox"]):not([type="radio"]):focus {
+.dialog .field.invalid > input:not([type="checkbox"]):not([type="radio"]):focus,
+.welcome-card .field.invalid > input:not([type="checkbox"]):not([type="radio"]),
+.welcome-card .field.invalid > input:not([type="checkbox"]):not([type="radio"]):hover,
+.welcome-card .field.invalid > input:not([type="checkbox"]):not([type="radio"]):focus {
   box-shadow: inset 0 0 0 2px var(--md-error);
 }
 
@@ -3777,6 +3788,55 @@ label.field.long-label:has(> input:placeholder-shown:not(:focus)) > input {
 
 label.field.long-label:has(> input:placeholder-shown:not(:focus)) > .supporting {
   grid-row: 2;
+}
+
+/* With a leading icon the label starts after it, and the icon stays level with the field's middle. */
+label.field.long-label.with-icon:has(> input:placeholder-shown:not(:focus)) > span:first-child {
+  padding-left: 52px;
+  padding-right: 16px;
+}
+
+label.field.long-label.with-icon:has(> input:placeholder-shown:not(:focus)) > .icon {
+  position: relative;
+  grid-area: 1 / 1;
+  align-self: center;
+  top: 0;
+  z-index: 1;
+}
+
+/* Filled or focused, a long label wraps in small type on the outline, its notch as wide as the
+   label, and the field moves down for the lines above the outline, as the app's does. One line
+   lands where an ordinary label sits: its middle on the outline. */
+label.field.long-label:not(:has(> input:placeholder-shown:not(:focus))) {
+  display: grid;
+  padding-top: 0;
+}
+
+label.field.long-label:not(:has(> input:placeholder-shown:not(:focus))) > span:first-child {
+  position: relative;
+  grid-row: 1;
+  width: fit-content;
+  margin-bottom: -8px;
+  white-space: normal;
+  overflow: visible;
+}
+
+label.field.long-label:not(:has(> input:placeholder-shown:not(:focus))) > input {
+  grid-row: 2;
+  grid-column: 1;
+}
+
+label.field.long-label:not(:has(> input:placeholder-shown:not(:focus))) > .supporting {
+  grid-row: 3;
+}
+
+label.field.long-label.with-icon:not(:has(> input:placeholder-shown:not(:focus))) > .icon {
+  position: relative;
+  grid-row: 2;
+  grid-column: 1;
+  align-self: center;
+  top: 0;
+  z-index: 1;
 }
 
 /* Any colour (AccentSection.kt CustomColourDialog): the colour on a 72 px cookie on top, each

@@ -15,9 +15,13 @@ export interface Seeded {
   invite: () => Promise<string>;
   /** The same for Bea, the normal user. */
   inviteBea: () => Promise<string>;
+  /** A new pairing link for Cleo, an account an admin made that has not finished setup. */
+  inviteCleo: () => Promise<string>;
   /** The API devices the seed paired: Alex (admin) and Bea, with their account IDs. */
   alex: { token: string; id: string };
   bea: { token: string; id: string };
+  /** Cleo has no device and no password yet. */
+  cleo: { id: string };
   /** The group with Alex and Bea in it, when the seed made one. */
   group: string | null;
 }
@@ -55,18 +59,25 @@ function cli(serverDir: string, env: Record<string, string>, clock: string, args
   return link;
 }
 
-/** Makes the two accounts. Run before the server starts, so only one process writes the database. */
+/**
+ * Makes the three accounts. Run before the server starts, so only one process writes the database.
+ * Cleo comes last and stays new: no email, no device, no password.
+ */
 export function createAccounts(serverDir: string, env: Record<string, string>, clock: string) {
   return {
     alex: cli(serverDir, env, clock, ["create-admin", "Alex", "--email", "alex@example.org"]),
     bea: cli(serverDir, env, clock, ["create-user", "Bea", "--email", "bea@example.org"]),
+    cleo: cli(serverDir, env, clock, ["create-user", "Cleo"]),
   };
 }
+
+/** The password Alex and Bea chose when they finished setup. */
+export const PASSWORD = "fixture-password";
 
 /** `group` adds an admin group with both accounts in it, for the admin screens. */
 export async function seed(
   base: string,
-  links: { alex: string; bea: string },
+  links: { alex: string; bea: string; cleo: string },
   locale: "en" | "nl",
   receipt: Uint8Array,
   opts: { group?: boolean } = {},
@@ -88,6 +99,9 @@ export async function seed(
 
   const alex = await pair(links.alex, "Laptop");
   const bea = await pair(links.bea, "Pixel 8a");
+  // Both keep the email the admin gave them and choose a password, as every new account must.
+  for (const who of [alex, bea]) await call(who.token, "POST", "/api/me/setup", { password: PASSWORD });
+  const cleo = ((await call(alex.token, "GET", "/api/admin/users")) as { id: string; name: string }[]).find((u) => u.name === "Cleo")!.id;
   await call(alex.token, "PATCH", "/api/me", { iban: "NL91ABNA0417164300", locale });
   await call(bea.token, "PATCH", "/api/me", { iban: "NL44RABO0123456789", locale });
   let group: string | null = null;
@@ -159,8 +173,10 @@ export async function seed(
   return {
     invite: async () => ((await call(alex.token, "POST", "/api/me/invite")) as { url: string }).url,
     inviteBea: async () => ((await call(bea.token, "POST", "/api/me/invite")) as { url: string }).url,
+    inviteCleo: async () => ((await call(alex.token, "POST", `/api/admin/users/${cleo}/invite`)) as { invite_url: string }).invite_url,
     alex: { token: alex.token, id: alex.user.id },
     bea: { token: bea.token, id: bea.user.id },
+    cleo: { id: cleo },
     group,
   };
 }

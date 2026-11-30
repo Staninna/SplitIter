@@ -4,6 +4,7 @@
 
 import { Hono } from "hono";
 import { pairingUrl, resetUrl } from "../api";
+import { DomainError } from "../domain";
 import type { Env } from "../http";
 import type { T } from "../i18n";
 import type { Group, User } from "../store";
@@ -52,7 +53,7 @@ function UserRow({ t, u, devices, groups }: { t: T; u: User; devices: number; gr
       }
       sub={
         <span class="sub-stack">
-          <span class="sub-line">{[u.email, plural(t, "admin.devices", devices)].filter(Boolean).join(" · ")}</span>
+          <span class="sub-line">{[u.email, u.alias, plural(t, "admin.devices", devices)].filter(Boolean).join(" · ")}</span>
           {groups.length > 0 && (
             <span class="pill-row">
               {groups.map((g) => (
@@ -194,8 +195,8 @@ export function adminRoutes() {
   // ---- one account -------------------------------------------------------------------------------
   admin.get("/u/:id", (c) => userPage(c));
 
-  /** One account's page; `typed` is a refused name or email, shown with what was typed and why. */
-  async function userPage(c: WebCtx, typed?: { field: "name" | "email"; value: string; err: string }) {
+  /** One account's page; `typed` is a refused name, email or username, shown with what was typed and why. */
+  async function userPage(c: WebCtx, typed?: { field: "name" | "email" | "alias"; value: string; err: string }) {
     const t = tr(c);
     const store = c.get("store");
     const me = c.get("user");
@@ -252,6 +253,16 @@ export function adminRoutes() {
             <label class="field round grow">
               <span>{t("login.email")}</span>
               <input type="email" name="email" value={typed?.field === "email" ? typed.value : (u.email ?? "")} />
+            </label>
+            <button class="btn tonal" type="submit">
+              {t("save")}
+            </button>
+          </form>
+          <form method="post" action={`/admin/users/${u.id}`} class="field-row" autocomplete="off" data-changed={u.alias ?? ""}>
+            <input type="hidden" name="action" value="alias" />
+            <label class="field round grow">
+              <span>{t("alias")}</span>
+              <input name="alias" value={typed?.field === "alias" ? typed.value : (u.alias ?? "")} maxlength={32} autocapitalize="none" spellcheck={false} />
             </label>
             <button class="btn tonal" type="submit">
               {t("save")}
@@ -338,13 +349,13 @@ export function adminRoutes() {
                 </form>
                 <form method="post" action={`/admin/users/${u.id}`}>
                   <input type="hidden" name="action" value="reset" />
-                  <button class="btn tonal" type="submit" disabled={!u.email}>
+                  <button class="btn tonal" type="submit" disabled={!u.email && !u.alias}>
                     <Icon d={icons.key} size={18} />
                     {t("admin.reset")}
                   </button>
                 </form>
               </div>
-              {!u.email && <p class="card-help">{t("admin.reset.needsemail")}</p>}
+              {!u.email && !u.alias && <p class="card-help">{t("admin.reset.needsemail")}</p>}
             </>
           )}
         </FormCard>
@@ -441,11 +452,21 @@ export function adminRoutes() {
           store.setEmail(u.id, email);
           return back(c, to, { ok: t("me.saved") });
         }
+        case "alias": {
+          const typed = String(f.get("alias") ?? "");
+          try {
+            store.setAlias(u.id, typed.trim() || null);
+          } catch (e) {
+            const err = e instanceof DomainError && e.code === "alias_taken" ? t("alias.taken") : t("alias.invalid");
+            return refused(c, userPage(c, { field: "alias", value: typed, err }));
+          }
+          return back(c, to, { ok: t("me.saved") });
+        }
         case "invite":
           if (u.disabled) break;
           return link(pairingUrl(pub, store.createInvite(u.id, "pair")), false);
         case "reset":
-          if (u.disabled || !u.email) break;
+          if (u.disabled || (!u.email && !u.alias)) break;
           return link(resetUrl(pub, store.createInvite(u.id, "reset")), true);
         case "admin":
           store.updateUser(u.id, { admin: true });

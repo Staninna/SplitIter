@@ -122,6 +122,8 @@ export function TextInputDialog(p: {
   error?: string;
   allowBlank?: boolean;
   type?: string;
+  /** Typed as it is: no capital first letter, no spelling fixes (a username). */
+  verbatim?: boolean;
 }) {
   return (
     <Dialog t={p.t} close={p.close} icon={p.icon ?? icons.edit} title={p.title}>
@@ -131,7 +133,16 @@ export function TextInputDialog(p: {
         ))}
         <label class={p.error ? "field invalid" : "field"}>
           <span>{p.label}</span>
-          <input type={p.type ?? "text"} name={p.name} value={p.value} maxlength={p.maxlength ?? 60} required={!p.allowBlank} autofocus />
+          <input
+            type={p.type ?? "text"}
+            name={p.name}
+            value={p.value}
+            maxlength={p.maxlength ?? 60}
+            required={!p.allowBlank}
+            autofocus
+            autocapitalize={p.verbatim ? "none" : undefined}
+            spellcheck={p.verbatim ? false : undefined}
+          />
           {(p.error || p.supporting) && <small class="supporting">{p.error ?? p.supporting}</small>}
         </label>
       </form>

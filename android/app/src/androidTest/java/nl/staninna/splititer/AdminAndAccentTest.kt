@@ -75,8 +75,10 @@ class AdminAndAccentTest {
 
     private fun str(s: String?) = s?.let { "\"$it\"" } ?: "null"
 
+    // Every account here has a password already, so none of them sees the setup screen.
     private fun meJson(u: FakeUser) =
-        """{"id": "${u.id}", "name": "${u.name}", "email": ${str(u.email)}, "has_password": false, "iban": null, "locale": "en", "admin": ${u.admin}}"""
+        """{"id": "${u.id}", "name": "${u.name}", "email": ${str(u.email)}, "alias": null, "has_password": true, "setup_required": false,
+            "iban": null, "locale": "en", "admin": ${u.admin}}"""
 
     private fun device(id: String, user: String, current: Boolean) =
         """{"id": "$id", "user_id": "$user", "name": "${if (id == "d1") "Pixel test" else "Phone $id"}", "created_at": "2026-11-01T10:00:00Z",

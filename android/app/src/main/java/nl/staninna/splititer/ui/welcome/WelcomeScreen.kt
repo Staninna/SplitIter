@@ -73,7 +73,7 @@ import nl.staninna.splititer.ui.components.userMessage
 private fun deviceName(): String =
     listOf(Build.MANUFACTURER.replaceFirstChar { it.uppercase() }, Build.MODEL).distinct().joinToString(" ").take(60)
 
-/** Not paired yet: open or paste a pairing link, or sign in with email and password. */
+/** Not paired yet: open or paste a pairing link, or sign in with an email or username and the password. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun WelcomeScreen(container: AppContainer, invite: String?, onInviteUsed: () -> Unit) {
@@ -231,7 +231,8 @@ fun WelcomeScreen(container: AppContainer, invite: String?, onInviteUsed: () -> 
                             email = it
                             error = null
                         },
-                        label = { Text(stringResource(R.string.login_email)) },
+                        // An email or an alias: one field, the server tells them apart by the @.
+                        label = { Text(stringResource(R.string.login_name)) },
                         leadingIcon = { Icon(Icons.Outlined.Email, null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
                         singleLine = true,
@@ -293,7 +294,7 @@ fun WelcomeScreen(container: AppContainer, invite: String?, onInviteUsed: () -> 
 /** The app's mark: a euro on a cookie shape with a clover and a sun around it, springing in. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun WelcomeArt(modifier: Modifier = Modifier) {
+internal fun WelcomeArt(modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     val grow = remember { Animatable(0.6f) }
     val spec = MaterialTheme.motionScheme.slowSpatialSpec<Float>()

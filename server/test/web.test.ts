@@ -57,6 +57,30 @@ describe("website", () => {
     expect(cookie).toStartWith("splititer=");
   });
 
+  test("without a password every page goes to setup, until it is done", async () => {
+    for (const p of ["/", "/me", "/admin", "/new", "/l/anything"]) expect({ p, to: (await req("GET", p)).location }).toEqual({ p, to: "/setup" });
+    const page = await req("GET", "/setup");
+    expect(page.status).toBe(200);
+    // The admin's email shows, read-only; an alias and a password are asked for.
+    expect(page.text).toContain('value="stan@example.org" readonly');
+    expect(page.text).toContain('name="alias"');
+    expect(page.text).toContain('name="password"');
+    expect(page.text).toContain('data-signed-in="0"');
+    // A refused setup keeps what was typed, with the reason under its field.
+    const badAlias = await req("POST", "/setup", { alias: "x", password: "first-password" });
+    expect(badAlias.location).toBeNull();
+    expect(badAlias.text).toContain('value="x"');
+    expect(badAlias.text).toContain("A username has 3 to 32");
+    const short = await req("POST", "/setup", { alias: "stan", password: "short" });
+    expect(short.text).toContain('value="stan"');
+    expect(short.text).toContain('class="field with-icon long-label invalid"');
+    expect(store.user(stan.id)).toMatchObject({ alias: null, has_password: false });
+    expect((await req("POST", "/setup", { alias: "Stan", password: "first-password" })).location).toBe("/?welcome=1");
+    expect(store.user(stan.id)).toMatchObject({ alias: "stan", has_password: true });
+    expect((await req("GET", "/setup")).location).toBe("/");
+    expect((await req("GET", "/")).status).toBe(200);
+  });
+
   let ledgerId = "";
 
   test("every page renders", async () => {
@@ -202,7 +226,7 @@ describe("website", () => {
     expect(store.user(stan.id)!.locale).toBe("nl");
     expect((await req("POST", "/me/language", { locale: "" })).location).toContain("ok=");
     expect(store.user(stan.id)!.locale).toBeNull();
-    expect((await req("POST", "/me/password", { new: "a-good-password" })).location).toContain("ok=");
+    expect((await req("POST", "/me/password", { current: "first-password", new: "a-good-password" })).location).toContain("ok=");
     expect(await store.checkPassword(stan.id, "a-good-password")).toBe(true);
     expect((await req("POST", "/me/password", { current: "wrong", new: "another-one-1" })).location).toContain("err=");
 
@@ -222,12 +246,32 @@ describe("website", () => {
 
   test("email and password sign-in", async () => {
     cookie = "";
-    expect((await req("POST", "/login", { email: "stan@example.org", password: "nope-nope" })).location).toContain("err=");
+    // A wrong password keeps the email or username that was typed.
+    const wrong = await req("POST", "/login", { email: "stan@example.org", password: "nope-nope" });
+    expect(wrong.location).toBeNull();
+    expect(wrong.text).toContain('value="stan@example.org"');
+    expect(wrong.text).toContain("Wrong email, username or password.");
     // A pairing link pasted on the sign-in page goes on to that link's page.
     expect((await req("GET", "/pair?link=" + encodeURIComponent("https://split.test/invite/abc_123"))).location).toBe("/invite/abc_123");
     expect((await req("GET", "/pair?link=nonsense")).location).toContain("err=");
     expect((await req("POST", "/login", { email: "STAN@example.org", password: "a-good-password" })).location).toBe("/");
     expect((await req("GET", "/")).status).toBe(200);
+    // One field takes an email or an alias.
+    cookie = "";
+    expect((await req("GET", "/login")).text).toContain('name="login"');
+    const wrongAlias = await req("POST", "/login", { login: "stan", password: "wrong-password" });
+    expect(wrongAlias.text).toContain('value="stan"');
+    expect(wrongAlias.text).not.toContain('value="wrong-password"');
+    expect((await req("POST", "/login", { login: "Stan", password: "a-good-password" })).location).toBe("/");
+    // The username dialog posts its one field; a refused one comes back in its dialog.
+    expect((await req("POST", "/me", { alias: "stan.k" })).location).toContain("ok=");
+    expect(store.user(stan.id)!.alias).toBe("stan.k");
+    const badAlias = await req("POST", "/me", { alias: "no way" });
+    expect(badAlias.location).toBeNull();
+    expect(badAlias.text).toContain('value="no way"');
+    expect(store.user(stan.id)!.alias).toBe("stan.k");
+    expect((await req("GET", "/me")).text).toContain("stan.k");
+    expect((await req("GET", "/me?dialog=alias")).text).toContain('value="stan.k"');
   });
 });
 
@@ -390,14 +434,17 @@ describe("website details", () => {
     expect(css).not.toMatch(/:has\(> \.(nav|fab)\)[.#]/);
   });
 
-  test("an account without email sees only the explanation, not a password form", async () => {
+  test("setup without an email asks for one or an alias, and signing out leaves", async () => {
     const u = store.createUser("Frank", false);
     const saved = cookie;
     cookie = "";
     await req("POST", `/invite/${store.createInvite(u.id, "pair")}`);
-    const page = await req("GET", "/me");
-    expect(page.text).toContain("has no email yet");
-    expect(page.text).not.toContain('name="new"');
+    const page = await req("GET", "/setup");
+    expect(page.text).toContain('name="email"');
+    expect(page.text).toContain("Finish setting up");
+    expect((await req("POST", "/setup", { email: "", alias: "", password: "franks-password" })).text).toContain("Fill in an email or a username.");
+    expect((await req("POST", "/logout")).location).toBe("/login");
+    expect((await req("GET", "/")).location).toBe("/login");
     cookie = saved;
   });
 
@@ -431,6 +478,7 @@ describe("groups on the website", () => {
   const as = async (userId: string, fn: () => Promise<void>) => {
     const saved = cookie;
     cookie = "";
+    if (!store.user(userId)!.has_password) await store.setPassword(userId, "test-password");
     await req("POST", `/invite/${store.createInvite(userId, "pair")}`);
     try {
       await fn();
@@ -513,6 +561,14 @@ describe("groups on the website", () => {
     expect(blank.location).toBeNull();
     expect(blank.text).toContain('class="notice error"');
     expect(store.user(tess.id)!.name).toBe("Tessa");
+    await req("POST", `/admin/users/${tess.id}`, { action: "alias", alias: "Tessa" });
+    expect(store.user(tess.id)!.alias).toBe("tessa");
+    const badAlias = await req("POST", `/admin/users/${tess.id}`, { action: "alias", alias: "a b" });
+    expect(badAlias.location).toBeNull();
+    expect(badAlias.text).toContain('value="a b"');
+    expect(store.user(tess.id)!.alias).toBe("tessa");
+    await req("POST", `/admin/users/${tess.id}`, { action: "alias", alias: "" });
+    expect(store.user(tess.id)!.alias).toBeNull();
     await req("POST", `/admin/devices/${d.device}/revoke`);
     expect(store.auth(d.token)).toBeNull();
   });

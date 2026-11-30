@@ -45,6 +45,7 @@ import nl.staninna.splititer.data.Photos
 import nl.staninna.splititer.data.QueuedEvent
 import nl.staninna.splititer.data.Session
 import nl.staninna.splititer.data.Settings
+import nl.staninna.splititer.data.SetupRequest
 import nl.staninna.splititer.data.Stats
 import nl.staninna.splititer.data.SyncWorker
 import nl.staninna.splititer.data.SystemColours
@@ -59,6 +60,9 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 private const val COLOUR_KEY = "colour"
+
+/** The server's answer while the account has no password yet (403). */
+const val SETUP_REQUIRED = "setup_required"
 
 sealed interface Pairing {
     data object Loading : Pairing
@@ -163,7 +167,8 @@ class AppContainer(val context: Context) {
     fun stats(ledgerId: String, range: String): Flow<Stats?> = cached("stats:$ledgerId:$range", Stats.serializer())
 
     /**
-     * Runs [block] against the server. A 401 means this device was revoked: the app signs out.
+     * Runs [block] against the server. A 401 means this device was revoked: the app signs out. A
+     * 403 `setup_required` reloads the account, so the setup screen comes up.
      * Returns the failure for the screen to show; offline is an IOException.
      */
     suspend fun <T> online(block: suspend (Api) -> T): Result<T> {
@@ -172,6 +177,7 @@ class AppContainer(val context: Context) {
             Result.success(block(api))
         } catch (e: HttpError) {
             if (e.status == 401) signOut(revoked = true)
+            if (e.code == SETUP_REQUIRED) runCatching { store("me", api.meRaw()) }
             Result.failure(e)
         } catch (e: java.io.IOException) {
             Result.failure(e)
@@ -191,6 +197,21 @@ class AppContainer(val context: Context) {
             store("totals", totals.await())
             store("me", me.await())
         }
+    }
+
+    /** The account as the server has it now; says whether setup is still to do. */
+    suspend fun refreshMe(): Result<Unit> = online { store("me", it.meRaw()) }
+
+    /** Saves a sign-in name and a password for an account without one; the setup screen then goes. */
+    suspend fun finishSetup(request: SetupRequest): Result<Unit> = online { api ->
+        val me = api.setup(request)
+        store("me", ApiJson.encodeToString(Me.serializer(), me))
+    }
+
+    /** Signs this phone out: the server forgets its token when it can be reached, the phone always. */
+    suspend fun logout() {
+        online { it.logout() }
+        signOut(revoked = false)
     }
 
     suspend fun refreshUsers(): Result<Unit> = online { store("users", it.usersRaw()) }
@@ -284,8 +305,9 @@ class AppContainer(val context: Context) {
         start(invite.baseUrl, Api(invite.baseUrl, null, http).pair(invite.token, deviceName))
     }
 
-    suspend fun login(baseUrl: String, email: String, password: String, deviceName: String) {
-        start(baseUrl, Api(baseUrl, null, http).login(email, password, deviceName))
+    /** Signs in with an email or alias ([login]) and the password. */
+    suspend fun login(baseUrl: String, login: String, password: String, deviceName: String) {
+        start(baseUrl, Api(baseUrl, null, http).login(login, password, deviceName))
     }
 
     /** Redeems a reset link: sets the new password and signs this phone in. */

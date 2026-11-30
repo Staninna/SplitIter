@@ -18,6 +18,8 @@ export interface AppJob {
   invite: string;
   /** Bea's pairing link, for the screens of a normal user (`as: "bea"`). */
   inviteBea: string;
+  /** Cleo's, for the screens of a new account that has not finished setup (`as: "cleo"`). */
+  inviteCleo: string;
   port: number;
   dark: boolean;
   screens: Screen[];
@@ -207,9 +209,11 @@ try {
   }
   // Bea (a normal user) first, then Alex (the admin) on a fresh install state. Bea goes first
   // because Alex's admin screens make her a new pairing link, which ends the one in the job.
+  // Cleo last: her account opens on the setup screen, not on home.
   const groups = [
-    { invite: job.inviteBea, screens: job.screens.filter((x) => !x.signedOut && x.as === "bea") },
-    { invite: job.invite, screens: job.screens.filter((x) => !x.signedOut && !x.as) },
+    { invite: job.inviteBea, ready: "new_ledger", screens: job.screens.filter((x) => !x.signedOut && x.as === "bea") },
+    { invite: job.invite, ready: "new_ledger", screens: job.screens.filter((x) => !x.signedOut && !x.as) },
+    { invite: job.inviteCleo, ready: "setup_screen", screens: job.screens.filter((x) => !x.signedOut && x.as === "cleo") },
   ].filter((g) => g.screens.length);
   for (const [gi, g] of groups.entries()) {
     if (gi > 0) await clearData();
@@ -217,14 +221,14 @@ try {
     adb("shell", "pm", "grant", job.pkg, "android.permission.POST_NOTIFICATIONS");
     adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", g.invite, "-n", activity);
     await tap((await waitFor("pair_button")).id, ins);
-    await waitFor(`new_ledger`);
+    await waitFor(g.ready);
     await sleep(1500);
 
     for (const s of g.screens) {
       // A screen that fails must not leave an older capture to compare against.
       rmSync(join(job.out, `${s.name}.app.png`), { force: true });
       try {
-        await home();
+        if (g.ready === "new_ledger") await home();
         for (const step of s.app) {
           await tap(step, ins);
           await sleep(500);

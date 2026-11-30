@@ -8,9 +8,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
-import { createAccounts, DIRECT, GROUP, PHOTO_ENTRY, seed } from "../../tools/pixel/seed";
+import { createAccounts, DIRECT, GROUP, PASSWORD, PHOTO_ENTRY, seed } from "../../tools/pixel/seed";
 
-export { DIRECT, GROUP, PHOTO_ENTRY };
+/** PASSWORD is what the seeded accounts chose when they finished setup. */
+export { DIRECT, GROUP, PASSWORD, PHOTO_ENTRY };
 
 const SERVER = resolve(import.meta.dir, "..");
 const CLOCK = join(import.meta.dir, "clock.ts");

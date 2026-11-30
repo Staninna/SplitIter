@@ -1,12 +1,12 @@
 // The profile page, as a normal user and as an admin: every control changes a value, then the
 // page shows the new value right after the swap, again after a full reload, and the server has it.
-// As in the app, the name, IBAN, password and any colour are rows or swatches that open a dialog.
+// As in the app, the name, IBAN, username, password and any colour are rows or swatches that open a dialog.
 
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { Page } from "playwright-core";
 import { translator } from "../src/i18n";
 import { palette, roles } from "../src/theme";
-import { type Account, click, eventually, flash, type Session, settle, startWorld, TEST_MS, text, type World } from "./harness";
+import { type Account, click, eventually, flash, PASSWORD, type Session, settle, startWorld, TEST_MS, text, type World } from "./harness";
 
 setDefaultTimeout(TEST_MS);
 const en = translator("en");
@@ -138,6 +138,46 @@ for (const who of ["a normal user", "an admin"] as const) {
     test("the email shows as it is stored", async () => {
       const p = await open();
       expect(await text(p, "#row-email .li-sub")).toBe((await me()).email);
+    });
+
+    test("the username: its row opens a dialog that saves it, refuses a bad or taken one, and clears it", async () => {
+      const p = await open();
+      const alias = who === "an admin" ? "alex.k" : "bea_b";
+      expect(await text(p, "#row-alias .li-sub")).toBe(en("alias.none"));
+      await openDialog(p, "#row-alias", "alias");
+      expect(await text(p, ".dialog .supporting")).toBe(en("alias.rule"));
+      await p.fill('.dialog input[name="alias"]', alias.toUpperCase());
+      await confirmDialog(p);
+      expect(new URL(p.url()).pathname).toBe("/me");
+      expect((await flash(p)).ok).toBe(en("me.saved"));
+      // Stored in lower case, shown as stored.
+      await nowAndAfterReload(async () => expect(await text(p, "#row-alias .li-sub")).toBe(alias));
+      expect((await me()).alias).toBe(alias);
+
+      // One that breaks the rules comes back in the dialog with what was typed; nothing changes.
+      await openDialog(p, "#row-alias", "alias");
+      expect(await p.inputValue('.dialog input[name="alias"]')).toBe(alias);
+      await p.fill('.dialog input[name="alias"]', "no spaces");
+      await confirmDialog(p);
+      expect(await text(p, ".dialog .field.invalid .supporting")).toBe(en("alias.invalid"));
+      expect(await p.inputValue('.dialog input[name="alias"]')).toBe("no spaces");
+      expect((await me()).alias).toBe(alias);
+      // Another account's is taken.
+      const other = who === "an admin" ? w.bea : w.alex;
+      await w.api(other.token, "PATCH", "/api/me", { alias: "taken.one" });
+      await p.fill('.dialog input[name="alias"]', "Taken.One");
+      await confirmDialog(p);
+      expect(await text(p, ".dialog .field.invalid .supporting")).toBe(en("alias.taken"));
+      expect((await me()).alias).toBe(alias);
+      await w.api(other.token, "PATCH", "/api/me", { alias: null });
+
+      // With an email to sign in with, the username may go.
+      await click(p, ".dialog-actions a.btn");
+      await openDialog(p, "#row-alias", "alias");
+      await p.fill('.dialog input[name="alias"]', "");
+      await confirmDialog(p);
+      await nowAndAfterReload(async () => expect(await text(p, "#row-alias .li-sub")).toBe(en("alias.none")));
+      expect((await me()).alias).toBeNull();
     });
   });
 
@@ -285,15 +325,10 @@ for (const who of ["a normal user", "an admin"] as const) {
   });
 
   describe(`password and devices, as ${who}`, () => {
-    test("set, then change a password; a wrong current one is refused", async () => {
+    test("change the password chosen at setup; a wrong current one is refused", async () => {
       const p = await open();
       const email = (await me()).email;
-      expect(await text(p, "#row-password .li-title")).toBe(en("me.password.set"));
-      await openDialog(p, "#row-password", "password");
-      expect(await p.locator('.dialog input[name="current"]').count()).toBe(0);
-      await p.fill('.dialog input[name="new"]', "first-password");
-      await confirmDialog(p);
-      expect((await flash(p)).ok).toBe(en("me.password.changed"));
+      // Every account has a password once setup is done, so the row changes it.
       await nowAndAfterReload(async () => expect(await text(p, "#row-password .li-title")).toBe(en("me.password.change")));
       expect((await me()).has_password).toBe(true);
 
@@ -304,7 +339,7 @@ for (const who of ["a normal user", "an admin"] as const) {
       expect((await flash(p)).err).toBe(en("me.password.wrong"));
 
       await openDialog(p, "#row-password", "password");
-      await p.fill('.dialog input[name="current"]', "first-password");
+      await p.fill('.dialog input[name="current"]', PASSWORD);
       await p.fill('.dialog input[name="new"]', "second-password");
       await confirmDialog(p);
       expect((await flash(p)).ok).toBe(en("me.password.changed"));
@@ -314,6 +349,7 @@ for (const who of ["a normal user", "an admin"] as const) {
         body: JSON.stringify({ email, password: "second-password", device_name: "check" }),
       });
       expect(r.status).toBe(200);
+      await w.api(acc().token, "POST", "/api/me/password", { current: "second-password", new: PASSWORD });
     });
 
     test("pair another device, then revoke it", async () => {

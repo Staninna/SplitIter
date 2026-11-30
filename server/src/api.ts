@@ -53,7 +53,10 @@ export const meJson = (u: User) => ({
   id: u.id,
   name: u.name,
   email: u.email,
+  alias: u.alias,
   has_password: u.has_password,
+  // Without a password the account must choose a sign-in name and a password first.
+  setup_required: !u.has_password,
   iban: u.iban,
   locale: u.locale,
   admin: u.admin,
@@ -82,13 +85,15 @@ export function api() {
   app.post("/login", async (c) => {
     const ip = clientIp(c);
     const body = await c.req.json().catch(() => ({}));
-    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    if (rateLimited("login:" + ip, 10) || rateLimited("login:" + email, 10))
+    // `login` is an email or an alias. Apps up to 0.4 send `email`, which may hold either too.
+    const raw = typeof body.login === "string" ? body.login : typeof body.email === "string" ? body.email : "";
+    const login = raw.trim().toLowerCase();
+    if (rateLimited("login:" + ip, 10) || rateLimited("login:" + login, 10))
       return c.json({ error: "rate_limited", message: "too many tries, wait 15 minutes" }, 429);
     const password = typeof body.password === "string" ? body.password : "";
     const name = typeof body.device_name === "string" && body.device_name.trim() ? body.device_name.trim() : deviceName(c.req.header("user-agent"));
-    const r = email && password ? await c.get("store").login(email, password, name) : null;
-    if (!r) return c.json({ error: "invalid_login", message: "wrong email or password" }, 401);
+    const r = login && password ? await c.get("store").login(login, password, name) : null;
+    if (!r) return c.json({ error: "invalid_login", message: "wrong email, alias or password" }, 401);
     return c.json({ token: r.token, user: meJson(r.user) });
   });
 
@@ -117,6 +122,26 @@ export function api() {
   });
 
   app.use("*", requireApiUser);
+
+  // An account without a password chooses a sign-in name and a password before anything else.
+  app.post("/me/setup", async (c) => {
+    const u = c.get("user");
+    if (rateLimited("password:" + u.id, 10)) return c.json({ error: "rate_limited", message: "too many tries, wait a bit" }, 429);
+    const b = await c.req.json().catch(() => ({}));
+    const text = (v: unknown) => (v === undefined ? undefined : v === null ? null : String(v));
+    try {
+      const done = await c.get("store").finishSetup(u.id, { email: text(b.email), alias: text(b.alias), password: String(b.password ?? "") });
+      return c.json(meJson(done));
+    } catch (e) {
+      return errorJson(c, e);
+    }
+  });
+
+  // Signs this device out: its token stops working.
+  app.post("/logout", (c) => {
+    c.get("store").revokeDevice(c.get("device").id);
+    return c.json({ ok: true });
+  });
 
   app.post("/me/password", async (c) => {
     const store = c.get("store");
@@ -157,6 +182,16 @@ export function api() {
     if (b.locale !== undefined) {
       if (b.locale !== null && b.locale !== "en" && b.locale !== "nl") return c.json({ error: "invalid", message: "locale must be en, nl or null" }, 422);
       patch.locale = b.locale;
+    }
+    if (b.alias !== undefined) {
+      const alias = b.alias === null ? null : String(b.alias);
+      // Keep one way to sign in with the password.
+      if (!alias?.trim() && !u.email && u.alias) return c.json({ error: "name_required", message: "keep an email or an alias to sign in with" }, 422);
+      try {
+        store.setAlias(u.id, alias);
+      } catch (e) {
+        return errorJson(c, e);
+      }
     }
     store.updateUser(u.id, patch);
     return c.json(meJson(store.user(u.id)!));
@@ -524,6 +559,7 @@ export function api() {
     try {
       // Admins never set passwords; they hand out a reset link (POST /users/:id/reset).
       if (b.email !== undefined) store.setEmail(u.id, b.email ? String(b.email) : null);
+      if (b.alias !== undefined) store.setAlias(u.id, b.alias ? String(b.alias) : null);
     } catch (e) {
       return errorJson(c, e);
     }
