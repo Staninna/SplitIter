@@ -419,6 +419,41 @@ document.documentElement.classList.add("js");
     if (left >= row.scrollLeft + row.clientWidth) row.scrollLeft = left + tab.offsetWidth + 16 - row.clientWidth;
   }
 
+  // A row's overflow menu opens at its ⋮ button, as the app's DropdownMenu: its end lines up with
+  // the button's, it hangs below the button, or above it when it would run past the bottom.
+  function placeMenu() {
+    const menu = $(".dropdown[data-anchor]");
+    const button = menu && document.getElementById(menu.dataset.anchor);
+    if (!button) return;
+    button.scrollIntoView({ block: "nearest" });
+    // The button's 40 px face inside its 48 px touch target.
+    const r = button.getBoundingClientRect();
+    const top = r.top + 4;
+    const bottom = r.bottom - 4;
+    const below = bottom + menu.offsetHeight <= innerHeight;
+    menu.style.right = `${document.documentElement.clientWidth - r.right + 4}px`;
+    menu.style.top = `${below ? bottom : top - menu.offsetHeight}px`;
+    menu.style.transformOrigin = below ? "top right" : "bottom right";
+    menu.classList.add("placed");
+  }
+
+  // A dialog's field has focus with its text selected, so typing replaces it, as in the app.
+  function focusDialog() {
+    const field = $(".dialog [autofocus]");
+    if (!field || document.activeElement === field) return;
+    field.focus();
+    field.select?.();
+  }
+
+  // Forms that apply as soon as a field changes, as the app's pickers do.
+  function initAutoSubmit() {
+    for (const form of $$("form[data-autosubmit]")) {
+      if (form.dataset.ready) continue;
+      form.dataset.ready = "1";
+      form.addEventListener("change", () => form.requestSubmit());
+    }
+  }
+
   // Outlined fields drop their label inside while empty; CSS sees that through :placeholder-shown.
   function initFields() {
     for (const el of $$("label.field > input, label.field > textarea")) if (!el.placeholder) el.placeholder = " ";
@@ -429,7 +464,10 @@ document.documentElement.classList.add("js");
     initEntryForm($("#entry-form"));
     initPush();
     initAccent();
+    initAutoSubmit();
     showTab();
+    placeMenu();
+    focusDialog();
     sizePhotos();
     lastY = scrollY;
     onScroll();

@@ -104,7 +104,8 @@ export function errMsg(e: unknown, t: T): string {
 }
 
 export async function qrSvg(text: string): Promise<string> {
-  return QRCode.toString(text, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#191c1a", light: "#ffffff" } });
+  // As the app draws it (ZXing): black on white, a two-module margin, error correction M.
+  return QRCode.toString(text, { type: "svg", margin: 2, errorCorrectionLevel: "M", color: { dark: "#000000", light: "#ffffff" } });
 }
 
 function signIn(c: WebCtx, token: string) {

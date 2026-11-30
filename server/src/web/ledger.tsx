@@ -107,7 +107,7 @@ async function settleQr(store: Store, state: LedgerState, user: string, i: numbe
   const m = state.members.find((x) => x.id === y.to);
   const iban = m?.user ? store.user(m.user)?.iban : null;
   if (!iban) return null;
-  return { iban, svg: await qrSvg(epc(memberName(store, state, y.to), iban, y.amount, `SplitIter ${ledgerName(store, state, user)}`)) };
+  return { iban, svg: await qrSvg(epc(memberName(store, state, y.to), iban, y.amount, `SplitIter: ${ledgerName(store, state, user)}`)) };
 }
 
 function Tabs({ id, tab, t }: { id: string; tab: Tab; t: T }) {
@@ -1099,7 +1099,7 @@ function RecurringTab(x: TabCtx) {
                 <span class="row-end">
                   <span class="rule-amount">{format(r.template.amount, r.template.currency, locale)}</span>
                   {live && (
-                    <a class="icon-btn rule-menu" href={openHref(here, "rule", { rule: r.id })} aria-label={t("ledger.more")} title={t("ledger.more")}>
+                    <a class="icon-btn rule-menu" id={`rule-menu-${r.id}`} href={openHref(here, "rule", { rule: r.id })} aria-label={t("ledger.more")} title={t("ledger.more")}>
                       <Icon d={icons.moreVert} />
                     </a>
                   )}
@@ -1148,7 +1148,7 @@ function MembersTab(x: TabCtx) {
                 <span class="row-end">
                   {b !== 0 && <MoneyPill text={signedMoney(b, state.currency, locale)} amount={b} small />}
                   {menu && (
-                    <a class="icon-btn member-menu" href={openHref(here, "member", { m: m.id })} aria-label={t("ledger.more")} title={t("ledger.more")}>
+                    <a class="icon-btn member-menu" id={`member-menu-${m.id}`} href={openHref(here, "member", { m: m.id })} aria-label={t("ledger.more")} title={t("ledger.more")}>
                       <Icon d={icons.moreVert} />
                     </a>
                   )}

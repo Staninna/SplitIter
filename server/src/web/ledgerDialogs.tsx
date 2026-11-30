@@ -46,7 +46,7 @@ export async function LedgerDialog(x: DialogCtx) {
   const { t, locale, store, state, here, query } = x;
   const dialog = query("dialog");
   if (!dialog) return null;
-  const close = closeHref(here, ["i", "m", "rule", "y"]);
+  const close = closeHref(here, ["i", "m", "rule"]);
   const ro = state.archived;
   const id = state.id;
   const member = state.members.find((m) => m.id === query("m"));
@@ -159,11 +159,13 @@ export async function LedgerDialog(x: DialogCtx) {
       const code = await x.qr(i);
       return (
         <Dialog t={t} close={close} title={t("settle.qr")} class="qr-dialog">
-          {code ? <div class="qr-card" dangerouslySetInnerHTML={{ __html: code.svg }} /> : <p class="dialog-text">{t("settle.qr.none")}</p>}
-          <span class="qr-amount">{format(s.amount, state.currency, locale)}</span>
-          <p class="dialog-text centred">{t("settle.qr.explain", { name: mname(s.to), amount: format(s.amount, state.currency, locale) })}</p>
+          <div class="qr-body">
+            {code ? <div class="qr-card" dangerouslySetInnerHTML={{ __html: code.svg }} /> : <p class="dialog-text">{t("settle.qr.none")}</p>}
+            <span class="qr-amount">{format(s.amount, state.currency, locale)}</span>
+            <p class="dialog-text centred">{t("settle.qr.explain", { name: mname(s.to), amount: format(s.amount, state.currency, locale) })}</p>
+          </div>
           <div class="dialog-actions">
-            <a class="btn text" href={close}>
+            <a class="btn filled" href={close}>
               {t("close")}
             </a>
           </div>
@@ -179,7 +181,7 @@ export async function LedgerDialog(x: DialogCtx) {
           <Menu
             t={t}
             close={close}
-            top={Number(query("y") ?? "") || undefined}
+            anchor={`rule-menu-${r.id}`}
             items={[
               { label: t("edit"), icon: icons.edit, href: `/l/${id}/rules/${r.id}/edit` },
               { label: t("stop"), icon: icons.stopCircle, href: openHref(close, "stop", { rule: r.id }), destructive: true },
@@ -259,7 +261,7 @@ export async function LedgerDialog(x: DialogCtx) {
           disabled: bal !== 0,
         });
       if (member.left) items.push({ label: t("more.rejoin"), icon: icons.undo, post: { action: `/l/${id}/members/${member.id}`, fields: { action: "rejoin", ...back } } });
-      return <Menu t={t} close={close} items={items} top={Number(query("y") ?? "") || undefined} />;
+      return <Menu t={t} close={close} items={items} anchor={`member-menu-${member.id}`} />;
     }
     case "rename-member":
       if (!member || member.user || member.left || ro) return null;

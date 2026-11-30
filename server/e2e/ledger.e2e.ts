@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, te
 import type { Page } from "playwright-core";
 import { translator } from "../src/i18n";
 import { format } from "../src/money";
-import { click, DIRECT, eventually, flash, GROUP, PHOTO_ENTRY, type Session, startWorld, TEST_MS, text, type World } from "./harness";
+import { click, DIRECT, eventually, flash, GROUP, PHOTO_ENTRY, type Session, settle, startWorld, TEST_MS, text, type World } from "./harness";
 
 setDefaultTimeout(TEST_MS);
 const en = translator("en");
@@ -95,6 +95,9 @@ async function openDialog(p: Page, selector: string, dialog: string) {
 }
 
 const confirmDialog = (p: Page) => click(p, ".dialog-actions button[type=submit]");
+
+/** Taps the scrim beside the dialog, not under it: the dialog sits in the middle of the screen. */
+const tapScrim = (p: Page) => settle(p, () => p.locator(".dialog-layer .scrim").click({ position: { x: 8, y: 8 } }));
 
 describe("home", () => {
   test("shows the ledgers, balances and people the server computed", async () => {
@@ -307,7 +310,7 @@ describe("entries", () => {
     expect(await p.locator(".entry-hero .hero-amount.voided").count()).toBe(0);
     // The scrim closes it too.
     await openDialog(p, ".top-actions a.delete-entry", "delete");
-    await click(p, ".dialog-layer .scrim");
+    await tapScrim(p);
     expect(await p.locator(".dialog-layer").count()).toBe(0);
     expect((await state(L.id)).entries[0].voided).toBe(false);
   });
@@ -663,7 +666,7 @@ describe("ledger settings", () => {
     ]);
     // The page under it stays the tab it was opened on; the scrim closes it.
     expect(await text(p, ".tabs .tab.active")).toBe(en("tab.balances"));
-    await click(p, ".dialog-layer .scrim");
+    await tapScrim(p);
     expect(new URL(p.url()).search).toBe("?tab=balances");
   });
 

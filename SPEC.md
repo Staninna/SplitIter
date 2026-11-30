@@ -303,10 +303,11 @@ only), categories, archive or unarchive, and the two exports.
 The app's dialogs, bottom sheets and menus are on the website too, each with an address of its
 own: the page's address plus `dialog=` and what the dialog needs (`?tab=members&dialog=member&m=…`).
 A link opens one, the scrim, Cancel and Escape lead back to the page under it, and its form posts
-where the page's forms post, then returns to the page it was opened on. Renaming a ledger or a
-guest, adding a member or a category, marking a payment, stopping a rule, deleting an entry,
-leaving, and on the profile the name, IBAN, password and any colour all go through one, as in the
-app.
+where the page's forms post, then returns to the page it was opened on. A row's menu opens at the
+⋮ button that opened it, below it or above it when there is no room, as the app's do. Renaming a
+ledger or a guest, adding a member or a category, marking a payment, stopping a rule, deleting an
+entry, leaving, and on the profile the name, IBAN, password and any colour all go through one, as
+in the app.
 
 There is no navigation bar, as in the app. Home's top bar leads to the profile and, for admins, to
 admin; other pages have a back arrow. Creating a ledger, an entry or an account is the FAB.

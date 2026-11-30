@@ -24,9 +24,12 @@ export function openHref(url: string, dialog: string, params: Record<string, str
   return u.pathname + u.search;
 }
 
-/** The scrim over the page: tapping it closes, as in the app. */
-function Scrim({ close, t }: { close: string; t: T }) {
-  return <a class="scrim" href={close} aria-label={t("cancel")} tabindex={-1}></a>;
+/**
+ * The scrim over the page: tapping it closes, as in the app. A dialog dims the page as a platform
+ * dialog window does (60 % black); a sheet uses the lighter scrim colour.
+ */
+function Scrim({ close, t, dim }: { close: string; t: T; dim?: boolean }) {
+  return <a class={dim ? "scrim dim" : "scrim"} href={close} aria-label={t("cancel")} tabindex={-1}></a>;
 }
 
 /** The app's DialogIcon: a 56 px cookie with the icon, red for something that can't be undone. */
@@ -44,7 +47,7 @@ export function DialogIcon({ icon, destructive }: { icon: string; destructive?: 
 export function Dialog(p: { t: T; close: string; icon?: string; destructive?: boolean; title: string; id?: string; children?: Child; class?: string }) {
   return (
     <div class="dialog-layer">
-      <Scrim close={p.close} t={p.t} />
+      <Scrim close={p.close} t={p.t} dim />
       <div class={`dialog${p.class ? " " + p.class : ""}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title" id={p.id}>
         {p.icon && <DialogIcon icon={p.icon} destructive={p.destructive} />}
         <h2 class={p.icon ? "dialog-title centred" : "dialog-title"} id="dialog-title">
@@ -189,14 +192,15 @@ export interface MenuItem {
 }
 
 /**
- * The app's overflow menu (a DropdownMenu): opened by the ⋮ button it sits under. `top` is where
- * the menu starts, in CSS px from the top of the page, for a button lower down than the top bar.
+ * The app's overflow menu (a DropdownMenu): opened by the ⋮ button it sits under. Without `anchor`
+ * it hangs under the top bar's button; `anchor` is the ID of the ⋮ button lower down that opened
+ * it, and app.js places the menu at that button, below it or above it when there is no room.
  */
-export function Menu({ t, close, items, top }: { t: T; close: string; items: MenuItem[]; top?: number }) {
+export function Menu({ t, close, items, anchor }: { t: T; close: string; items: MenuItem[]; anchor?: string }) {
   return (
     <div class="dialog-layer menu-layer">
       <a class="scrim clear" href={close} aria-label={t("close")} tabindex={-1}></a>
-      <div class="dropdown" role="menu" style={top !== undefined ? `top:${top}px` : undefined}>
+      <div class={anchor ? "dropdown anchored" : "dropdown"} role="menu" data-anchor={anchor}>
         {items.map((m) => {
           const cls = `dropdown-item${m.destructive ? " danger" : ""}`;
           const body = (

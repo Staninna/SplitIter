@@ -1932,10 +1932,17 @@ textarea::placeholder {
   color: var(--md-on-surface-variant);
 }
 
+/* Selected text in the app's selection colour: the primary colour at 40 %. */
+::selection {
+  background: color-mix(in srgb, var(--md-primary) 40%, transparent);
+}
+
 /* The label stands in for the placeholder until the field has focus. */
 label.field > input:not(:focus)::placeholder,
 label.field > textarea:not(:focus)::placeholder {
   color: transparent;
+  /* Emoji placeholders keep their colours; this hides them too. */
+  opacity: 0;
 }
 
 .supporting {
@@ -3378,16 +3385,20 @@ details.admin-row > summary {
   background: color-mix(in srgb, var(--md-scrim) 32%, transparent);
 }
 
+.scrim.dim {
+  background: color-mix(in srgb, var(--md-scrim) 60%, transparent);
+}
+
 .scrim.clear {
   background: transparent;
 }
 
-/* AlertDialog: surface container high, 28 px corners, 24 px padding, 280 to 560 px wide. */
+/* AlertDialog: surface container high, 28 px corners, 24 px padding, 320 px wide as the platform
+   dialog window on a phone. */
 .dialog {
   position: relative;
   box-sizing: border-box;
-  width: min(100%, 560px);
-  min-width: 280px;
+  width: min(100%, 320px);
   max-height: calc(100dvh - 48px);
   overflow-y: auto;
   padding: 24px;
@@ -3458,12 +3469,18 @@ details.admin-row > summary {
   box-shadow: inset 0 0 0 2px var(--md-error);
 }
 
+/* The app's buttons sit in 48 px touch targets: 4 px more above and below the 40 px button. */
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
-  margin-top: 24px;
+  margin-top: 28px;
+  margin-bottom: 4px;
+}
+
+.dialog-actions .btn {
+  padding: 0 16px;
 }
 
 .btn.filled.danger {
@@ -3479,8 +3496,7 @@ details.admin-row > summary {
   gap: 16px;
 }
 
-.link-body .qr-card,
-.qr-dialog .qr-card {
+.link-body .qr-card {
   width: 200px;
   margin: 0 auto;
   padding: 12px;
@@ -3488,8 +3504,28 @@ details.admin-row > summary {
   background: #fff;
 }
 
+/* The payment QR (the app's EpcDialog): a centred title, the 220 px code on a white 28 px card,
+   the amount in headline small, the explanation, and Close as the filled button. */
+.qr-dialog .dialog-title {
+  text-align: center;
+}
+
+.qr-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.qr-dialog .qr-card {
+  width: 244px;
+  padding: 12px;
+  border-radius: var(--shape-xl);
+  background: #fff;
+}
+
 .qr-card svg {
   display: block;
+  shape-rendering: crispEdges;
   width: 100%;
   height: auto;
 }
@@ -3506,11 +3542,16 @@ details.admin-row > summary {
 
 .qr-amount {
   display: block;
-  margin-top: 12px;
+  margin-top: 16px;
   text-align: center;
-  font-size: 28px;
-  line-height: 36px;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 400;
   color: var(--md-on-surface);
+}
+
+.qr-body .dialog-text {
+  margin-top: 8px;
 }
 
 /* ModalBottomSheet: surface container low, 28 px top corners, the drag handle, up to 640 px wide. */
@@ -3604,16 +3645,57 @@ details.admin-row > summary {
   padding: 0 24px;
 }
 
+/* A category in the sheet: a 16 px rounded chip with its emoji on a 32 px cookie. */
 .cat-chip {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
-  padding: 0 12px 0 4px;
-  border-radius: var(--shape-full);
-  background: var(--md-surface-container-high);
+  padding: 6px 14px 6px 6px;
+  border-radius: var(--shape-l);
+  background: var(--md-surface-container-highest);
   font-size: 14px;
-  line-height: 20px;
+  line-height: 20.19px;
+  letter-spacing: 0.1px;
+  font-weight: 500;
+}
+
+.cat-chip .badge {
+  font-size: 22px;
+}
+
+/* The categories sheet spaces its parts 12 px apart. */
+.sheet-chips + .sheet-form {
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.sheet-chips + .sheet-form .sheet-subtitle {
+  margin-top: 8px;
+}
+
+/* The app's sheet and dialog fields have 16 px corners. */
+.sheet label.field > input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]),
+.dialog label.field > input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]) {
+  border-radius: var(--shape-l);
+}
+
+/* A sheet's full-width button holds a 24 px icon, so it is 44 px high, in its 48 px target. */
+.sheet-form > .btn {
+  --h: 44px;
+  margin: 2px 0;
+  font-size: 14px;
+}
+
+.sheet-form > .btn .icon {
+  width: 24px;
+  height: 24px;
+}
+
+/* A sheet's add button stays off until its required field has text, as in the app. */
+.sheet-form:has(input[required]:placeholder-shown) > .btn.filled {
+  background: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
+  color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
+  pointer-events: none;
 }
 
 .field-row {
@@ -3626,7 +3708,7 @@ details.admin-row > summary {
 }
 
 .emoji-field {
-  width: 88px;
+  width: 96px;
 }
 
 .person-buttons {
@@ -3674,13 +3756,13 @@ details.admin-row > summary {
 .dropdown {
   position: absolute;
   top: 56px;
-  right: 8px;
+  right: 4px;
   min-width: 112px;
   max-width: 280px;
   padding: 8px 0;
   border-radius: var(--shape-l);
   background: var(--md-surface-container-high);
-  box-shadow: 0 2px 6px 2px rgb(0 0 0 / 0.15), 0 1px 2px rgb(0 0 0 / 0.3);
+  box-shadow: 0 1px 3px 1px rgb(0 0 0 / 0.15), 0 1px 2px rgb(0 0 0 / 0.3);
   animation: menu-in var(--fast) var(--ease);
   transform-origin: top right;
 }
@@ -3690,6 +3772,11 @@ details.admin-row > summary {
     opacity: 0;
     transform: scale(0.8);
   }
+}
+
+/* A row's menu waits for app.js to put it at its button. */
+.js .dropdown.anchored:not(.placed) {
+  visibility: hidden;
 }
 
 .dropdown form {
@@ -3718,8 +3805,9 @@ details.admin-row > summary {
   cursor: pointer;
 }
 
+/* The app's menus give the icon the item's own colour. */
 .dropdown-item .icon {
-  color: var(--md-on-surface-variant);
+  color: inherit;
 }
 
 .dropdown-item.danger,
@@ -3737,9 +3825,14 @@ details.admin-row > summary {
   background: color-mix(in srgb, var(--md-on-surface) var(--state-hover), transparent);
 }
 
-/* A page under a dialog doesn't scroll. */
+/* A page under a dialog doesn't scroll, and doesn't slide in again: a running or filled transform
+   on main would make it the box the fixed layer covers, instead of the screen. */
 body:has(.dialog-layer) {
   overflow: hidden;
+}
+
+main:has(.dialog-layer) {
+  animation: none;
 }
 
 /* ---- rows from the app's building blocks (parts.tsx) ----------------------------------------------- */
