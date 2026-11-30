@@ -62,7 +62,6 @@ import nl.staninna.splititer.ui.components.ConfirmDialog
 import nl.staninna.splititer.ui.components.EmptyState
 import nl.staninna.splititer.ui.components.IconBadge
 import nl.staninna.splititer.ui.components.MenuAction
-import nl.staninna.splititer.ui.components.MoneyPill
 import nl.staninna.splititer.ui.components.NobodyToPick
 import nl.staninna.splititer.ui.components.OverflowMenu
 import nl.staninna.splititer.ui.components.SectionHeader
@@ -304,13 +303,14 @@ private fun MemberRow(
                     m.balance < 0 -> stringResource(R.string.member_owes, Money.format(-m.balance, state.currency))
                     else -> stringResource(R.string.balance_settled)
                 },
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         },
         trailing = {
+            // The line under the name already says what they owe or get back; a pill with the
+            // same amount here cut both short with a large font. The pills are on Balances.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (m.balance != 0L) MoneyPill(signedMoney(m.balance, state.currency), m.balance, small = true)
                 if (!readOnly && (canLeave || canRejoin)) {
                     OverflowMenu(
                         buildList {
