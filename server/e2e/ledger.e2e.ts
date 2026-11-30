@@ -678,6 +678,35 @@ describe("tabs", () => {
     await click(p, `.tabs a[href="/l/${GROUP}?tab=activity"]`);
     expect(await p.locator("main ol.activity > li").count()).toBe(st.activity.length);
   });
+
+  test("a tap that can't reach the server says so, and Try again sends it again", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${GROUP}`);
+    const snack = p.locator("#snackbar.show");
+
+    // No connection: the page stays, the snackbar says why and offers Try again.
+    await s.context.setOffline(true);
+    await p.locator(`.tabs a[href="/l/${GROUP}?tab=members"]`).click();
+    await snack.filter({ hasText: en("error.offline") }).waitFor();
+    expect(await text(p, ".tabs .tab.active")).toBe(en("tab.entries"));
+    await s.context.setOffline(false);
+    await click(p, "#snackbar .snack-action");
+    expect(await text(p, ".tabs .tab.active")).toBe(en("tab.members"));
+    expect(await snack.count()).toBe(0);
+
+    // The server fails: the same, with its own words.
+    const stats = `**/l/${GROUP}?tab=stats`;
+    await p.route(stats, (r) => r.fulfill({ status: 500, body: "down" }));
+    await p.locator(`.tabs a[href="/l/${GROUP}?tab=stats"]`).click();
+    await snack.filter({ hasText: en("error.failed") }).waitFor();
+    expect(await text(p, "#snackbar .snack-action")).toBe(en("retry"));
+    await p.unroute(stats);
+    await click(p, "#snackbar .snack-action");
+    expect(await text(p, ".tabs .tab.active")).toBe(en("tab.stats"));
+    // The browser logs the failed requests; they were the point of this test.
+    s.errors.splice(0);
+  });
 });
 
 describe("ledger settings", () => {

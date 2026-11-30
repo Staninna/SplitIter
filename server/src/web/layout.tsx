@@ -124,7 +124,8 @@ export function Page(p: PageProps) {
               <span class="fab-label">{p.fab.label}</span>
             </a>
           )}
-          <div id="snackbar" role="status" aria-live="polite"></div>
+          {/* app.js says here when a tap could not reach the server, with Try again. */}
+          <div id="snackbar" role="status" aria-live="polite" data-offline={t("error.offline")} data-failed={t("error.failed")} data-retry={t("retry")}></div>
         </body>
       </html>
     </>

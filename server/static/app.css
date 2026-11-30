@@ -3509,6 +3509,43 @@ body:has(> .fab) #snackbar {
   opacity: 1;
 }
 
+/* With a button (Try again): text and button on one line, the button in inverse primary. */
+#snackbar.has-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  padding: 4px 8px 4px 16px;
+  min-height: 48px;
+}
+
+#snackbar.has-action.show {
+  pointer-events: auto;
+}
+
+.snack-action {
+  flex: none;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--shape-full);
+  background: transparent;
+  color: var(--md-inverse-primary);
+  font: inherit;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  cursor: pointer;
+}
+
+.snack-action:hover {
+  background: color-mix(in srgb, var(--md-inverse-primary) 8%, transparent);
+}
+
+.snack-action:focus-visible {
+  outline: 3px solid var(--md-inverse-primary);
+  outline-offset: -3px;
+}
+
 /* A new page slides in a little from the right and fades, as the app's screens do. */
 main {
   animation: enter var(--med) var(--spring-soft) both;

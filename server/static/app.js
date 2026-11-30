@@ -8,14 +8,45 @@ document.documentElement.classList.add("js");
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-  function snack(text) {
+  // A short message at the bottom. With an action it stays until the action is used or the next
+  // page opens, as a Material snackbar with a button does.
+  function snack(text, action) {
     const s = $("#snackbar");
     if (!s) return;
     s.textContent = text;
+    s.classList.toggle("has-action", !!action);
+    if (action) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "snack-action";
+      b.textContent = action.label;
+      b.addEventListener("click", () => {
+        s.classList.remove("show");
+        action.run();
+      });
+      s.append(b);
+    }
     s.classList.add("show");
     clearTimeout(snack.t);
-    snack.t = setTimeout(() => s.classList.remove("show"), 2500);
+    if (!action) snack.t = setTimeout(() => s.classList.remove("show"), 2500);
   }
+
+  // A tap that could not reach the server, or that the server failed on, says so with Try again,
+  // instead of doing nothing. Try again sends the same link or form once more. A refresh in the
+  // background stays quiet: the next one tries again by itself.
+  function failed(e, key) {
+    const elt = e.detail.elt;
+    // The button that sent a form goes again too: its name and value are part of what it sent.
+    const by = e.detail.requestConfig?.triggeringEvent?.submitter;
+    const retry = elt?.matches?.("form") ? () => elt.requestSubmit(by?.form === elt ? by : undefined) : elt?.matches?.("a[href]") ? () => elt.click() : null;
+    const s = $("#snackbar");
+    if (!retry || !s) return;
+    snack(s.dataset[key], { label: s.dataset.retry, run: retry });
+  }
+  document.addEventListener("htmx:sendError", (e) => failed(e, "offline"));
+  document.addEventListener("htmx:responseError", (e) => {
+    if (e.detail.xhr.status >= 500) failed(e, "failed");
+  });
 
   // ---- money parsing, same rules as the server -------------------------------------------------
   function parseAmount(input, digits) {
