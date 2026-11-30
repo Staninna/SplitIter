@@ -2,6 +2,8 @@
 // Everything works without this file; it makes the forms friendlier and pages live.
 "use strict";
 
+document.documentElement.classList.add("js");
+
 (() => {
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -49,6 +51,12 @@
     for (let k = 0; left > 0; k++, left--) out[rem[k % rem.length].i]++;
     return out;
   }
+
+  // ---- buttons that ask first, as the app's confirm dialogs ----------------------------------------
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-confirm]");
+    if (b && !confirm(b.dataset.confirm)) e.preventDefault();
+  });
 
   // ---- copy buttons ------------------------------------------------------------------------------
   document.addEventListener("click", async (e) => {
@@ -276,7 +284,11 @@
       }
       link.href = `/theme/${hex}.css`;
     };
-    form.addEventListener("change", apply);
+    // A pick saves right away, as in the app; the save button is only for pages without script.
+    form.addEventListener("change", () => {
+      apply();
+      form.requestSubmit();
+    });
     custom.addEventListener("input", () => {
       customRadio.checked = true;
       clearTimeout(timer);
@@ -304,11 +316,63 @@
     });
   }
 
+  // ---- the app's scroll behaviours: the home bar folds its large title, the FAB folds to its icon --
+  let lastY = scrollY;
+  function onScroll() {
+    const y = scrollY;
+    const bar = $(".top-bar.large");
+    const big = $(".top-big");
+    if (bar && big) {
+      // How far the large title has folded away, 0 to 1, as the app's collapsedFraction.
+      const f = Math.min(1, Math.max(0, y / Math.max(1, big.offsetHeight)));
+      document.documentElement.style.setProperty("--fold", f.toFixed(3));
+      bar.classList.toggle("collapsed", f >= 1);
+    }
+    const fab = $(".fab");
+    if (fab) {
+      if (y > lastY + 2) fab.classList.add("folded");
+      else if (y < lastY - 2) fab.classList.remove("folded");
+    }
+    lastY = y;
+  }
+  addEventListener("scroll", onScroll, { passive: true });
+
+  // A receipt photo at one image pixel per screen pixel, as the app draws it, until it fills the width.
+  function sizePhotos() {
+    for (const img of $$(".photo img")) {
+      const fit = () => {
+        img.style.width = Math.min(img.parentElement.clientWidth, img.naturalWidth / devicePixelRatio) + "px";
+      };
+      if (img.complete) fit();
+      else img.addEventListener("load", fit, { once: true });
+    }
+  }
+
+  // The chosen ledger tab in view when it is out of sight, without moving the page. A tab that
+  // shows in part stays as it is, as in the app, where it was tapped there.
+  function showTab() {
+    const row = $(".tabs");
+    const tab = row && $(".tab.active", row);
+    if (!tab) return;
+    // .tabs is sticky, so it is the tab's offset parent.
+    const left = tab.offsetLeft;
+    if (left >= row.scrollLeft + row.clientWidth) row.scrollLeft = left + tab.offsetWidth + 16 - row.clientWidth;
+  }
+
+  // Outlined fields drop their label inside while empty; CSS sees that through :placeholder-shown.
+  function initFields() {
+    for (const el of $$("label.field > input, label.field > textarea")) if (!el.placeholder) el.placeholder = " ";
+  }
+
   function init() {
+    initFields();
     initEntryForm($("#entry-form"));
     initPush();
     initAccent();
-    $(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    showTab();
+    sizePhotos();
+    lastY = scrollY;
+    onScroll();
     initLive();
     if (document.body.dataset.signedIn === "1" && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
