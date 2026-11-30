@@ -33,7 +33,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -78,7 +77,8 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
     var kind by rememberSaveable { mutableStateOf("group") }
     var name by rememberSaveable { mutableStateOf("") }
     var currency by rememberSaveable { mutableStateOf("EUR") }
-    val picked = remember { mutableStateListOf<String>() }
+    // Kept through a rotation, as the rest of the form is.
+    var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
     var directWith by rememberSaveable { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
 
@@ -196,7 +196,7 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
                             AvatarToggle(
                                 name = user.name,
                                 selected = checked,
-                                onClick = { if (checked) picked -= user.id else picked += user.id },
+                                onClick = { picked = if (checked) picked - user.id else picked + user.id },
                                 modifier = Modifier.testTag("newmember_${user.id}"),
                             )
                         }

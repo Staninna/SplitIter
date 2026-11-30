@@ -176,13 +176,13 @@ fun LedgerScreen(
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(if (initialTab == "balances") LedgerTab.BALANCES.ordinal else 0) }
-    var renaming by remember { mutableStateOf(false) }
-    var archiving by remember { mutableStateOf(false) }
-    var categories by remember { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
+    var archiving by rememberSaveable { mutableStateOf(false) }
+    var categories by rememberSaveable { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<Category?>(null) }
     var removingCategory by remember { mutableStateOf<Category?>(null) }
-    var askingDelete by remember { mutableStateOf(false) }
-    var agreeingDelete by remember { mutableStateOf(false) }
+    var askingDelete by rememberSaveable { mutableStateOf(false) }
+    var agreeingDelete by rememberSaveable { mutableStateOf(false) }
     // The last state this screen showed, to tell a ledger the server no longer has (deleted by
     // everyone, or left) from one still loading.
     val shown = remember { arrayOfNulls<LedgerState>(1) }
@@ -631,8 +631,8 @@ private fun EditCategoryDialog(category: Category, onDismiss: () -> Unit, onSave
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CategoriesSheet(state: LedgerState, readOnly: Boolean, onDismiss: () -> Unit, onAdd: (String, String) -> Unit, onEdit: (Category) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var emoji by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var emoji by rememberSaveable { mutableStateOf("") }
     Sheet(stringResource(R.string.categories), onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
