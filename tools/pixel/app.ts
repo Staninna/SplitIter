@@ -1,0 +1,161 @@
+// The app side. run.ts starts this inside a heavy slot and a screen claim:
+//   heavy.sh run splititer -- emu.sh run splititer -- bun tools/pixel/app.ts <job.json>
+// It pairs the debug app with the comparison server, walks every screen with taps found in
+// `uiautomator dump`, and saves a screenshot (status and navigation bar cut off) and the dump.
+// Night mode, the port forward and the installed build go back to how they were, also on
+// failure. The app data is cleared at the start and the end.
+
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { changed, crop, read, write } from "./img";
+import { type Insets, type Node, parseNodes } from "./measure";
+import type { Screen } from "./screens";
+
+export interface AppJob {
+  serial: string;
+  pkg: string;
+  apk: string;
+  invite: string;
+  port: number;
+  dark: boolean;
+  screens: Screen[];
+  out: string;
+  insets: Insets;
+}
+
+const job: AppJob = JSON.parse(await Bun.file(process.argv[2]).text());
+const activity = `${job.pkg}/nl.staninna.splititer.MainActivity`;
+
+function adb(...args: string[]): string {
+  const p = Bun.spawnSync(["adb", "-s", job.serial, ...args]);
+  if (p.exitCode !== 0) throw new Error(`adb ${args.join(" ")}: ${p.stderr.toString()}`);
+  return p.stdout.toString();
+}
+
+function screencap(): Uint8Array {
+  const p = Bun.spawnSync(["adb", "-s", job.serial, "exec-out", "screencap", "-p"]);
+  if (p.exitCode !== 0) throw new Error("screencap failed");
+  return p.stdout;
+}
+
+/** For clean-up: every step runs even when an earlier one fails. */
+function tryAdb(...args: string[]) {
+  const p = Bun.spawnSync(["adb", "-s", job.serial, ...args]);
+  if (p.exitCode !== 0) console.error(`adb ${args.join(" ")} failed: ${p.stderr.toString().trim()}`);
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** `pm clear` now and then answers "Failed" right after an install; it works on a retry. */
+async function clearData() {
+  for (let i = 0; ; i++) {
+    adb("shell", "am", "force-stop", job.pkg);
+    const p = Bun.spawnSync(["adb", "-s", job.serial, "shell", "pm", "clear", job.pkg]);
+    if (p.exitCode === 0 && p.stdout.toString().includes("Success")) return;
+    if (i === 3) throw new Error(`pm clear failed: ${p.stdout}${p.stderr}`);
+    await sleep(2000);
+  }
+}
+
+function dump(): string {
+  for (let i = 0; i < 4; i++) {
+    const p = Bun.spawnSync(["adb", "-s", job.serial, "shell", "uiautomator", "dump", "/sdcard/pixel-ui.xml"]);
+    if (p.exitCode === 0 && p.stdout.toString().includes("dumped")) return adb("exec-out", "cat", "/sdcard/pixel-ui.xml");
+  }
+  throw new Error("uiautomator dump failed");
+}
+
+async function waitFor(id: string, ms = 20000): Promise<Node> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const n = parseNodes(dump()).find((x) => x.id === id);
+    if (n) return n;
+    await sleep(500);
+  }
+  throw new Error(`no ${id} on screen after ${ms / 1000} s`);
+}
+
+async function tap(id: string, insets: Insets) {
+  for (let i = 0; i < 4; i++) {
+    const nodes = parseNodes(dump());
+    const n = nodes.find((x) => x.id === id);
+    const [x1, y1, x2, y2] = n?.bounds ?? [0, 0, 0, 0];
+    // Fully on screen: tap the middle. A tab past the edge of the tab row: swipe the row.
+    if (n && x2 - x1 > 0 && x1 >= 0 && x2 <= insets.width) {
+      adb("shell", "input", "tap", String((x1 + x2) >> 1), String((y1 + y2) >> 1));
+      return;
+    }
+    const row = nodes.find((x) => x.id.startsWith("tab_"));
+    if (id.startsWith("tab_") && row) {
+      const y = (row.bounds[1] + row.bounds[3]) >> 1;
+      adb("shell", "input", "swipe", String(insets.width - 100), String(y), "100", String(y), "300");
+    }
+    await sleep(800);
+  }
+  throw new Error(`could not tap ${id}`);
+}
+
+/** Captures until two shots in a row match, so ripples and loading are done. */
+async function settled(): Promise<Uint8Array> {
+  await sleep(700);
+  let last = screencap();
+  for (let i = 0; i < 12; i++) {
+    await sleep(400);
+    const now = screencap();
+    if (changed(read(last), read(now)) < 40) return now;
+    last = now;
+  }
+  return last;
+}
+
+async function home() {
+  adb("shell", "am", "force-stop", job.pkg);
+  adb("shell", "am", "start", "-W", "-n", activity);
+  await waitFor("new_ledger");
+}
+
+const nightBefore = adb("shell", "cmd", "uimode", "night").includes("yes") ? "yes" : "no";
+// The build that was installed before, put back afterwards for whoever installed it.
+const before = join(job.out, "installed-before.apk");
+const installedPath = Bun.spawnSync(["adb", "-s", job.serial, "shell", "pm", "path", job.pkg]).stdout.toString().match(/package:(\S+)/)?.[1];
+const hadBuild = !!installedPath && Bun.spawnSync(["adb", "-s", job.serial, "pull", installedPath, before]).exitCode === 0;
+try {
+  adb("reverse", `tcp:${job.port}`, `tcp:${job.port}`);
+  adb("shell", "cmd", "uimode", "night", job.dark ? "yes" : "no");
+  const ins = job.insets;
+
+  // This worktree's build, installed inside the claim: other branches install their own build of
+  // the same debug app between claims. -d allows their newer versionCode to be replaced.
+  adb("install", "-r", "-d", job.apk);
+  // A fresh install state, paired with the comparison server through the invite link.
+  await clearData();
+  adb("shell", "pm", "grant", job.pkg, "android.permission.POST_NOTIFICATIONS");
+  adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", job.invite, "-n", activity);
+  await tap((await waitFor("pair_button")).id, ins);
+  await waitFor(`new_ledger`);
+  await sleep(1500);
+
+  for (const s of job.screens) {
+    // A screen that fails must not leave an older capture to compare against.
+    rmSync(join(job.out, `${s.name}.app.png`), { force: true });
+    try {
+      await home();
+      for (const step of s.app) {
+        await tap(step, ins);
+        await sleep(500);
+      }
+      const shot = read(await settled());
+      writeFileSync(join(job.out, `${s.name}.app.png`), write(crop(shot, 0, ins.top, shot.width, shot.height - ins.top - ins.bottom)));
+      writeFileSync(join(job.out, `${s.name}.app.xml`), dump());
+      console.log(`app: ${s.name}`);
+    } catch (e) {
+      console.error(`app: ${s.name} failed: ${(e as Error).message}`);
+    }
+  }
+} finally {
+  tryAdb("shell", "cmd", "uimode", "night", nightBefore);
+  tryAdb("reverse", "--remove", `tcp:${job.port}`);
+  tryAdb("shell", "am", "force-stop", job.pkg);
+  tryAdb("shell", "pm", "clear", job.pkg);
+  if (hadBuild) tryAdb("install", "-r", "-d", before);
+}
