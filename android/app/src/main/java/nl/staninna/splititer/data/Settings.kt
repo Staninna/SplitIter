@@ -29,6 +29,9 @@ class Settings(private val context: Context) {
     /** 0.2 kept "system colours" on the phone only; the colour lives on the account now. */
     private val legacySystemColors = booleanPreferencesKey("system_colors")
 
+    /** A fingerprint of the wallpaper colours this phone sent last, to send them again only when they change. */
+    private val phoneColoursSent = stringPreferencesKey("phone_colours_sent")
+
     val session: Flow<Session?> = context.store.data.map { p ->
         val url = p[baseUrl]
         val t = p[token]
@@ -49,6 +52,12 @@ class Settings(private val context: Context) {
         context.store.edit { it.remove(legacySystemColors) }
     }
 
+    suspend fun phoneColoursSent(): String? = context.store.data.first()[phoneColoursSent]
+
+    suspend fun setPhoneColoursSent(print: String) {
+        context.store.edit { it[phoneColoursSent] = print }
+    }
+
     suspend fun save(session: Session) {
         context.store.edit {
             it[baseUrl] = session.baseUrl
@@ -56,6 +65,8 @@ class Settings(private val context: Context) {
             it[userId] = session.userId
             it[userName] = session.name
             it.remove(changesSeq)
+            // Another account starts without them.
+            it.remove(phoneColoursSent)
         }
     }
 

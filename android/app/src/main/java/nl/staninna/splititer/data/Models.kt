@@ -124,9 +124,11 @@ data class AdminLink(@SerialName("invite_url") val inviteUrl: String? = null, @S
 
 /**
  * The account's colour (`GET /api/me/accent`), the same on the website and every device. [mode] is
- * "default", "seed" or "system". [light] and [dark] hold every Material colour role by name, as
- * "#rrggbb", money colours included, ready to render; both are null for the default theme.
- * [device] is the phone that sent system colours.
+ * what shows: "default", "seed" or "system" (phone colours). [light] and [dark] hold every Material
+ * colour role by name, as "#rrggbb", money colours included, ready to render; both are null for
+ * the default theme. [device] is the phone whose colours show in "system" mode. [seed] and [phone]
+ * are what the account keeps whatever shows: its seed, and the phone colours with the phone that
+ * sent them and their light primary, null when no phone sent any. Servers before 0.5 leave both out.
  */
 @Serializable
 data class AccountColour(
@@ -135,19 +137,26 @@ data class AccountColour(
     val light: Map<String, String>? = null,
     val dark: Map<String, String>? = null,
     val device: ColourSource? = null,
+    val seed: String? = null,
+    val phone: ColourSource? = null,
 ) {
     val system: Boolean get() = mode == "system"
 
-    /** True when this phone sent the system colours, so it keeps them up to date. */
+    /** True when this phone sent the phone colours in use, so it renders them from its wallpaper. */
     val fromThisPhone: Boolean get() = system && device?.current == true
 }
 
+/** A phone that sent wallpaper colours; [primary] is their light primary, for a swatch. */
 @Serializable
-data class ColourSource(val id: String, val name: String = "", val current: Boolean = false)
+data class ColourSource(val id: String, val name: String = "", val current: Boolean = false, val primary: String? = null)
 
 /** What `PUT /api/me/accent/system` takes: every colour role of the wallpaper schemes. */
 @Serializable
 data class SystemColours(val light: Map<String, String>, val dark: Map<String, String>)
+
+/** [SystemColours] with `select`: false only stores them, true shows them too. */
+@Serializable
+data class SystemColoursUpload(val light: Map<String, String>, val dark: Map<String, String>, val select: Boolean)
 
 @Serializable
 data class UserRef(val id: String, val name: String = "")
@@ -262,8 +271,22 @@ data class Rule(
 @Serializable
 data class Due(val rule: String, val occurrence: String, val title: String = "", val amount: Long = 0, val currency: String? = null)
 
+/** A category; a [removed] one can't be picked any more, and entries that have it keep it. */
 @Serializable
-data class Category(val id: String, val name: String = "", val emoji: String = "", val builtin: Boolean = false)
+data class Category(val id: String, val name: String = "", val emoji: String = "", val builtin: Boolean = false, val removed: Boolean = false)
+
+/**
+ * The open request to delete a ledger: who asked ([by], a member ID) and when, who [agreed] and
+ * who is still [waiting], as member IDs. Everyone with an account must agree.
+ */
+@Serializable
+data class DeleteRequest(
+    val id: String,
+    val by: String? = null,
+    val at: String? = null,
+    val agreed: List<String> = emptyList(),
+    val waiting: List<String> = emptyList(),
+)
 
 @Serializable
 data class Activity(
@@ -293,6 +316,7 @@ data class LedgerState(
     val due: List<Due> = emptyList(),
     val categories: List<Category> = emptyList(),
     val activity: List<Activity> = emptyList(),
+    @SerialName("delete_request") val deleteRequest: DeleteRequest? = null,
 ) {
     fun member(id: String?): Member? = members.firstOrNull { it.id == id }
     fun memberName(id: String?): String = member(id)?.name ?: "?"

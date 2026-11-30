@@ -495,7 +495,8 @@ private fun CategoryPicker(
     var adding by rememberSaveable { mutableStateOf(false) }
     FieldLabel(stringResource(R.string.category))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        (state.categories + extra.filter { e -> state.categories.none { it.id == e.id } }).forEach { c ->
+        // A removed category stays only on the entry that has it.
+        (state.categories + extra.filter { e -> state.categories.none { it.id == e.id } }).filter { !it.removed || it.id == selected }.forEach { c ->
             FilterChip(
                 selected = selected == c.id,
                 onClick = { onPick(if (selected == c.id) null else c.id) },

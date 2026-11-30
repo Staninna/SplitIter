@@ -155,10 +155,10 @@ class ApiTest {
         assertEquals("""{"accent":null}""", server.takeRequest().body?.utf8())
         assertNull(default.light)
 
-        val mine = api.setSystemColours(SystemColours(mapOf("primary" to "#445566"), mapOf("primary" to "#aabbcc")))
+        val mine = api.setSystemColours(SystemColours(mapOf("primary" to "#445566"), mapOf("primary" to "#aabbcc")), select = true)
         val system = server.takeRequest()
         assertEquals("/api/me/accent/system", system.url.encodedPath)
-        assertEquals("""{"light":{"primary":"#445566"},"dark":{"primary":"#aabbcc"}}""", system.body?.utf8())
+        assertEquals("""{"light":{"primary":"#445566"},"dark":{"primary":"#aabbcc"},"select":true}""", system.body?.utf8())
         assertTrue(mine.fromThisPhone)
 
         // Another phone's system colours render here as they came.
@@ -167,6 +167,50 @@ class ApiTest {
         assertTrue(theirs.system)
         assertFalse(theirs.fromThisPhone)
         assertEquals("#aabbcc", theirs.dark?.get("primary"))
+    }
+
+    @Test
+    fun phoneColoursAreSentQuietlyAndPickedAgainWithoutAWallpaper() = runTest {
+        val seedShows = """{"mode": "seed", "accent": "d81b60", "light": {"primary": "#8f0045"}, "dark": {"primary": "#ffb0c8"},
+            "device": null, "seed": "d81b60", "phone": {"id": "d1", "name": "Pixel 9", "current": true, "primary": "#445566"}}"""
+        server.enqueue(MockResponse.Builder().code(200).body(seedShows).build())
+        server.enqueue(
+            MockResponse.Builder().code(200)
+                .body("""{"mode": "system", "light": {"primary": "#445566"}, "dark": {"primary": "#aabbcc"}, "device": {"id": "d1", "name": "Pixel 9", "current": false}, "seed": "d81b60", "phone": {"id": "d1", "name": "Pixel 9", "current": false, "primary": "#445566"}}""")
+                .build(),
+        )
+        server.enqueue(MockResponse.Builder().code(409).body("""{"error": "no_phone_colours", "message": "No phone has sent its colours yet."}""").build())
+
+        val quiet = api.setSystemColours(SystemColours(mapOf("primary" to "#445566"), mapOf("primary" to "#aabbcc")), select = false)
+        assertEquals("""{"light":{"primary":"#445566"},"dark":{"primary":"#aabbcc"},"select":false}""", server.takeRequest().body?.utf8())
+        assertFalse(quiet.system)
+        assertEquals("d81b60", quiet.seed)
+        assertEquals(ColourSource("d1", "Pixel 9", current = true, primary = "#445566"), quiet.phone)
+
+        val back = api.selectSystemColours()
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/api/me/accent", put.url.encodedPath)
+        assertEquals("""{"mode":"system"}""", put.body?.utf8())
+        assertTrue(back.system)
+        assertFalse(back.fromThisPhone)
+
+        try {
+            api.selectSystemColours()
+            fail()
+        } catch (e: HttpError) {
+            assertEquals("no_phone_colours", e.code)
+        }
+    }
+
+    @Test
+    fun renamesADevice() = runTest {
+        server.enqueue(MockResponse.Builder().code(200).body("""{"id": "d1", "name": "Kitchen tablet", "current": false}""").build())
+        api.renameDevice("d1", "Kitchen tablet")
+        val request = server.takeRequest()
+        assertEquals("PATCH", request.method)
+        assertEquals("/api/me/devices/d1", request.url.encodedPath)
+        assertEquals("""{"name":"Kitchen tablet"}""", request.body?.utf8())
     }
 
     @Test

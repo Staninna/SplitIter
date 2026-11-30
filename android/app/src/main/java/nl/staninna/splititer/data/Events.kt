@@ -7,8 +7,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
-/** A member of a ledger about to be created. [user] is null for a guest. */
-data class NewMember(val id: String, val name: String, val user: String?)
+/** A member of a ledger about to be created or added: an account. */
+data class NewMember(val id: String, val name: String, val user: String)
 
 /** The `data` objects of the ledger events in SPEC.md. */
 object Events {
@@ -16,12 +16,20 @@ object Events {
     const val LEDGER_UPDATED = "ledger.updated"
     const val LEDGER_ARCHIVED = "ledger.archived"
     const val LEDGER_UNARCHIVED = "ledger.unarchived"
+    const val LEDGER_DELETE_REQUESTED = "ledger.delete_requested"
+    const val LEDGER_DELETE_CONFIRMED = "ledger.delete_confirmed"
+    const val LEDGER_DELETE_DECLINED = "ledger.delete_declined"
+    const val LEDGER_DELETE_CANCELLED = "ledger.delete_cancelled"
+    const val LEDGER_DELETED = "ledger.deleted"
     const val MEMBER_ADDED = "member.added"
+    /** Guests are gone; these two stay so an old queued one still gets a label. */
     const val MEMBER_RENAMED = "member.renamed"
     const val MEMBER_LINKED = "member.linked"
     const val MEMBER_LEFT = "member.left"
     const val MEMBER_REJOINED = "member.rejoined"
     const val CATEGORY_ADDED = "category.added"
+    const val CATEGORY_UPDATED = "category.updated"
+    const val CATEGORY_REMOVED = "category.removed"
     const val ENTRY_CREATED = "entry.created"
     const val ENTRY_REVISED = "entry.revised"
     const val ENTRY_VOIDED = "entry.voided"
@@ -34,7 +42,7 @@ object Events {
     private fun member(m: NewMember) = buildJsonObject {
         put("id", m.id)
         put("name", m.name)
-        if (m.user == null) put("user", JsonNull) else put("user", m.user)
+        put("user", m.user)
     }
 
     fun ledgerCreated(kind: String, name: String, currency: String, members: List<NewMember>) = buildJsonObject {
@@ -50,23 +58,17 @@ object Events {
 
     fun memberAdded(m: NewMember) = member(m)
 
-    fun memberRenamed(id: String, name: String) = buildJsonObject {
-        put("id", id)
-        put("name", name)
-    }
-
-    fun memberLinked(id: String, user: String) = buildJsonObject {
-        put("id", id)
-        put("user", user)
-    }
-
+    /** `category.added` and `category.updated`. */
     fun categoryAdded(id: String, name: String, emoji: String) = buildJsonObject {
         put("id", id)
         put("name", name)
         put("emoji", emoji)
     }
 
-    /** `member.left`, `member.rejoined`, `entry.voided`, `entry.restored`, `rule.stopped`. */
+    /**
+     * `member.left`, `member.rejoined`, `entry.voided`, `entry.restored`, `rule.stopped`,
+     * `category.removed`, and the request to delete a ledger and its answers (the request's ID).
+     */
     fun id(id: String) = buildJsonObject { put("id", id) }
 
     fun entry(id: String, entry: Entry) = buildJsonObject {

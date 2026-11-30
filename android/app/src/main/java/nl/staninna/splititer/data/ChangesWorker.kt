@@ -95,6 +95,9 @@ class ChangesWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 Events.LEDGER_UPDATED -> context.getString(R.string.change_ledger_renamed, who)
                 Events.LEDGER_ARCHIVED -> context.getString(R.string.change_ledger_archived, who)
                 Events.LEDGER_UNARCHIVED -> context.getString(R.string.change_ledger_unarchived, who)
+                Events.LEDGER_DELETE_REQUESTED -> context.getString(R.string.change_delete_requested, who)
+                Events.LEDGER_DELETE_DECLINED -> context.getString(R.string.change_delete_declined, who)
+                Events.LEDGER_DELETE_CANCELLED -> context.getString(R.string.change_delete_cancelled, who)
                 else -> context.getString(R.string.change_other, who)
             }
             return if (amount != null) "$text ($amount)" else text

@@ -55,7 +55,9 @@ class ModelsTest {
                                      "category": "bills", "note": null, "photo": null},
                         "stopped": false, "next": "2026-12-01"}],
              "due": [{"rule": "r1", "occurrence": "2026-12-01", "title": "Rent", "amount": 120000, "currency": "EUR"}],
-             "categories": [{"id": "groceries", "name": "Groceries", "emoji": "🛒", "builtin": true}],
+             "categories": [{"id": "groceries", "name": "Groceries", "emoji": "🛒", "builtin": true, "removed": false},
+                            {"id": "k1", "name": "Taxi", "emoji": "🚕", "builtin": false, "removed": true}],
+             "delete_request": {"id": "q1", "by": "m2", "at": "2026-11-28T20:00:00.000Z", "agreed": ["m2"], "waiting": ["m1"]},
              "activity": [{"seq": 42, "at": "2026-11-28T19:00:00.000Z", "author": "Anna", "type": "entry.revised", "text": "Anna changed Dinner"}]}
         """
         val state = ApiJson.decodeFromString(LedgerState.serializer(), json)
@@ -72,7 +74,18 @@ class ModelsTest {
         assertEquals("2026-12-01", rule.next)
         assertEquals("EUR", state.due.single().currency)
         assertEquals("🛒", state.category("groceries")?.emoji)
+        assertFalse(state.category("groceries")!!.removed)
+        // A removed category stays, so entries that have it keep its name.
+        assertTrue(state.category("k1")!!.removed)
+        assertEquals(DeleteRequest("q1", "m2", "2026-11-28T20:00:00.000Z", listOf("m2"), listOf("m1")), state.deleteRequest)
         assertEquals("Anna changed Dinner", state.activity.single().text)
+    }
+
+    @Test
+    fun aLedgerWithoutARequestOrOlderServerReadsNone() {
+        val state = ApiJson.decodeFromString(LedgerState.serializer(), """{"id": "l1", "categories": [{"id": "x", "name": "X", "emoji": "x"}]}""")
+        assertNull(state.deleteRequest)
+        assertFalse(state.categories.single().removed)
     }
 
     @Test
@@ -161,9 +174,22 @@ class ModelsTest {
     }
 
     @Test
+    fun theNewEventsCarryWhatTheServerAsks() {
+        assertEquals("""{"id":"k1","name":"Cabs","emoji":"🚖"}""", Events.categoryAdded("k1", "Cabs", "🚖").toString())
+        assertEquals("""{"id":"q1"}""", Events.id("q1").toString())
+        assertEquals("category.updated", Events.CATEGORY_UPDATED)
+        assertEquals("category.removed", Events.CATEGORY_REMOVED)
+        assertEquals(
+            listOf("ledger.delete_requested", "ledger.delete_confirmed", "ledger.delete_declined", "ledger.delete_cancelled"),
+            listOf(Events.LEDGER_DELETE_REQUESTED, Events.LEDGER_DELETE_CONFIRMED, Events.LEDGER_DELETE_DECLINED, Events.LEDGER_DELETE_CANCELLED),
+        )
+    }
+
+    @Test
     fun aDirectLedgerHasNoName() {
-        val data = Events.ledgerCreated("direct", "ignored", "EUR", listOf(NewMember("a", "Stan", "u1"), NewMember("b", "Bob", null)))
+        val data = Events.ledgerCreated("direct", "ignored", "EUR", listOf(NewMember("a", "Stan", "u1"), NewMember("b", "Bob", "u2")))
         assertEquals("", data["name"]!!.jsonPrimitive.content)
-        assertEquals(JsonNull, data["members"]!!.jsonArray[1].jsonObject["user"])
+        // Every member is an account.
+        assertEquals("u2", data["members"]!!.jsonArray[1].jsonObject["user"]!!.jsonPrimitive.content)
     }
 }

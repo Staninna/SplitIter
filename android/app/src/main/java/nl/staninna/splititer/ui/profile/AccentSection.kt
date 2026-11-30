@@ -79,8 +79,9 @@ private val PRESET_LABELS = listOf(
 private fun colorOf(hex: String) = Color(argbOf(hex) ?: 0xFF1E7A5F.toInt())
 
 /**
- * The account's colour, the same on the website and every device: the nine presets from the
- * website, any colour, or (Android 12 and newer) this phone's wallpaper colours. Needs the server.
+ * The account's colour, the same on the website and every device: phone colours (the wallpaper
+ * colours a phone sent), the nine presets from the website, or any colour. Switching away keeps the
+ * phone colours, so either side can switch back. Needs the server.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -89,10 +90,11 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val colour by container.colour.collectAsStateWithLifecycle(null)
     val system = colour?.system == true
-    val here = colour?.fromThisPhone == true
     val current = colour?.accent.takeIf { !system }
     val shown = current ?: DEFAULT_ACCENT
-    val canSystem = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // Android 12 and newer reads its own wallpaper; older phones can switch to another phone's.
+    val canWallpaper = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val phone = colour?.phone
     var custom by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
@@ -104,18 +106,23 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
         }
     }
 
-    // A preset or any colour replaces system colours too.
+    // A preset or any colour shows instead of phone colours; those stay stored.
     fun pick(hex: String?) {
         val accent = hex?.takeIf { it != DEFAULT_ACCENT }
         if (!system && accent == current) return
         save { container.setAccent(accent) }
     }
 
-    // This phone becomes the source, also when another phone was.
-    fun useWallpaper() {
-        if (here) return
-        val colours = wallpaperColours(context) ?: return
-        save { container.useSystemColours(colours) }
+    // On Android 12 and newer this phone's wallpaper, which makes it the source, also when another
+    // phone was; below that, the phone colours another phone sent.
+    fun usePhoneColours() {
+        if (canWallpaper) {
+            if (colour?.fromThisPhone == true) return
+            val colours = wallpaperColours(context) ?: return
+            save { container.useSystemColours(colours) }
+        } else if (!system && phone != null) {
+            save { container.selectSystemColours() }
+        }
     }
 
     SectionHeader(stringResource(R.string.colour))
@@ -135,19 +142,25 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (canSystem) {
-                    val wallpaper = remember(context) { dynamicLightColorScheme(context).primary }
-                    Swatch(
-                        color = wallpaper,
-                        label = stringResource(R.string.colour_system),
-                        selected = here,
-                        enabled = !saving,
-                        tag = "accent_system",
-                        icon = if (here) null else Icons.Outlined.Wallpaper,
-                        iconTint = Color.White,
-                        onClick = ::useWallpaper,
-                    )
-                }
+                // Phone colours: on their stored primary, or this phone's own before it sent any.
+                // Grey and off until a phone sent some, below Android 12.
+                val wallpaper = remember(context) { if (canWallpaper) dynamicLightColorScheme(context).primary else null }
+                val phoneColour = argbOf(phone?.primary)?.let { Color(it) } ?: wallpaper
+                val available = phoneColour != null
+                Swatch(
+                    color = phoneColour ?: MaterialTheme.colorScheme.surfaceContainerHighest,
+                    label = stringResource(R.string.colour_phone),
+                    selected = system,
+                    enabled = !saving && available,
+                    tag = "accent_system",
+                    icon = Icons.Outlined.Wallpaper,
+                    iconTint = when {
+                        phoneColour == null -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        phoneColour.luminance() > 0.5f -> Color.Black
+                        else -> Color.White
+                    },
+                    onClick = ::usePhoneColours,
+                )
                 ACCENT_PRESETS.forEachIndexed { i, hex ->
                     Swatch(
                         color = colorOf(hex),
@@ -169,16 +182,13 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
                     onClick = { custom = true },
                 )
             }
-            if (system) {
-                // Another phone's wallpaper shows here as it came; below Android 12 too.
-                Text(
-                    if (here) stringResource(R.string.colour_system_help)
-                    else stringResource(R.string.colour_system_from, colour?.device?.name ?: "?"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("accent_system_note"),
-                )
-            }
+            // Always says where phone colours come from, or how to get some.
+            Text(
+                if (phone != null) stringResource(R.string.colour_phone_from, phone.name) else stringResource(R.string.colour_phone_none),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("accent_system_note"),
+            )
             if (current != null || system) {
                 OutlinedButton(
                     onClick = { pick(null) },

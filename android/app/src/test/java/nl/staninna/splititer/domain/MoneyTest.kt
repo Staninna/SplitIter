@@ -68,20 +68,28 @@ class MoneyTest {
     }
 
     @Test
-    fun formatsWithTheLocale() {
+    fun formatsWithTheLocaleAndAlwaysASpaceAfterTheCurrency() {
         val nl = Locale.forLanguageTag("nl-NL")
         val en = Locale.forLanguageTag("en-IE")
-        assertEquals("€ 12,50", Money.format(1250, "EUR", nl).replace(' ', ' '))
-        assertEquals("€12.50", Money.format(1250, "EUR", en))
-        assertEquals("€ 1.234,56", Money.format(123456, "EUR", nl).replace(' ', ' '))
-        assertEquals("¥1,234", Money.format(1234, "JPY", Locale.forLanguageTag("en-US")).replace("JP¥", "¥"))
-        assertEquals("€0.05", Money.format(5, "EUR", en))
+        assertEquals("€\u00a012,50", Money.format(1250, "EUR", nl))
+        assertEquals("€\u00a012.50", Money.format(1250, "EUR", en))
+        assertEquals("€\u00a01.234,56", Money.format(123456, "EUR", nl))
+        assertEquals("CHF\u00a096.00", Money.format(9600, "CHF", en))
+        assertEquals("¥\u00a01,234", Money.format(1234, "JPY", Locale.forLanguageTag("en-US")).replace("JP¥", "¥"))
+        assertEquals("€\u00a00.05", Money.format(5, "EUR", en))
     }
 
     @Test
     fun negativeAmountsKeepTheirSign() {
         val en = Locale.forLanguageTag("en-IE")
-        assertEquals("-€3.00", Money.format(-300, "EUR", en))
+        assertEquals("-€\u00a03.00", Money.format(-300, "EUR", en))
+        assertEquals("€\u00a0-3,00", Money.format(-300, "EUR", Locale.forLanguageTag("nl-NL")).replace('\u2212', '-'))
+    }
+
+    @Test
+    fun spacingLeavesASpaceThatIsThere() {
+        assertEquals("CHF 96.00", Money.spaced("CHF 96.00", "CHF"))
+        assertEquals("12,50\u00a0€", Money.spaced("12,50€", "€"))
     }
 
     @Test

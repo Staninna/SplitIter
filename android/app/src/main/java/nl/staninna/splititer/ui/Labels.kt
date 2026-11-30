@@ -34,12 +34,18 @@ fun queuedLabel(type: String): Int = when (type) {
     Events.LEDGER_UPDATED -> R.string.queued_ledger_updated
     Events.LEDGER_ARCHIVED -> R.string.queued_ledger_archived
     Events.LEDGER_UNARCHIVED -> R.string.queued_ledger_unarchived
+    Events.LEDGER_DELETE_REQUESTED -> R.string.queued_delete_requested
+    Events.LEDGER_DELETE_CONFIRMED -> R.string.queued_delete_confirmed
+    Events.LEDGER_DELETE_DECLINED -> R.string.queued_delete_declined
+    Events.LEDGER_DELETE_CANCELLED -> R.string.queued_delete_cancelled
     Events.MEMBER_ADDED -> R.string.queued_member_added
     Events.MEMBER_RENAMED -> R.string.queued_member_renamed
     Events.MEMBER_LINKED -> R.string.queued_member_linked
     Events.MEMBER_LEFT -> R.string.queued_member_left
     Events.MEMBER_REJOINED -> R.string.queued_member_rejoined
     Events.CATEGORY_ADDED -> R.string.queued_category_added
+    Events.CATEGORY_UPDATED -> R.string.queued_category_updated
+    Events.CATEGORY_REMOVED -> R.string.queued_category_removed
     Events.ENTRY_CREATED -> R.string.queued_entry_created
     Events.ENTRY_REVISED -> R.string.queued_entry_revised
     Events.ENTRY_VOIDED -> R.string.queued_entry_voided

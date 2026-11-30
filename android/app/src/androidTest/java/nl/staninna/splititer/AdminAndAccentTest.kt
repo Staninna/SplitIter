@@ -79,8 +79,30 @@ class AdminAndAccentTest {
     )
     private val groups = mutableListOf<FakeGroup>()
 
-    /** The account colour as the server would answer it, for Stan. */
-    @Volatile private var colour: String = """{"mode": "default", "accent": null, "light": null, "dark": null, "device": null}"""
+    /**
+     * Stan's colour as the server keeps it: a seed, phone colours (light and dark role maps, from
+     * this phone), and which of the two shows.
+     */
+    @Volatile private var seed: String? = null
+    @Volatile private var phone: Pair<String, String>? = null
+    @Volatile private var showPhone = false
+
+    /** The colour as the server would answer it, for Stan. */
+    private fun colour(): String {
+        val phoneJson = phone?.let {
+            val primary = ApiJson.parseToJsonElement(it.first).jsonObject["primary"]!!.jsonPrimitive.content
+            """{"id": "d1", "name": "Pixel test", "current": true, "primary": "$primary"}"""
+        } ?: "null"
+        val keep = """"seed": ${str(seed)}, "phone": $phoneJson"""
+        val p = phone
+        if (showPhone && p != null) {
+            return """{"mode": "system", "accent": null, "light": ${p.first}, "dark": ${p.second},
+                "device": {"id": "d1", "name": "Pixel test", "current": true}, $keep}"""
+        }
+        val s = seed ?: return """{"mode": "default", "accent": null, "light": null, "dark": null, "device": null, $keep}"""
+        val pal = ApiJson.parseToJsonElement(FAKE_PALETTES.getValue(s)).jsonObject
+        return """{"mode": "seed", "accent": "$s", "light": ${pal["light"]}, "dark": ${pal["dark"]}, "device": null, $keep}"""
+    }
 
     private fun json(body: String, code: Int = 200) =
         MockResponse.Builder().code(code).addHeader("content-type", "application/json").body(body).build()
@@ -116,12 +138,6 @@ class AdminAndAccentTest {
         !u.disabled && u.id != me.id && (me.admin || groups.any { me.id in it.users && u.id in it.users })
     }
 
-    private fun seedColour(accent: String?): String {
-        if (accent == null) return """{"mode": "default", "accent": null, "light": null, "dark": null, "device": null}"""
-        val p = ApiJson.parseToJsonElement(FAKE_PALETTES.getValue(accent)).jsonObject
-        return """{"mode": "seed", "accent": "$accent", "light": ${p["light"]}, "dark": ${p["dark"]}, "device": null}"""
-    }
-
     private inner class FakeServer : Dispatcher() {
         override fun dispatch(request: RecordedRequest): MockResponse = synchronized(users) {
             val path = request.url.encodedPath
@@ -138,17 +154,31 @@ class AdminAndAccentTest {
                 }
                 path == "/api/me" -> json(meJson(me))
                 path == "/api/me/devices" -> json("[${device("d1", "u1", current = true)}]")
+                // Like the server: `select: false` only stores them, and shows them only when the
+                // account has no colour of its own yet.
                 path == "/api/me/accent/system" && request.method == "PUT" -> {
                     val b = ApiJson.parseToJsonElement(body).jsonObject
-                    colour = """{"mode": "system", "accent": null, "light": ${b["light"]}, "dark": ${b["dark"]},
-                        "device": {"id": "d1", "name": "Pixel test", "current": true}}"""
-                    json(colour)
+                    val select = b["select"]?.jsonPrimitive?.booleanOrNull != false
+                    if (select || (seed == null && phone == null)) showPhone = true
+                    phone = b["light"].toString() to b["dark"].toString()
+                    json(colour())
                 }
                 path == "/api/me/accent" && request.method == "PUT" -> {
-                    colour = seedColour(ApiJson.parseToJsonElement(body).jsonObject["accent"]?.jsonPrimitive?.contentOrNull)
-                    json(colour)
+                    val b = ApiJson.parseToJsonElement(body).jsonObject
+                    if (b["mode"]?.jsonPrimitive?.contentOrNull == "system") {
+                        if (phone == null) {
+                            json("""{"error": "no_phone_colours", "message": "No phone has sent its colours yet."}""", 409)
+                        } else {
+                            showPhone = true
+                            json(colour())
+                        }
+                    } else {
+                        seed = b["accent"]?.jsonPrimitive?.contentOrNull
+                        showPhone = false
+                        json(colour())
+                    }
                 }
-                path == "/api/me/accent" -> json(colour)
+                path == "/api/me/accent" -> json(colour())
                 path == "/api/users" -> json("[" + pickable(me).joinToString { """{"id": "${it.id}", "name": "${it.name}"}""" } + "]")
                 path == "/api/people" || path == "/api/people/totals" || path == "/api/ledgers" -> json("[]")
                 path == "/api/changes" -> json("""{"seq": 0, "items": []}""")
@@ -468,17 +498,14 @@ class AdminAndAccentTest {
     }
 
     @Test
-    fun systemColoursSendEveryRoleAndAPresetTurnsThemOff() {
+    fun phoneColoursGoUpQuietlyAndEitherSideSwitchesAwayAndBack() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         pair()
-        tap("profile")
-        compose.onNodeWithTag("accent_system").performScrollTo()
-        pause(1_500)
-
-        // On: this phone's wallpaper schemes go to the server, every role, light and dark.
-        tap("accent_system")
+        // Right after pairing the phone sends its wallpaper schemes, every role, light and dark,
+        // without asking to use them; an account without a colour of its own takes them.
         waitForCall("PUT /api/me/accent/system ")
         val upload = ApiJson.parseToJsonElement(calls.first { it.startsWith("PUT /api/me/accent/system ") }.substringAfter("system ")).jsonObject
+        assertEquals("false", upload["select"]!!.jsonPrimitive.content)
         for (scheme in listOf("light", "dark")) {
             val roles = upload[scheme]!!.jsonObject
             assertEquals(scheme, 36, roles.size)
@@ -487,21 +514,40 @@ class AdminAndAccentTest {
         // The palette as uploaded, for the website screenshot.
         Log.i("SplitIterPalette", upload.toString())
         compose.waitUntil(10_000) { runBlocking { container.colour.first()?.fromThisPhone == true } }
+        tap("profile")
         compose.waitUntilExactlyOneExists(hasTestTag("accent_system_note"), 5_000)
         compose.onNodeWithTag("accent_system_note").performScrollTo()
-        pause(3_000)
+        compose.waitUntilExactlyOneExists(hasText("Phone colours from the wallpaper of Pixel test."), 5_000)
+        pause(2_000)
 
         // Coming back with the same wallpaper sends nothing new.
-        val before = calls.count { it.startsWith("PUT /api/me/accent/system") }
+        val sent = { calls.count { it.startsWith("PUT /api/me/accent/system") } }
+        val before = sent()
         runBlocking { container.keepSystemColours { nl.staninna.splititer.ui.theme.wallpaperColours(compose.activity) } }
-        assertEquals(before, calls.count { it.startsWith("PUT /api/me/accent/system") })
+        assertEquals(before, sent())
 
-        // A preset replaces system colours for the account.
-        compose.onNodeWithTag("accent_1e88e5").performScrollTo()
+        // A preset shows instead; the phone colours stay, named under the swatches.
         tap("accent_1e88e5")
         waitForCall("PUT /api/me/accent {\"accent\":\"1e88e5\"}")
-        compose.waitUntil(10_000) { runBlocking { container.colour.first()?.mode == "seed" } }
+        compose.waitUntil(10_000) { runBlocking { container.colour.first()?.let { it.mode == "seed" && it.phone != null } == true } }
+        compose.waitUntilExactlyOneExists(hasText("Phone colours from the wallpaper of Pixel test."), 5_000)
         pause(2_000)
+        // The website can switch back too; the app follows on its next look.
+        showPhone = true
+        runBlocking { container.refreshColour() }
+        compose.waitUntil(10_000) { runBlocking { container.colour.first()?.system == true } }
+        seed = "1e88e5"
+        showPhone = false
+        runBlocking { container.refreshColour() }
+        compose.waitUntil(10_000) { runBlocking { container.colour.first()?.mode == "seed" } }
+
+        // Back to them from the app: this phone's colours, sent to be used.
+        tap("accent_system")
+        compose.waitUntil(15_000) { calls.any { it.startsWith("PUT /api/me/accent/system ") && it.contains("\"select\":true") } }
+        compose.waitUntil(10_000) { runBlocking { container.colour.first()?.fromThisPhone == true } }
+        pause(2_000)
+        runBlocking { container.keepSystemColours { nl.staninna.splititer.ui.theme.wallpaperColours(compose.activity) } }
+        assertEquals(before + 1, sent())
     }
 
     @Test

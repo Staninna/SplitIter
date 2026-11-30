@@ -16,8 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
@@ -25,18 +23,14 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.StopCircle
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,8 +45,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,7 +70,6 @@ import nl.staninna.splititer.ui.components.SegmentedRow
 import nl.staninna.splititer.ui.components.ShapedAvatar
 import nl.staninna.splititer.ui.components.Sheet
 import nl.staninna.splititer.ui.components.TagPill
-import nl.staninna.splititer.ui.components.TextInputDialog
 import nl.staninna.splititer.ui.components.Tone
 import nl.staninna.splititer.ui.components.formatDate
 import java.util.UUID
@@ -206,8 +197,6 @@ private fun RuleRow(state: LedgerState, rule: Rule, index: Int, count: Int, read
 
 private sealed interface MemberDialog {
     data object Add : MemberDialog
-    data class Rename(val member: Member) : MemberDialog
-    data class Link(val member: Member) : MemberDialog
     data class Leave(val member: Member) : MemberDialog
 }
 
@@ -257,30 +246,8 @@ fun MembersTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
     val nobody = users != null && users.orEmpty().isEmpty()
     when (val d = dialog) {
         null -> Unit
-        MemberDialog.Add -> AddMemberSheet(free, nobody, onDismiss = { dialog = null }) { user, guestName ->
-            val m = NewMember(UUID.randomUUID().toString(), user?.name ?: guestName.orEmpty(), user?.id)
-            actions.post(Events.MEMBER_ADDED, Events.memberAdded(m))
-            dialog = null
-        }
-        is MemberDialog.Rename -> TextInputDialog(
-            title = stringResource(R.string.rename_guest),
-            label = stringResource(R.string.guest_name),
-            initial = d.member.name,
-            keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            onDismiss = { dialog = null },
-            onConfirm = {
-                actions.post(Events.MEMBER_RENAMED, Events.memberRenamed(d.member.id, it))
-                dialog = null
-            },
-        )
-        is MemberDialog.Link -> PickUserSheet(
-            title = stringResource(R.string.link_title, d.member.name),
-            text = stringResource(R.string.link_text),
-            users = free,
-            nobody = nobody,
-            onDismiss = { dialog = null },
-        ) {
-            actions.post(Events.MEMBER_LINKED, Events.memberLinked(d.member.id, it.id))
+        MemberDialog.Add -> AddMemberSheet(free, nobody, everyoneIn = users != null && free.isEmpty(), onDismiss = { dialog = null }) { user ->
+            actions.post(Events.MEMBER_ADDED, Events.memberAdded(NewMember(UUID.randomUUID().toString(), user.name, user.id)))
             dialog = null
         }
         is MemberDialog.Leave -> ConfirmDialog(
@@ -309,8 +276,6 @@ private fun MemberRow(
 ) {
     val c = MaterialTheme.colorScheme
     val isMe = m.id == state.me
-    val canRename = m.guest && !m.left
-    val canLink = m.guest && !m.left
     // As on the website, any member of a group can be taken out once their balance is zero.
     val canLeave = isGroup && !m.left
     val canRejoin = m.left
@@ -333,11 +298,9 @@ private fun MemberRow(
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (m.balance != 0L) MoneyPill(signedMoney(m.balance, state.currency), m.balance, small = true)
-                if (!readOnly && (canRename || canLink || canLeave || canRejoin)) {
+                if (!readOnly && (canLeave || canRejoin)) {
                     OverflowMenu(
                         buildList {
-                            if (canRename) add(MenuAction(stringResource(R.string.rename), Icons.Outlined.Edit, { onDialog(MemberDialog.Rename(m)) }))
-                            if (canLink) add(MenuAction(stringResource(R.string.link_account), Icons.Outlined.Link, { onDialog(MemberDialog.Link(m)) }))
                             if (canLeave) {
                                 add(
                                     MenuAction(
@@ -386,75 +349,26 @@ private fun PersonButton(user: UserRef, onClick: () -> Unit, modifier: Modifier 
     }
 }
 
-/** Add someone with an account with one tap, or type a guest's name. */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
+/** Add someone with an account with one tap. Guests are gone: every member has an account. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddMemberSheet(users: List<UserRef>, nobody: Boolean, onDismiss: () -> Unit, onAdd: (UserRef?, String?) -> Unit) {
-    var guest by remember { mutableStateOf("") }
+private fun AddMemberSheet(users: List<UserRef>, nobody: Boolean, everyoneIn: Boolean, onDismiss: () -> Unit, onAdd: (UserRef) -> Unit) {
     Sheet(stringResource(R.string.add_member), onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (nobody) NobodyToPick()
+            if (nobody) {
+                NobodyToPick()
+            } else if (everyoneIn) {
+                Text(
+                    stringResource(R.string.add_member_none),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("add_member_none"),
+                )
+            }
             if (users.isNotEmpty()) {
-                Text(stringResource(R.string.add_user), style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    users.forEach { u -> PersonButton(u, onClick = { onAdd(u, null) }, Modifier.testTag("add_user_${u.id}")) }
+                    users.forEach { u -> PersonButton(u, onClick = { onAdd(u) }, Modifier.testTag("add_user_${u.id}")) }
                 }
-            }
-            Text(
-                stringResource(R.string.or_add_guest),
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            OutlinedTextField(
-                value = guest,
-                onValueChange = { guest = it.take(60) },
-                label = { Text(stringResource(R.string.guest_name)) },
-                singleLine = true,
-                shape = MaterialTheme.shapes.large,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (guest.isNotBlank()) onAdd(null, guest.trim()) }),
-                modifier = Modifier.fillMaxWidth().testTag("add_member_guest"),
-            )
-            Button(
-                onClick = { onAdd(null, guest.trim()) },
-                enabled = guest.isNotBlank(),
-                shapes = ButtonDefaults.shapes(),
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("add_member_guest_ok"),
-            ) {
-                Icon(Icons.Outlined.PersonAdd, null, Modifier.padding(end = 8.dp))
-                Text(stringResource(R.string.add_guest))
-            }
-        }
-    }
-}
-
-/** A list of accounts to link a guest to, one tap each. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun PickUserSheet(title: String, text: String, users: List<UserRef>, nobody: Boolean, onDismiss: () -> Unit, onPick: (UserRef) -> Unit) {
-    Sheet(title, onDismiss) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp),
-        )
-        if (nobody) {
-            NobodyToPick(Modifier.padding(horizontal = 24.dp))
-        } else if (users.isEmpty()) {
-            Text(stringResource(R.string.no_users), Modifier.padding(horizontal = 24.dp))
-        }
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            users.forEachIndexed { i, u ->
-                SegmentedRow(
-                    index = i,
-                    count = users.size,
-                    onClick = { onPick(u) },
-                    leading = { ShapedAvatar(u.name, size = 40.dp) },
-                    trailing = { Icon(Icons.Outlined.Link, null) },
-                    modifier = Modifier.testTag("pick_user_${u.id}"),
-                ) { Text(u.name, style = MaterialTheme.typography.titleMedium) }
             }
         }
     }

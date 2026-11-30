@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
@@ -55,6 +56,7 @@ import nl.staninna.splititer.data.UserRef
 import nl.staninna.splititer.domain.BUILTIN_CATEGORIES
 import nl.staninna.splititer.domain.Invite
 import nl.staninna.splititer.ui.builtinCategoryName
+import nl.staninna.splititer.ui.theme.wallpaperColours
 import okhttp3.OkHttpClient
 import java.util.Locale
 import java.util.UUID
@@ -239,31 +241,57 @@ class AppContainer(val context: Context) {
     /** Saves [accent] (six hex digits, null for the default) for the account, then themes the app with it. */
     suspend fun setAccent(accent: String?): Result<Unit> = online { keep(it.setAccent(accent)) }
 
-    /** Turns system colours on for the account: this phone's wallpaper schemes, every role. */
-    suspend fun useSystemColours(colours: SystemColours): Result<Unit> = online { keep(it.setSystemColours(colours)) }
+    /** Shows this phone's wallpaper colours for the account, every role; this phone becomes their source. */
+    suspend fun useSystemColours(colours: SystemColours): Result<Unit> = online {
+        keep(it.setSystemColours(colours, select = true))
+        settings.setPhoneColoursSent(fingerprint(colours))
+    }
+
+    /** Shows the phone colours the account keeps, sent by any phone, without a wallpaper at hand. */
+    suspend fun selectSystemColours(): Result<Unit> = online { keep(it.selectSystemColours()) }
+
+    private fun fingerprint(colours: SystemColours) = ApiJson.encodeToString(SystemColours.serializer(), colours).hashCode().toString()
 
     /**
-     * While this phone is the source of the account's system colours, sends them again when its
-     * wallpaper colours differ from what the server has. Also does the upload 0.2's local switch
-     * promised, once. [wallpaper] reads the schemes, or null below Android 12.
+     * Sends this phone's wallpaper colours whenever they change, whatever colour shows: when they
+     * differ from what this phone sent last, or the account has none. Sending them doesn't switch
+     * the account to them (the server does that only for an account without a colour of its own).
+     * 0.2's local "system colours" switch, when it was on, sends them to use them, once.
+     * [wallpaper] reads the schemes, or null below Android 12.
      */
     suspend fun keepSystemColours(wallpaper: () -> SystemColours?) {
         if (session() == null) return
         val legacy = settings.legacySystemColors()
-        refreshColour()
-        val current = colour.first()
-        if (!legacy && current?.fromThisPhone != true) return
         val now = wallpaper()
         if (now == null) {
-            settings.clearLegacySystemColors()
+            if (legacy) settings.clearLegacySystemColors()
+            refreshColour()
             return
         }
-        val sent = current?.takeIf { it.fromThisPhone }
-        val same = sent != null && sent.light?.filterKeys { it in now.light } == now.light && sent.dark?.filterKeys { it in now.dark } == now.dark
-        if (same || useSystemColours(now).isSuccess) settings.clearLegacySystemColors()
+        if (legacy) {
+            if (useSystemColours(now).isSuccess) settings.clearLegacySystemColors()
+            return
+        }
+        if (refreshColour().isFailure) return
+        val print = fingerprint(now)
+        if (print == settings.phoneColoursSent() && colour.first()?.phone != null) return
+        online { keep(it.setSystemColours(now, select = false)) }.onSuccess { settings.setPhoneColoursSent(print) }
     }
 
-    suspend fun refreshLedger(id: String): Result<Unit> = online { store("ledger:$id", it.ledgerRaw(id)) }
+    /**
+     * Reads the ledger from the server. A 404 for a ledger the server had means it is gone for this
+     * account, deleted by everyone or left: its cached state goes, and home is read again. One made
+     * offline that is still in the queue stays.
+     */
+    suspend fun refreshLedger(id: String): Result<Unit> = online { store("ledger:$id", it.ledgerRaw(id)) }.onFailure { e ->
+        if (e is HttpError && e.status == 404 && db.queue().observeAll().first().none { it.ledgerId == id && it.type == Events.LEDGER_CREATED }) {
+            db.cache().remove("ledger:$id")
+            refreshHome()
+        }
+    }
+
+    /** Renames one of this account's devices. */
+    suspend fun renameDevice(id: String, name: String): Result<Unit> = online { it.renameDevice(id, name) }
 
     suspend fun refreshEntryHistory(ledgerId: String, entryId: String): Result<Unit> =
         online { store("entry:$ledgerId:$entryId", it.entryHistoryRaw(ledgerId, entryId)) }
@@ -328,6 +356,8 @@ class AppContainer(val context: Context) {
         _signedOutNotice.value = false
         SyncWorker.start(context)
         ChangesWorker.schedule(context)
+        // A new account takes this phone's wallpaper colours when it has none of its own yet.
+        scope.launch { keepSystemColours { wallpaperColours(context) } }
     }
 
     /** Forgets the pairing and everything cached for it. */

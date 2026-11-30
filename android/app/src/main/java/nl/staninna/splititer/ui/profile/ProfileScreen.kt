@@ -119,6 +119,7 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
     val me by container.me.collectAsStateWithLifecycle(null)
     var devices by remember { mutableStateOf<List<Device>?>(null) }
     var revoking by remember { mutableStateOf<Device?>(null) }
+    var renaming by remember { mutableStateOf<Device?>(null) }
     var inviteUrl by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Editing?>(null) }
     var ibanError by remember { mutableStateOf<String?>(null) }
@@ -248,9 +249,12 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
             val list = devices.orEmpty()
             list.forEachIndexed { i, d ->
                 val c = MaterialTheme.colorScheme
+                // A tap on the row names the device; the button signs it out.
                 SegmentedRow(
                     index = i,
                     count = list.size,
+                    onClick = { renaming = d },
+                    modifier = Modifier.testTag("device_${d.id}"),
                     leading = {
                         IconBadge(
                             Icons.Outlined.Smartphone,
@@ -263,7 +267,7 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
                             onClick = { revoking = d },
                             shapes = ButtonDefaults.shapes(),
                             colors = ButtonDefaults.textButtonColors(contentColor = c.error),
-                            modifier = Modifier.testTag("device_${d.id}"),
+                            modifier = Modifier.testTag("device_revoke_${d.id}"),
                         ) { Text(stringResource(if (d.current) R.string.sign_out else R.string.revoke)) }
                     },
                 ) {
@@ -358,6 +362,22 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
             say(resources.getString(R.string.password_saved))
         })
         null -> Unit
+    }
+
+    renaming?.let { d ->
+        TextInputDialog(
+            title = stringResource(R.string.device_rename),
+            label = stringResource(R.string.device_name),
+            initial = d.name,
+            icon = Icons.Outlined.Smartphone,
+            maxLength = 80,
+            keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            onDismiss = { renaming = null },
+            onConfirm = { name ->
+                renaming = null
+                scope.launch { container.renameDevice(d.id, name).onSuccess { loadDevices() }.onFailure { say(it.userMessage(context)) } }
+            },
+        )
     }
 
     revoking?.let { d ->

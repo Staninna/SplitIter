@@ -165,6 +165,7 @@ private fun StatusPill(u: AdminUser) {
 private fun Throwable.adminMessage(context: android.content.Context): String = when {
     this is HttpError && code == "alias_taken" -> context.getString(R.string.alias_taken)
     this is HttpError && code == "invalid_alias" -> context.getString(R.string.alias_invalid)
+    this is HttpError && code == "name_required" -> context.getString(R.string.admin_signin_keep)
     this is HttpError && code == "exists" -> context.getString(R.string.admin_email_taken)
     this is HttpError && status == 422 && message?.contains("email", ignoreCase = true) == true -> context.getString(R.string.admin_email_invalid)
     else -> userMessage(context)

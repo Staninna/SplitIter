@@ -21,14 +21,36 @@ object Money {
         runCatching { Currency.getInstance(currency.uppercase(Locale.ROOT)).defaultFractionDigits }
             .getOrNull()?.takeIf { it >= 0 } ?: 2
 
-    /** "€ 12,50" in Dutch, "€12.50" in English. Negative amounts keep their sign. */
+    /**
+     * "€ 12,50" in Dutch, "€ 12.50" and "CHF 96.00" in English: always a no-break space between
+     * the currency and the number, as the website writes amounts. Negative amounts keep their sign
+     * ("-€ 3.00").
+     */
     fun format(minor: Long, currency: String, locale: Locale = Locale.getDefault()): String {
         val d = digits(currency)
         val nf = NumberFormat.getCurrencyInstance(locale)
         runCatching { nf.currency = Currency.getInstance(currency.uppercase(Locale.ROOT)) }
         nf.minimumFractionDigits = d
         nf.maximumFractionDigits = d
-        return nf.format(BigDecimal.valueOf(minor, d))
+        val text = nf.format(BigDecimal.valueOf(minor, d))
+        val symbol = (nf as? DecimalFormat)?.decimalFormatSymbols?.currencySymbol ?: return text
+        return spaced(text, symbol)
+    }
+
+    private fun Char.isSpace() = isWhitespace() || this == '\u00a0' || this == '\u202f'
+
+    /** Puts a no-break space where [symbol] touches a digit or the minus sign after it, or a digit before it. */
+    internal fun spaced(text: String, symbol: String): String {
+        val at = text.indexOf(symbol)
+        if (at < 0 || symbol.isEmpty()) return text
+        val end = at + symbol.length
+        val after = text.getOrNull(end)
+        if (after != null && !after.isSpace() && (after.isDigit() || after == '-' || after == '\u2212')) {
+            return text.substring(0, end) + '\u00a0' + text.substring(end)
+        }
+        val before = text.getOrNull(at - 1)
+        if (before != null && before.isDigit()) return text.substring(0, at) + '\u00a0' + text.substring(at)
+        return text
     }
 
     /** The amount as the user would type it: "12,50" in Dutch, "12.50" in English, no grouping. */

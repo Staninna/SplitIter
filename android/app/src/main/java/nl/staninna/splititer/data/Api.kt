@@ -112,6 +112,12 @@ class Api(baseUrl: String, private val token: String?, private val http: OkHttpC
         send(Request.Builder().url(url("me", "devices", id)).delete())
     }
 
+    /** A name of your own choosing for one of your devices: 1 to 80 characters (422 otherwise). */
+    suspend fun renameDevice(id: String, name: String) {
+        val payload = buildJsonObject { put("name", JsonPrimitive(name)) }
+        send(Request.Builder().url(url("me", "devices", id)).patch(body(JsonObject.serializer(), payload)))
+    }
+
     suspend fun invite(): InviteLink {
         val bytes = send(Request.Builder().url(url("me", "invite")).post(ByteArray(0).toRequestBody(JSON)))
         return ApiJson.decodeFromString(InviteLink.serializer(), bytes.decodeToString())
@@ -126,7 +132,7 @@ class Api(baseUrl: String, private val token: String?, private val http: OkHttpC
     /** The account's colour, with every role to render. */
     suspend fun colour(): AccountColour = get(url("me", "accent"), AccountColour.serializer())
 
-    /** Sets a seed for the account (null is the default colour); this ends system colours. */
+    /** Shows a seed for the account (null is the default colour); the phone colours stay stored. */
     suspend fun setAccent(accent: String?): AccountColour {
         val payload = buildJsonObject {
             put("accent", accent?.let { JsonPrimitive(it) } ?: JsonNull)
@@ -135,9 +141,21 @@ class Api(baseUrl: String, private val token: String?, private val http: OkHttpC
         return ApiJson.decodeFromString(AccountColour.serializer(), bytes.decodeToString())
     }
 
-    /** System colours for the account, from this phone. 422 unless every role is there as "#rrggbb". */
-    suspend fun setSystemColours(colours: SystemColours): AccountColour {
-        val bytes = send(Request.Builder().url(url("me", "accent", "system")).put(body(SystemColours.serializer(), colours)))
+    /**
+     * This phone's wallpaper colours for the account, with this phone as their source. [select]
+     * true shows them; false only stores them, and the server shows them only when the account has
+     * no colour of its own yet. 422 unless every role is there as "#rrggbb".
+     */
+    suspend fun setSystemColours(colours: SystemColours, select: Boolean): AccountColour {
+        val payload = SystemColoursUpload(colours.light, colours.dark, select)
+        val bytes = send(Request.Builder().url(url("me", "accent", "system")).put(body(SystemColoursUpload.serializer(), payload)))
+        return ApiJson.decodeFromString(AccountColour.serializer(), bytes.decodeToString())
+    }
+
+    /** Shows the phone colours the account keeps, without a wallpaper at hand. 409 `no_phone_colours`. */
+    suspend fun selectSystemColours(): AccountColour {
+        val payload = buildJsonObject { put("mode", JsonPrimitive("system")) }
+        val bytes = send(Request.Builder().url(url("me", "accent")).put(body(JsonObject.serializer(), payload)))
         return ApiJson.decodeFromString(AccountColour.serializer(), bytes.decodeToString())
     }
 

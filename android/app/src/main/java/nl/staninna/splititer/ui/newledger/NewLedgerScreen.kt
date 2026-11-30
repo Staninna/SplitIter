@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -23,10 +22,8 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -47,7 +44,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,10 +79,7 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
     var name by rememberSaveable { mutableStateOf("") }
     var currency by rememberSaveable { mutableStateOf("EUR") }
     val picked = remember { mutableStateListOf<String>() }
-    val guests = remember { mutableStateListOf<String>() }
-    var guestName by rememberSaveable { mutableStateOf("") }
     var directWith by rememberSaveable { mutableStateOf<String?>(null) }
-    var directGuest by rememberSaveable { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
 
     val others = users.orEmpty().filter { it.id != session.userId }
@@ -94,13 +87,7 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
     val nobody = users != null && usersError == null && others.isEmpty()
     val valid = when (kind) {
         "group" -> name.isNotBlank()
-        else -> directWith != null || directGuest.isNotBlank()
-    }
-
-    fun addGuest() {
-        val n = guestName.trim()
-        if (n.isNotEmpty() && n !in guests) guests += n
-        guestName = ""
+        else -> others.any { it.id == directWith }
     }
 
     fun create() {
@@ -111,11 +98,8 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
             add(me)
             if (kind == "group") {
                 others.filter { it.id in picked }.forEach { add(NewMember(UUID.randomUUID().toString(), it.name, it.id)) }
-                guests.forEach { add(NewMember(UUID.randomUUID().toString(), it.take(60), null)) }
             } else {
-                val user = others.firstOrNull { it.id == directWith }
-                if (user != null) add(NewMember(UUID.randomUUID().toString(), user.name, user.id))
-                else add(NewMember(UUID.randomUUID().toString(), directGuest.trim().take(60), null))
+                others.firstOrNull { it.id == directWith }?.let { add(NewMember(UUID.randomUUID().toString(), it.name, it.id)) }
             }
         }
         val id = UUID.randomUUID().toString()
@@ -216,39 +200,8 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
                                 modifier = Modifier.testTag("newmember_${user.id}"),
                             )
                         }
-                        guests.forEach { g ->
-                            AvatarToggle(name = g, selected = true, onClick = { guests -= g }, modifier = Modifier.testTag("newguest_$g"))
-                        }
                     }
                     if (nobody) NobodyToPick(Modifier.padding(top = 4.dp))
-                }
-                FormCard(title = stringResource(R.string.guests)) {
-                    Text(
-                        stringResource(R.string.guests_explain),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = guestName,
-                            onValueChange = { guestName = it.take(60) },
-                            label = { Text(stringResource(R.string.guest_name)) },
-                            singleLine = true,
-                            shape = MaterialTheme.shapes.large,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { addGuest() }),
-                            modifier = Modifier.weight(1f).testTag("guest_name"),
-                        )
-                        FilledTonalIconButton(
-                            onClick = ::addGuest,
-                            enabled = guestName.isNotBlank(),
-                            shapes = IconButtonDefaults.shapes(),
-                            modifier = Modifier.size(56.dp).testTag("add_guest"),
-                        ) {
-                            Icon(Icons.Outlined.Add, stringResource(R.string.add_guest))
-                        }
-                    }
                 }
             } else {
                 FormCard(title = stringResource(R.string.direct_with)) {
@@ -259,26 +212,11 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
                                 name = user.name,
                                 selected = directWith == user.id,
                                 role = Role.RadioButton,
-                                onClick = {
-                                    directWith = user.id
-                                    directGuest = ""
-                                },
+                                onClick = { directWith = user.id },
                                 modifier = Modifier.testTag("direct_${user.id}"),
                             )
                         }
                     }
-                    OutlinedTextField(
-                        value = directGuest,
-                        onValueChange = {
-                            directGuest = it.take(60)
-                            if (it.isNotBlank()) directWith = null
-                        },
-                        label = { Text(stringResource(R.string.direct_guest)) },
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.large,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
             }
             Spacer(Modifier.height(16.dp))

@@ -137,12 +137,21 @@ fun ConfirmDialog(
     icon: ImageVector? = null,
     destructive: Boolean = false,
     dismiss: String = stringResource(R.string.cancel),
+    /** More under the text, such as a warning. */
+    extra: (@Composable () -> Unit)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = icon?.let { { DialogIcon(it, destructive) } },
         title = { Text(title, textAlign = if (icon != null) TextAlign.Center else TextAlign.Start) },
-        text = text?.let { { Text(it) } },
+        text = if (text == null && extra == null) null else {
+            {
+                Column {
+                    text?.let { Text(it) }
+                    extra?.invoke()
+                }
+            }
+        },
         confirmButton = {
             DialogConfirmButton(
                 confirm,
