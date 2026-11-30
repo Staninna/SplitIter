@@ -17,7 +17,7 @@ import {
   requireApiUser,
   subscribe,
 } from "./http";
-import { entryHistory, exportCsv, exportJson, ledgerJson, ledgerName, ledgerSummary, people, stats } from "./present";
+import { entryHistory, exportCsv, exportJson, ledgerJson, ledgerName, ledgerSummary, people, peopleTotals, stats } from "./present";
 import { rateFor } from "./rates";
 import type { Store, User } from "./store";
 import { checkRoles, money, normAccent, palette, SEED } from "./theme";
@@ -309,6 +309,7 @@ export function api() {
   });
 
   app.get("/people", (c) => c.json(people(c.get("store"), c.get("user").id)));
+  app.get("/people/totals", (c) => c.json(peopleTotals(c.get("store"), c.get("user").id)));
 
   app.get("/changes", (c) => {
     const store = c.get("store");

@@ -144,6 +144,73 @@ describe("api", () => {
     expect((await call("POST", `/api/ledgers/${L}/events`, eve, { ...entry, id: "ev-e" })).status).toBe(403);
   });
 
+  test("people totals add up what is open with everyone, per currency", async () => {
+    const { token: mia, id: miaId } = await pair("Mia");
+    const { token: noah, id: noahId } = await pair("Noah");
+    const g = store.createGroup("Totals");
+    store.addToGroup(g.id, miaId);
+    store.addToGroup(g.id, noahId);
+    expect((await call("GET", "/api/people/totals", mia)).json).toEqual([]);
+
+    let n = 0;
+    const post = async (token: string, ledger: string, type: string, data: unknown) =>
+      expect((await call("POST", `/api/ledgers/${ledger}/events`, token, { id: `tot-${++n}`, type, data })).status).toBe(201);
+    const spend = (ledger: string, token: string, currency: string, amount: number, payer: string, parts: string[]) =>
+      post(token, ledger, "entry.created", {
+        id: `tot-entry-${n}`,
+        kind: "expense",
+        title: "Dinner",
+        date: "2026-11-20",
+        currency,
+        amount,
+        rate: null,
+        payers: [{ member: payer, amount }],
+        split: { mode: "equal", parts: parts.map((member) => ({ member, value: 1 })) },
+        category: null,
+        note: null,
+        photo: null,
+      });
+
+    // Noah and the guest Pim each owe Mia 30 euros; Mia owes Noah 5 euros elsewhere and 20 dollars.
+    await post(mia, "tot-eur", "ledger.created", {
+      kind: "group",
+      name: "Dinners",
+      currency: "EUR",
+      members: [{ id: "m", name: "Mia", user: miaId }, { id: "n", name: "Noah", user: noahId }, { id: "p", name: "Pim", user: null }],
+    });
+    await spend("tot-eur", mia, "EUR", 9000, "m", ["m", "n", "p"]);
+    await post(noah, "tot-direct", "ledger.created", {
+      kind: "direct",
+      name: "",
+      currency: "EUR",
+      members: [{ id: "n", name: "Noah", user: noahId }, { id: "m", name: "Mia", user: miaId }],
+    });
+    await spend("tot-direct", noah, "EUR", 1000, "n", ["n", "m"]);
+    await post(noah, "tot-usd", "ledger.created", {
+      kind: "group",
+      name: "Trip",
+      currency: "USD",
+      members: [{ id: "n", name: "Noah", user: noahId }, { id: "m", name: "Mia", user: miaId }],
+    });
+    await spend("tot-usd", noah, "USD", 4000, "n", ["n", "m"]);
+
+    const ppl = (await call("GET", "/api/people", mia)).json;
+    expect(ppl.map((p: any) => [p.name, p.totals])).toEqual([
+      ["Noah", [{ currency: "EUR", amount: 2500 }, { currency: "USD", amount: -2000 }]],
+      ["Pim", [{ currency: "EUR", amount: 3000 }]],
+    ]);
+    // Largest first; the phone shows these as they come.
+    expect((await call("GET", "/api/people/totals", mia)).json).toEqual([
+      { currency: "EUR", amount: 5500 },
+      { currency: "USD", amount: -2000 },
+    ]);
+    expect((await call("GET", "/api/people/totals", noah)).json).toEqual([
+      { currency: "EUR", amount: -2500 },
+      { currency: "USD", amount: 2000 },
+    ]);
+    expect((await call("GET", "/api/people/totals")).status).toBe(401);
+  });
+
   test("photos are JPEG only and members only", async () => {
     const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
     expect((await call("PUT", "/api/photos/photo-0001?ledger=ledger-1", anna, jpeg, { "content-type": "image/jpeg" })).status).toBe(201);

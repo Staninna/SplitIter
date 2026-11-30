@@ -124,8 +124,8 @@ EUR. Marking one as paid appends a `payment` entry.
 
 The home screen shows, per person, "you owe Bob €12" or "Bob owes you €12" per currency: the sum of
 the suggested settle payments between you and them across all your ledgers. It's for information
-only; each ledger settles on its own. The Android home screen leads with these totals added up per
-currency as your net balance; that plain sum is the only adding up a client does.
+only; each ledger settles on its own. The server also adds them up per currency into your net
+balance, which the Android home screen leads with as it comes.
 
 ### Categories
 
@@ -234,6 +234,7 @@ back to `Accept-Language`, then English.
 | `GET /api/ledgers/{id}/stats?from&to` | `{currency, total, by_category: [{category, name, emoji, amount}], by_member: [{member, name, paid, share}], by_month: [{month, amount}]}`; spending without a category has the key `"none"` |
 | `GET /api/ledgers/{id}/export.csv`, `.../export.json` | current entries as CSV; raw event log as JSON |
 | `GET /api/people` | `[{key, name, user, totals: [{currency, amount}]}]` (`user` is null for guests), positive means they owe me |
+| `GET /api/people/totals` | `[{currency, amount}]`: the people totals added up per currency, largest amount first, zeros left out; positive means I get money back |
 | `GET /api/changes?since={seq}` | `{seq, items: [{seq, ledger, ledger_name, type, author, title, amount, currency}]}`: others' events in my ledgers, for notifications. With nothing new, `seq` is the global last seq (at least `since`) |
 | `GET /api/rates?from&to&date` | `{rate, date, source}` or 404 |
 | `PUT /api/photos/{uuid}?ledger={id}` (image/jpeg) | `{id}`; 201 when new, 200 when it already exists in that ledger; the ID must match `[A-Za-z0-9_-]{8,64}` (400 otherwise); 409 when taken by another ledger |

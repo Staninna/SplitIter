@@ -277,6 +277,18 @@ export function people(store: Store, user: string) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** My net balance over everyone, per currency: the per-person totals added up, largest first, zeros left out. */
+export function peopleTotals(store: Store, user: string) {
+  const sums = new Map<string, number>();
+  for (const p of people(store, user)) {
+    for (const t of p.totals) sums.set(t.currency, (sums.get(t.currency) ?? 0) + t.amount);
+  }
+  return [...sums]
+    .filter(([, amount]) => amount !== 0)
+    .map(([currency, amount]) => ({ currency, amount }))
+    .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || a.currency.localeCompare(b.currency));
+}
+
 /** Expense stats in ledger currency: total, per category, per member (paid and share), per month. */
 export function stats(store: Store, state: LedgerState, locale: Locale, from?: string, to?: string) {
   const byCategory = new Map<string, number>();
