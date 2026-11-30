@@ -129,6 +129,8 @@ export class Chrome {
   async phone(width: number, height: number, dpr: number, dark: boolean, lang: string) {
     await this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: dpr, mobile: true, screenWidth: width, screenHeight: height });
     await this.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    // A phone's page has focus; without this a headless page draws no focus ring or selection colour.
+    await this.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await this.send("Emulation.setUserAgentOverride", { userAgent: UA, acceptLanguage: lang, platform: "Android" });
     await this.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }, { name: "prefers-reduced-motion", value: "no-preference" }] });
   }
