@@ -65,8 +65,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -406,19 +409,39 @@ fun LedgerScreen(
     }
 }
 
-/** The tabs as a scrolling row of toggle buttons; the chosen one changes shape and colour. */
+/**
+ * The tabs as a scrolling row of toggle buttons; the chosen one changes shape and colour. A tab
+ * picked at the edge scrolls fully into view, with a bit of its neighbour, so the row shows there
+ * is more.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun LedgerTabRow(selected: Int, onSelect: (Int) -> Unit) {
+    val scroll = rememberScrollState()
+    val placed = remember { mutableMapOf<Int, IntRange>() }
+    val margin = with(LocalDensity.current) { 64.dp.roundToPx() }
+    LaunchedEffect(selected) {
+        val tab = placed[selected] ?: return@LaunchedEffect
+        val view = scroll.viewportSize
+        val target = when {
+            tab.first - margin < scroll.value -> tab.first - margin
+            tab.last + margin > scroll.value + view -> tab.last + margin - view
+            else -> return@LaunchedEffect
+        }
+        scroll.animateScrollTo(target.coerceIn(0, scroll.maxValue))
+    }
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         LedgerTab.entries.forEachIndexed { i, t ->
             ToggleButton(
                 checked = selected == i,
                 onCheckedChange = { onSelect(i) },
-                modifier = Modifier.semantics { role = Role.Tab }.testTag("tab_${t.name.lowercase()}"),
+                modifier = Modifier
+                    .onPlaced { val x = it.positionInParent().x.toInt(); placed[i] = x..(x + it.size.width) }
+                    .semantics { role = Role.Tab }
+                    .testTag("tab_${t.name.lowercase()}"),
             ) { Text(stringResource(t.label)) }
         }
     }
