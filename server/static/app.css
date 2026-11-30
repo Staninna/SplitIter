@@ -2036,7 +2036,8 @@ input[type="checkbox"]:not(.switch):checked {
   }
 }
 
-input[type="checkbox"]:not(.switch):disabled {
+/* A person toggle's check box stays hidden when it is fixed (you, on a new ledger). */
+input[type="checkbox"]:not(.switch):not(.toggle-input):disabled {
   opacity: 0.38;
 }
 
@@ -2221,6 +2222,11 @@ fieldset.form-card > legend.card-title {
   padding: 6px 0;
   border-radius: var(--shape-l);
   cursor: pointer;
+}
+
+/* You can't take yourself off a new ledger: your own toggle takes no clicks. */
+.toggle-input:disabled + .avatar-toggle {
+  cursor: default;
 }
 
 .toggle-input,
