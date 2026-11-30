@@ -109,7 +109,8 @@ describe("inviting someone new", () => {
     await r.fill('input[name="alias"]', "sanne");
     await r.fill('input[name="password"]', "sannes-password");
     await click(r, 'form[action="/setup"] button');
-    expect(new URL(r.url()).pathname).toBe("/");
+    // Someone new sees the first-run tour on their first home page.
+    expect(new URL(r.url()).pathname).toBe("/tour");
 
     // Joined: the invite is gone, here and on the server, and the link is dead.
     await p.goto(`/admin/u/${id}`);

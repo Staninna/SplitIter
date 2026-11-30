@@ -5,6 +5,8 @@ import { palette, roles, SEED } from "../../server/src/theme";
 
 export const GROUP = "pixel-ski-trip";
 export const DIRECT = "pixel-direct";
+/** A group with nothing in it yet, for the empty states. */
+export const EMPTY = "pixel-book-club";
 /** The entry the detail screen opens: the newest one, with a photo and two versions. */
 export const PHOTO_ENTRY = "pixel-e-dinner";
 /** The group's own category, for the screens that change or remove one. */
@@ -92,13 +94,14 @@ export const PASSWORD = "fixture-password";
  * phone colours for Alex and Bea and keeps the default theme in use, so the app's own upload on
  * start (which takes over only for an account with no colour yet) leaves every screen on the
  * default theme. `paying` adds a pay-back request and a repayment waiting to be confirmed.
+ * `empty` adds a group of Alex and Chris with nothing in it yet.
  */
 export async function seed(
   base: string,
   links: { alex: string; bea: string; chris: string; dana: string; cleo: string },
   locale: "en" | "nl",
   receipt: Uint8Array,
-  opts: { group?: boolean; deleting?: boolean; phoneColours?: boolean; paying?: boolean } = {},
+  opts: { group?: boolean; deleting?: boolean; phoneColours?: boolean; paying?: boolean; empty?: boolean } = {},
 ): Promise<Seeded> {
   const call = async (token: string | null, method: string, path: string, body?: unknown, type = "application/json") => {
     const headers: Record<string, string> = { "content-type": type };
@@ -120,7 +123,11 @@ export async function seed(
   const chris = await pair(links.chris, "Phone");
   const dana = await pair(links.dana, "Phone");
   // They keep the email the admin gave them and choose a password, as every new account must.
-  for (const who of [alex, bea, chris, dana]) await call(who.token, "POST", "/api/me/setup", { password: PASSWORD });
+  // They have been around: the first-run tour is behind them. Cleo, new, still has it to come.
+  for (const who of [alex, bea, chris, dana]) {
+    await call(who.token, "POST", "/api/me/setup", { password: PASSWORD });
+    await call(who.token, "PATCH", "/api/me", { tour_seen: true });
+  }
   const cleo = ((await call(alex.token, "GET", "/api/admin/users")) as { id: string; name: string }[]).find((u) => u.name === "Cleo")!.id;
   await call(alex.token, "PATCH", "/api/me", { iban: "NL91ABNA0417164300", locale });
   await call(bea.token, "PATCH", "/api/me", { iban: "NL44RABO0123456789", locale });
@@ -140,6 +147,24 @@ export async function seed(
   let n = 0;
   const post = (token: string, ledger: string, type: string, data: object) =>
     call(token, "POST", `/api/ledgers/${ledger}/events`, { id: `pixel-ev-${String(++n).padStart(3, "0")}`, type, data });
+
+  // Made first, so it lists last on Alex's home and the rows above stay where they were. Its event
+  // ID is its own, so the ones below keep their numbers.
+  if (opts.empty) {
+    await call(alex.token, "POST", `/api/ledgers/${EMPTY}/events`, {
+      id: "pixel-ev-book-club",
+      type: "ledger.created",
+      data: {
+        kind: "group",
+        name: "Book club",
+        currency: "EUR",
+        members: [
+          { id: "b-alex", name: "Alex", user: alex.user.id },
+          { id: "b-chris", name: "Chris", user: chris.user.id },
+        ],
+      },
+    });
+  }
 
   // The group: four accounts. Chris and Dana use only their phones.
   await post(alex.token, GROUP, "ledger.created", {

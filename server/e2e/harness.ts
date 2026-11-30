@@ -45,6 +45,10 @@ export interface World {
   /** Chris and Dana are in the seeded group too, each with one phone. */
   chris: Account;
   dana: Account;
+  /** Cleo is new: an admin made her, she has no device or password yet, and the tour is still to come. */
+  cleo: { id: string };
+  /** A new sign-in link for Cleo, as the admin sends it. */
+  inviteCleo: () => Promise<string>;
   /** The server's database, read-only, for what the API doesn't show (push subscriptions). */
   db: Database;
   /** A JSON API call as `token`; throws on a non-2xx answer. */
@@ -174,6 +178,8 @@ export async function startWorld(): Promise<World> {
     bea: seeded.bea,
     chris: seeded.chris,
     dana: seeded.dana,
+    cleo: seeded.cleo,
+    inviteCleo: seeded.inviteCleo,
     db,
     api,
     device,
@@ -286,11 +292,11 @@ export async function text(page: Page, selector: string): Promise<string> {
   return ((await page.locator(selector).first().innerText()) ?? "").replace(/[^\S\u00a0]+/g, " ").trim();
 }
 
-// Words that only show when a text of the other language slipped through. "Accounts", "Browser"
+// Words that only show when a text of the other language slipped through. "Account", "Browser"
 // and "Admin" are Dutch too, so they are not on the English list.
 const ONLY = {
-  en: /\b(Settle up|Entries|Balances|Activity|Recurring|Members|Profile|Notifications|Language|Colour|Password|Devices|You owe|You get back|Save|Delete|Edit|optional|something went wrong|Sign in|Ledgers|People)\b/,
-  nl: /\b(Afrekenen|Uitgaven|Saldo's|Activiteit|Leden|Profiel|Meldingen|Taal|Kleur|Wachtwoord|Apparaten|Je krijgt terug|Je bent schuldig|Opslaan|Verwijderen|Bewerken|Aanmelden|Potjes|Mensen)\b/,
+  en: /\b(Who pays whom|Expenses|Balances|Activity|Repeating|Members|Profile|Notifications|Language|Colour|Password|Devices|You owe|You get back|Save|Delete|Edit|optional|Something went wrong|Sign in|Sign out|Groups|Circles|People)\b/,
+  nl: /\b(Wie betaalt wie|Uitgaven|Saldo's|Activiteit|Vaste lasten|Leden|Profiel|Meldingen|Taal|Kleur|Wachtwoord|Apparaten|Je krijgt terug|Je moet nog betalen|Opslaan|Bewaren|Verwijderen|Wijzigen|Inloggen|Uitloggen|Groepen|Kringen|Mensen)\b/,
 };
 
 /**

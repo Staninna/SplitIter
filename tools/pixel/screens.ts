@@ -23,7 +23,7 @@
 // The website opens a dialog, sheet or menu through the URL (`dialog=`), which is also where its
 // links lead, so each state has an address of its own.
 
-import { CATEGORY, DIRECT, GROUP, PAY_REQUEST, PAY_WAITING, PHOTO_ENTRY } from "./seed";
+import { CATEGORY, DIRECT, EMPTY, GROUP, PAY_REQUEST, PAY_WAITING, PHOTO_ENTRY } from "./seed";
 
 export interface Screen {
   name: string;
@@ -59,7 +59,7 @@ export const SCREENS: Screen[] = [
   { name: "ledger-rename", web: `${L}?dialog=rename`, app: [...menu, "text:Rename|Naam wijzigen"] },
   { name: "ledger-categories", web: `${L}?dialog=categories`, app: [...menu, "text:Categories|Categorieën"] },
   { name: "ledger-archive", web: `${L}?dialog=archive`, app: [...menu, "text:Archive|Archiveren"] },
-  { name: "ledger-delete", web: `${L}?dialog=delete`, app: [...menu, "text:Delete ledger|Potje verwijderen"] },
+  { name: "ledger-delete", web: `${L}?dialog=delete`, app: [...menu, "text:Delete group|Groep verwijderen"] },
   { name: "category-edit", web: `${L}?dialog=category-edit&cat=${CATEGORY}`, app: [...menu, "text:Categories|Categorieën", "text:Ski gear"] },
   {
     name: "category-remove",
@@ -87,6 +87,15 @@ export const SCREENS: Screen[] = [
   { name: "member-menu", web: `${L}?tab=members&dialog=member&m=m-chris`, app: chris },
   { name: "member-menu-self", web: `${L}?tab=members&dialog=member&m=m-alex`, app: [ledger, "tab_members", "member_menu_m-alex"] },
   { name: "activity", web: `${L}?tab=activity`, app: [ledger, "tab_activity"] },
+  // The (i) hints: a dialog of one sentence each.
+  { name: "hint-balances", web: `${L}?tab=balances&dialog=hint&h=balances`, app: [ledger, "tab_balances", "hint_balances"] },
+  { name: "hint-waiting", web: `${L}?tab=balances&dialog=hint&h=waiting`, app: [ledger, "tab_balances", "hint_waiting"] },
+
+  // A group with nothing in it yet: every tab says what it is for, with the next step.
+  { name: "empty-entries", web: `/l/${EMPTY}`, app: [`ledger_${EMPTY}`] },
+  { name: "empty-balances", web: `/l/${EMPTY}?tab=balances`, app: [`ledger_${EMPTY}`, "tab_balances"] },
+  { name: "empty-stats", web: `/l/${EMPTY}?tab=stats`, app: [`ledger_${EMPTY}`, "tab_stats"] },
+  { name: "empty-recurring", web: `/l/${EMPTY}?tab=recurring`, app: [`ledger_${EMPTY}`, "tab_recurring"] },
 
   { name: "editor", web: `${L}/add`, app: [ledger, "add_entry"] },
   { name: "editor-currency", web: `${L}/add?dialog=currency`, app: [ledger, "add_entry", "currency_pick"] },
@@ -112,6 +121,7 @@ export const SCREENS: Screen[] = [
   { name: "direct-members", web: `/l/${DIRECT}?tab=members`, app: [`ledger_${DIRECT}`, "tab_members"] },
   { name: "direct-menu", web: `/l/${DIRECT}?dialog=menu`, app: [`ledger_${DIRECT}`, "ledger_menu"] },
   { name: "direct-delete-agree", web: `/l/${DIRECT}?dialog=delete-agree`, app: [`ledger_${DIRECT}`, "delete_agree"] },
+  { name: "hint-delete", web: `/l/${DIRECT}?dialog=hint&h=delete`, app: [`ledger_${DIRECT}`, "hint_delete"] },
 
   { name: "new-ledger", web: "/new", app: ["new_ledger"] },
   { name: "new-ledger-direct", web: "/new?kind=direct", app: ["new_ledger", "ledger_kind_direct"] },
@@ -123,10 +133,16 @@ export const SCREENS: Screen[] = [
   { name: "me-alias", web: "/me?dialog=alias", app: ["profile", "profile_alias"] },
   { name: "me-password", web: "/me?dialog=password", app: ["profile", "profile_password"] },
   { name: "me-colour", web: "/me?dialog=colour", app: ["profile", "accent_custom"], webScroll: 300 },
-  { name: "me-signout", web: "/me?dialog=signout", app: ["profile", "text:Sign out|Afmelden"], webScroll: 900 },
+  { name: "me-signout", web: "/me?dialog=signout", app: ["profile", "text:Sign out|Uitloggen@2"], webScroll: 900 },
   { name: "me-device", web: "/me?dialog=device&d={alexDevice}", app: ["profile", "text:Laptop"], webScroll: 600 },
-  { name: "me-revoke", web: "/me?dialog=revoke&d={alexDevice}", app: ["profile", "text:Revoke|Intrekken"], webScroll: 600 },
+  { name: "me-revoke", web: "/me?dialog=revoke&d={alexDevice}", app: ["profile", "text:Sign out|Uitloggen"], webScroll: 600 },
   { name: "me-pair", web: "/me?link={alexLink}", app: ["profile", "pair_other"], webScroll: 900 },
+
+  // The first-run tour, taken again from the profile.
+  { name: "tour", web: "/tour?from=me", app: ["profile", "profile_tour"] },
+  { name: "tour-2", web: "/tour?from=me&step=2", app: ["profile", "profile_tour", "tour_next"] },
+  { name: "tour-3", web: "/tour?from=me&step=3", app: ["profile", "profile_tour", "tour_next", "tour_next"] },
+  { name: "tour-4", web: "/tour?from=me&step=4", app: ["profile", "profile_tour", "tour_next", "tour_next", "tour_next"] },
 
   { name: "admin", web: "/admin", app: ["admin"] },
   { name: "admin-new", web: "/admin?dialog=new", app: ["admin", "admin_new"] },
@@ -134,7 +150,7 @@ export const SCREENS: Screen[] = [
   { name: "admin-user", web: "/admin/u/{bea}", app: ["admin", "admin_user_Bea"] },
   { name: "admin-user-link", web: "/admin/u/{bea}?link={beaLink}&for=Bea", app: ["admin", "admin_user_Bea", "admin_pair_link"], webScroll: 300 },
   { name: "admin-user-reset", web: "/admin/u/{bea}?link={base}%2Freset%2Fpixel&kind=reset&for=Bea", app: ["admin", "admin_user_Bea", "admin_reset_link"], webScroll: 300 },
-  { name: "admin-user-revoke", web: "/admin/u/{bea}?dialog=revoke&d={beaDevice}", app: ["admin", "admin_user_Bea", "text:Revoke|Intrekken"], webScroll: 400 },
+  { name: "admin-user-revoke", web: "/admin/u/{bea}?dialog=revoke&d={beaDevice}", app: ["admin", "admin_user_Bea", "text:Sign out|Uitloggen"], webScroll: 400 },
   { name: "admin-user-self", web: "/admin/u/{alex}", app: ["admin", "admin_user_Alex"] },
   { name: "admin-invited", web: "/admin/u/{cleo}", app: ["admin", "admin_user_Cleo"] },
   { name: "admin-invite", web: "/admin/u/{cleo}?dialog=invite", app: ["admin", "admin_user_Cleo", "admin_invite_show"] },

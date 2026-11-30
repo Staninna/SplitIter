@@ -219,6 +219,9 @@ describe("setup", () => {
     await p.fill('input[name="alias"]', "Femke");
     await p.fill('input[name="password"]', "femkes-password");
     await click(p, 'form[action="/setup"] button');
+    // Someone new sees the first-run tour first; Skip leads home.
+    expect(new URL(p.url()).pathname).toBe("/tour");
+    await click(p, "#tour-skip");
     expect(new URL(p.url()).pathname).toBe("/");
     expect(await text(p, ".top-big-sub")).toBe("Femke");
     expect((await w.api(w.alex.token, "GET", "/api/admin/users")).find((u: any) => u.id === id)).toMatchObject({ email: null, alias: "femke", has_password: true });

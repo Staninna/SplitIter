@@ -72,7 +72,7 @@ function dump(): string {
 /**
  * A step names a node: a test tag, or `text:Rename|Hernoemen` for a node showing one of those
  * texts, or `desc:More|Meer` for one of those content descriptions (English first, then Dutch),
- * for the menu items and icons the app gives no tag. See find() for `outer>inner`.
+ * for the menu items and icons the app gives no tag. See find() for `outer>inner` and `@2`.
  */
 function matches(step: string): (n: Node) => boolean {
   if (step.startsWith("text:")) {
@@ -88,9 +88,12 @@ function matches(step: string): (n: Node) => boolean {
 
 /**
  * The node a step names. `outer>inner` picks the `inner` node that lies inside the `outer` one,
- * for an untagged button in a tagged row: `rule_pixel-rule-cleaning>desc:More|Meer`.
+ * for an untagged button in a tagged row: `rule_pixel-rule-cleaning>desc:More|Meer`. A step that
+ * ends in `@2` takes the second node it names, top to bottom, where two buttons say the same.
  */
 function find(nodes: Node[], step: string): Node | undefined {
+  const nth = step.match(/^(.*)@(\d+)$/);
+  if (nth) return nodes.filter(matches(nth[1]))[Number(nth[2]) - 1];
   const cut = step.indexOf(">");
   if (cut < 0) return nodes.find(matches(step));
   const outer = nodes.find(matches(step.slice(0, cut)));

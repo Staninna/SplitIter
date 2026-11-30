@@ -196,7 +196,10 @@ describe("entries", () => {
     s = await w.open(w.alex.id);
     const p = s.page;
     await p.goto(`/l/${L.id}`);
-    await click(p, ".fab");
+    // No expenses yet: the empty state's button stands in for the FAB.
+    expect(await p.locator(".fab").count()).toBe(0);
+    expect(await text(p, "#empty-add")).toBe(en("ledger.addexpense"));
+    await click(p, "#empty-add");
     expect(new URL(p.url()).pathname).toBe(`/l/${L.id}/add`);
     await p.fill('input[name="amount"]', "30.00");
     await p.fill('input[name="title"]', "Pizza");
@@ -455,7 +458,10 @@ describe("repeating entries", () => {
     s = await w.open(w.alex.id);
     const p = s.page;
     await p.goto(`/l/${L.id}?tab=recurring`);
-    await click(p, "#new-rule a");
+    // Nothing repeats yet: one empty state, its button the way in.
+    expect(await p.locator("#new-rule").count()).toBe(0);
+    expect(await text(p, ".empty-title")).toBe(en("rules.none.title"));
+    await click(p, "#empty-new-rule");
     await p.fill('input[name="amount"]', "15");
     await p.fill('input[name="title"]', "Music");
     await p.fill('input[name="repeat_interval"]', "2");
@@ -792,15 +798,16 @@ describe("ledger settings", () => {
     await openDialog(p, `.dropdown a.dropdown-item[href*="dialog=archive"]`, "archive");
     await confirmDialog(p);
     await nowAndAfterReload(p, async () => {
-      expect(await text(p, "#tab-body .notice")).toContain(en("archived"));
-      expect(await p.locator(".fab").count()).toBe(0);
+      expect(await text(p, "#tab-body .notice")).toContain(en("archived.notice"));
+      expect(await p.locator(".fab, #empty-add").count()).toBe(0);
     });
     expect((await state(L.id)).archived).toBe(true);
     // Read-only: no rename in the menu.
     await openDialog(p, ".top-actions a.icon-btn", "menu");
     expect(await p.locator(`.dropdown a.dropdown-item[href*="dialog=rename"]`).count()).toBe(0);
     await click(p, ".dropdown form button.dropdown-item");
-    await nowAndAfterReload(p, async () => expect(await p.locator(".fab").count()).toBe(1));
+    // Still no expenses: the empty state's button is back, not the FAB.
+    await nowAndAfterReload(p, async () => expect(await p.locator("#empty-add").count()).toBe(1));
     expect((await state(L.id)).archived).toBe(false);
 
     await w.api(w.alex.token, "POST", `/api/ledgers/${L.id}/events`, { id: crypto.randomUUID(), type: "ledger.archived", data: {} });
@@ -808,7 +815,7 @@ describe("ledger settings", () => {
     expect(await p.locator(`details.archived a[href="/l/${L.id}"]`).count()).toBe(1);
     await p.goto(`/l/${L.id}`);
     await click(p, `#tab-body .notice form[action="/l/${L.id}/unarchive"] button`);
-    await nowAndAfterReload(p, async () => expect(await p.locator(".fab").count()).toBe(1));
+    await nowAndAfterReload(p, async () => expect(await p.locator("#empty-add").count()).toBe(1));
     expect((await state(L.id)).archived).toBe(false);
   });
 
