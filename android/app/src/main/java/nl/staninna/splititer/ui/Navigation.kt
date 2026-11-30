@@ -39,6 +39,7 @@ import nl.staninna.splititer.ui.home.HomeScreen
 import nl.staninna.splititer.ui.ledger.LedgerScreen
 import nl.staninna.splititer.ui.newledger.NewLedgerScreen
 import nl.staninna.splititer.ui.profile.ProfileScreen
+import nl.staninna.splititer.ui.welcome.TourScreen
 
 /** What the entry editor opens with. */
 enum class EditorMode { ENTRY, RULE }
@@ -181,7 +182,11 @@ fun SplitIterNavHost(
             )
         }
         composable("profile") {
-            ProfileScreen(container = container, session = session, onBack = { nav.popBackStack() })
+            ProfileScreen(container = container, session = session, onBack = { nav.popBackStack() }, onTour = { nav.navigate("tour") })
+        }
+        // The tour again, from the profile; it ends back there and changes nothing on the server.
+        composable("tour") {
+            TourScreen(onDone = { nav.popBackStack() })
         }
         composable("admin") {
             AdminScreen(

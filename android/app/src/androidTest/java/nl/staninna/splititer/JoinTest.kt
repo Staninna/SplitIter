@@ -123,7 +123,7 @@ class JoinTest {
         compose.waitUntilExactlyOneExists(hasTestTag("new_ledger"), 15_000)
         // The link is used up by the pairing; the "switch account?" question is for paired phones.
         compose.waitForIdle()
-        assertTrue(compose.onAllNodes(hasText("Already paired")).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodes(hasText("Already signed in")).fetchSemanticsNodes().isEmpty())
     }
 
     @Test

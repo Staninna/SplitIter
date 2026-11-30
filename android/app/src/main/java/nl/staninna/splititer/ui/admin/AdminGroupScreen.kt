@@ -151,7 +151,8 @@ fun AdminGroupScreen(container: AppContainer, groupId: String, onBack: () -> Uni
             }
 
             SectionHeader(stringResource(R.string.admin_group_people))
-            if (g.users.isEmpty()) EmptyState(stringResource(R.string.admin_group_empty), icon = Icons.Outlined.Groups)
+            // The people to add are listed right below.
+            if (g.users.isEmpty()) EmptyState(stringResource(R.string.admin_group_empty), icon = Icons.Outlined.Groups, title = stringResource(R.string.admin_group_empty_title))
             g.users.forEachIndexed { i, m ->
                 SegmentedRow(
                     index = i,

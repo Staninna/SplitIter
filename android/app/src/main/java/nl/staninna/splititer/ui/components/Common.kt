@@ -159,10 +159,21 @@ fun NobodyToPick(modifier: Modifier = Modifier) {
     }
 }
 
-/** Nothing to show yet: a small composition of shapes around [icon], and [text]. */
+/**
+ * Nothing to show yet: a small composition of shapes around [icon], a [title] that names what is
+ * missing, [text] that says what the screen is for, and [action], the one next step.
+ */
 @Composable
-fun EmptyState(text: String, modifier: Modifier = Modifier, icon: ImageVector = Icons.Outlined.Inbox) {
-    IllustratedEmpty(text, icon, modifier)
+fun EmptyState(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector = Icons.Outlined.Inbox,
+    title: String? = null,
+    action: String? = null,
+    actionTag: String? = null,
+    onAction: () -> Unit = {},
+) {
+    IllustratedEmpty(text, icon, modifier, title, action, actionTag, onAction)
 }
 
 /** What went wrong, in words for people: offline, or the server's own message. */

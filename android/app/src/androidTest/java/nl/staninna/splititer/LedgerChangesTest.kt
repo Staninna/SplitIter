@@ -233,8 +233,8 @@ class LedgerChangesTest {
         tap("confirm_ok")
         compose.waitUntil(30_000) { posted("ledger.delete_requested").isNotEmpty() }
         compose.waitUntilExactlyOneExists(hasTestTag("delete_card"), 15_000)
-        compose.waitUntilExactlyOneExists(hasText("You asked to delete this ledger"), 5_000)
-        compose.waitUntilExactlyOneExists(hasText("1 of 3 agreed. Waiting for Buddy and Cleo."), 5_000)
+        compose.waitUntilExactlyOneExists(hasText("You asked to delete this group"), 5_000)
+        compose.waitUntilExactlyOneExists(hasText("1 of 3 said yes. Waiting for Buddy and Cleo."), 5_000)
         assertTrue(gone("delete_agree"))
         assertTrue(gone("delete_keep"))
         // On another tab too, and the menu offers no second request.
@@ -259,11 +259,11 @@ class LedgerChangesTest {
         request = Triple("req-1", "m2", mutableListOf("m2", "m3"))
         pair()
         openLedger()
-        compose.waitUntilExactlyOneExists(hasText("Buddy asked to delete this ledger"), 10_000)
-        compose.waitUntilExactlyOneExists(hasText("2 of 3 agreed. Waiting for Tester."), 5_000)
+        compose.waitUntilExactlyOneExists(hasText("Buddy wants to delete this group"), 10_000)
+        compose.waitUntilExactlyOneExists(hasText("2 of 3 said yes. Waiting for Tester."), 5_000)
         assertTrue(gone("delete_cancel"))
         tap("delete_agree")
-        compose.waitUntilExactlyOneExists(hasText("Delete this ledger for everyone?"), 5_000)
+        compose.waitUntilExactlyOneExists(hasText("Delete this group for everyone?"), 5_000)
         compose.waitUntilExactlyOneExists(hasTestTag("delete_open"), 5_000)
         tap("confirm_ok")
         compose.waitUntil(30_000) { posted("ledger.delete_confirmed").isNotEmpty() }

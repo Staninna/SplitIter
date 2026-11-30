@@ -27,6 +27,7 @@ import nl.staninna.splititer.ui.theme.SplitIterTheme
 import nl.staninna.splititer.ui.theme.wallpaperColours
 import nl.staninna.splititer.ui.welcome.JoinScreen
 import nl.staninna.splititer.ui.welcome.SetupScreen
+import nl.staninna.splititer.ui.welcome.TourScreen
 import nl.staninna.splititer.ui.welcome.WelcomeScreen
 
 class MainActivity : ComponentActivity() {
@@ -78,8 +79,16 @@ class MainActivity : ComponentActivity() {
                             val me by container.me.collectAsStateWithLifecycle(null)
                             LaunchedEffect(p.session.token) { container.refreshMe() }
                             val m = me
+                            // Ended here this session: an answer the server sent before it heard
+                            // about that doesn't bring the tour back.
+                            var toured by rememberSaveable { mutableStateOf(false) }
                             if (m != null && m.setupRequired) {
                                 SetupScreen(container, m)
+                            } else if (m != null && !m.tourSeen && !toured) {
+                                TourScreen(onDone = {
+                                    toured = true
+                                    container.scope.launch { container.finishTour() }
+                                })
                             } else {
                                 SplitIterNavHost(
                                     container = container,

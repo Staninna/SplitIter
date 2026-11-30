@@ -92,6 +92,7 @@ import nl.staninna.splititer.ui.components.DialogDismissButton
 import nl.staninna.splititer.ui.components.DialogIcon
 import nl.staninna.splititer.ui.components.FieldLabel
 import nl.staninna.splititer.ui.components.FormCard
+import nl.staninna.splititer.ui.components.InfoHint
 import nl.staninna.splititer.ui.components.LoadingState
 import nl.staninna.splititer.ui.components.ReceiptPhoto
 import nl.staninna.splititer.ui.components.ShapedAvatar
@@ -122,8 +123,19 @@ fun EntryEditorScreen(
         when {
             mode == EditorMode.RULE && vm.isNew -> R.string.new_rule
             mode == EditorMode.RULE -> R.string.edit_rule
-            vm.isNew -> R.string.new_entry
-            else -> R.string.edit_entry
+            // The title follows the kind picked below it.
+            vm.isNew -> when (form.kind) {
+                "income" -> R.string.new_income
+                "transfer" -> R.string.new_transfer
+                "payment" -> R.string.new_payment
+                else -> R.string.new_entry
+            }
+            else -> when (form.kind) {
+                "income" -> R.string.edit_income
+                "transfer" -> R.string.edit_transfer
+                "payment" -> R.string.edit_payment
+                else -> R.string.edit_entry
+            }
         },
     )
     Scaffold(
@@ -278,7 +290,10 @@ private fun EditorFields(
             if (FormError.PAYER_AMOUNTS in errors || FormError.PAYER_SUM in errors) ErrorLine(stringResource(R.string.error_payer_sum))
         }
 
-        FormCard(title = stringResource(R.string.split)) {
+        FormCard(
+            title = stringResource(R.string.split),
+            hint = { InfoHint("split", stringResource(R.string.hint_split_title), stringResource(R.string.hint_split), compact = true) },
+        ) {
             ConnectedChoice(
                 options = listOf(
                     "equal" to stringResource(R.string.split_equal),
@@ -351,7 +366,10 @@ private fun EditorFields(
                 scope.launch { snackbar.showSnackbar(resources.getString(R.string.no_camera)) }
             })
         } else {
-            FieldLabel(stringResource(R.string.rule_mode))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FieldLabel(stringResource(R.string.rule_mode))
+                InfoHint("rule", stringResource(R.string.hint_rule_title), stringResource(R.string.hint_rule), Modifier.padding(start = 4.dp, top = 8.dp), compact = true)
+            }
             ConnectedChoice(
                 options = listOf("confirm" to stringResource(R.string.rule_mode_confirm), "auto" to stringResource(R.string.rule_mode_auto)),
                 selected = schedule.mode,

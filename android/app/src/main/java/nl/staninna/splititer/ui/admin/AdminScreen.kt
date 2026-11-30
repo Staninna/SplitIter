@@ -254,7 +254,10 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
                     onClick = { creatingGroup = true },
                     modifier = Modifier.padding(bottom = 12.dp).testTag("admin_group_new"),
                 )
-                if (gs != null && gs.isEmpty()) EmptyState(stringResource(R.string.admin_groups_none), icon = Icons.Outlined.Groups)
+                // The New circle row just above is the way in, so the empty state has no button of its own.
+                if (gs != null && gs.isEmpty()) {
+                    EmptyState(stringResource(R.string.admin_groups_none), icon = Icons.Outlined.Groups, title = stringResource(R.string.admin_groups_none_title))
+                }
                 gs.orEmpty().forEachIndexed { i, g ->
                     SegmentedRow(
                         index = i,

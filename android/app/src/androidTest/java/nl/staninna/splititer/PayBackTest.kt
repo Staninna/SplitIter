@@ -243,6 +243,11 @@ class PayBackTest {
         pair()
         balances()
         shows("Did you receive this from Buddy?")
+        // The (i) on a repayment that waits says what waiting means, in one sentence.
+        tap("hint_waiting")
+        shows("A repayment counts once the person who got the money taps Received, or by itself after 7 days.")
+        tap("hint_ok")
+        compose.waitUntil(5_000) { gone("hint_text") }
         tap("pay_received")
         compose.waitUntil(30_000) { posted("settlement.confirmed").isNotEmpty() }
         assertEquals("p1", posted("settlement.confirmed").single()["data"]!!.jsonObject["id"]!!.jsonPrimitive.content)

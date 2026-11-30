@@ -103,6 +103,7 @@ import nl.staninna.splititer.ui.components.EmojiBadge
 import nl.staninna.splititer.ui.components.EmptyState
 import nl.staninna.splititer.ui.components.HeroCard
 import nl.staninna.splititer.ui.components.HeroChip
+import nl.staninna.splititer.ui.components.InfoHint
 import nl.staninna.splititer.ui.components.LoadingState
 import nl.staninna.splititer.ui.components.MenuAction
 import nl.staninna.splititer.ui.components.Notice
@@ -125,6 +126,8 @@ class LedgerActions(
     val onOpenEntry: (String) -> Unit,
     val onNewRule: () -> Unit,
     val onEditRule: (String) -> Unit,
+    /** The next step on an empty tab: a new expense. */
+    val onAddExpense: () -> Unit,
     val showMessage: (String) -> Unit,
 ) {
     fun post(type: String, data: JsonObject) {
@@ -185,7 +188,7 @@ fun LedgerScreen(
     val shown = remember { arrayOfNulls<LedgerState>(1) }
 
     val actions = remember(ledgerId) {
-        LedgerActions(container, ledgerId, onEditEntry, onOpenEntry, onNewRule, onEditRule) { msg ->
+        LedgerActions(container, ledgerId, onEditEntry, onOpenEntry, onNewRule, onEditRule, onAddExpense = { onAddEntry("expense") }) { msg ->
             scope.launch { snackbar.showSnackbar(msg) }
         }
     }
@@ -263,7 +266,8 @@ fun LedgerScreen(
             )
         },
         floatingActionButton = {
-            if (s != null && !readOnly && LedgerTab.entries[tab] == LedgerTab.ENTRIES) {
+            // With no expenses yet, the empty list's own button is the one way to add the first.
+            if (s != null && !readOnly && LedgerTab.entries[tab] == LedgerTab.ENTRIES && (s.entries.isNotEmpty() || queue.isNotEmpty())) {
                 MediumExtendedFloatingActionButton(
                     onClick = { onAddEntry("expense") },
                     expanded = fab.expanded,
@@ -306,7 +310,7 @@ fun LedgerScreen(
                         when (LedgerTab.entries[tab]) {
                             LedgerTab.ENTRIES -> EntriesTab(s, queue, actions, readOnly)
                             LedgerTab.BALANCES -> BalancesTab(s, actions, readOnly, notReceived)
-                            LedgerTab.STATS -> StatsTab(s, container)
+                            LedgerTab.STATS -> StatsTab(s, container, onAddExpense = if (readOnly) null else actions.onAddExpense)
                             LedgerTab.RECURRING -> RecurringTab(s, actions, readOnly)
                             LedgerTab.MEMBERS -> MembersTab(s, actions, readOnly)
                             LedgerTab.ACTIVITY -> ActivityTab(s)
@@ -497,13 +501,21 @@ private fun DeleteRequestCard(state: LedgerState, request: DeleteRequest, action
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Icon(Icons.Outlined.Delete, null)
-                Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.padding(start = 12.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         if (mine) stringResource(R.string.delete_banner_you) else stringResource(R.string.delete_banner_other, state.memberName(request.by)),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     )
                     Text(stringResource(R.string.delete_banner_count, request.agreed.size, total, waiting), style = MaterialTheme.typography.bodyMedium)
                 }
+                InfoHint(
+                    "delete",
+                    stringResource(R.string.hint_delete_title),
+                    stringResource(R.string.hint_delete),
+                    Modifier.padding(start = 8.dp),
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    compact = true,
+                )
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 val onCard = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)

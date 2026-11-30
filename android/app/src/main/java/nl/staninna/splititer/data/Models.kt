@@ -36,6 +36,8 @@ data class Me(
     @SerialName("has_password") val hasPassword: Boolean = false,
     /** No password yet: the app shows only the setup screen. Servers before 0.5 leave it out. */
     @SerialName("setup_required") val setupRequired: Boolean = false,
+    /** Saw or skipped the first-run tour, on any device or the website. Servers before 0.5 leave it out: no tour. */
+    @SerialName("tour_seen") val tourSeen: Boolean = true,
 )
 
 /**

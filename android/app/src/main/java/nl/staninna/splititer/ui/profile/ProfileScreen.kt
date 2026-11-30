@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AccountBalance
@@ -111,7 +112,7 @@ private enum class Editing { NAME, IBAN, ALIAS, PASSWORD }
 /** Name, IBAN, username, password, colour, language, notifications, devices and pairing another device. Needs the server. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit) {
+fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit, onTour: () -> Unit = {}) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -288,6 +289,17 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
                     }
                 },
                 modifier = Modifier.padding(top = 12.dp).testTag("pair_other"),
+            )
+
+            SectionHeader(stringResource(R.string.help))
+            SettingRow(
+                0,
+                1,
+                Icons.AutoMirrored.Outlined.HelpOutline,
+                stringResource(R.string.tour_replay),
+                stringResource(R.string.tour_replay_help),
+                Modifier.testTag("profile_tour"),
+                onClick = onTour,
             )
 
             SectionHeader(stringResource(R.string.server))

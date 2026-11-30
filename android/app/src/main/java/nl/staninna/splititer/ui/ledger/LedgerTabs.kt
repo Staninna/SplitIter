@@ -83,6 +83,7 @@ import nl.staninna.splititer.ui.components.ConfirmDialog
 import nl.staninna.splititer.ui.components.DialogConfirmButton
 import nl.staninna.splititer.ui.components.EmojiBadge
 import nl.staninna.splititer.ui.components.EmptyState
+import nl.staninna.splititer.ui.components.InfoHint
 import nl.staninna.splititer.ui.components.MoneyPill
 import nl.staninna.splititer.ui.components.QrCard
 import nl.staninna.splititer.ui.components.SectionHeader
@@ -167,7 +168,16 @@ fun EntriesTab(state: LedgerState, queue: List<QueuedEvent>, actions: LedgerActi
             itemsIndexed(queue, key = { _, it -> "q:${it.seq}" }) { i, it -> QueuedRow(state, it, actions, i, queue.size) }
         }
         if (state.entries.isEmpty() && queue.isEmpty()) {
-            item { EmptyState(stringResource(R.string.no_entries), icon = Icons.AutoMirrored.Outlined.ReceiptLong) }
+            item {
+                EmptyState(
+                    stringResource(R.string.no_entries),
+                    icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                    title = stringResource(R.string.no_entries_title),
+                    action = if (readOnly) null else stringResource(R.string.add_expense),
+                    actionTag = "add_entry",
+                    onAction = actions.onAddExpense,
+                )
+            }
         }
         days.forEach { (date, entries) ->
             item(key = "day:$date") {
@@ -353,7 +363,11 @@ fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean, n
             item { SectionHeader(stringResource(R.string.pay_section)) }
             items(cards, key = { it.key }) { card -> PayCardView(state, card, actions, readOnly, onDialog = { payDialog = it }) }
         }
-        item { SectionHeader(stringResource(R.string.balances)) }
+        item {
+            SectionHeader(stringResource(R.string.balances)) {
+                InfoHint("balances", stringResource(R.string.hint_balances_title), stringResource(R.string.hint_balances))
+            }
+        }
         itemsIndexed(shown, key = { _, it -> "m:" + it.id }) { i, m ->
             SegmentedRow(
                 index = i,
@@ -380,10 +394,19 @@ fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean, n
                 }
             }
         }
-        item { SectionHeader(stringResource(R.string.settle_up)) }
         if (state.settle.isEmpty()) {
-            item { EmptyState(stringResource(R.string.all_settled), icon = Icons.Outlined.Handshake) }
+            item {
+                EmptyState(
+                    stringResource(R.string.all_settled),
+                    icon = Icons.Outlined.Handshake,
+                    title = stringResource(R.string.all_settled_title),
+                    action = if (readOnly) null else stringResource(R.string.add_expense),
+                    actionTag = "empty_add_entry",
+                    onAction = actions.onAddExpense,
+                )
+            }
         } else {
+            item { SectionHeader(stringResource(R.string.settle_up)) }
             item {
                 Text(
                     stringResource(R.string.settle_explain),
@@ -581,7 +604,9 @@ fun ActivityTab(state: LedgerState) {
     }
     val time = DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT)
     LazyColumn(Modifier.fillMaxSize().testTag("activity_list")) {
-        if (state.activity.isEmpty()) item { EmptyState(stringResource(R.string.no_activity), icon = Icons.Outlined.History) }
+        if (state.activity.isEmpty()) {
+            item { EmptyState(stringResource(R.string.no_activity), icon = Icons.Outlined.History, title = stringResource(R.string.no_activity_title)) }
+        }
         days.forEach { (date, items) ->
             item(key = "day:$date") {
                 Text(

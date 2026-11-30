@@ -93,6 +93,20 @@ fun RecurringTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) 
     var stopping by remember { mutableStateOf<Rule?>(null) }
     val rules = state.rules.sortedBy { it.stopped }
     LazyColumn(Modifier.fillMaxSize().testTag("rules_list")) {
+        // Nothing repeats yet: one empty state that says what this tab is for, its button the way in.
+        if (rules.isEmpty() && state.due.isEmpty()) {
+            item {
+                EmptyState(
+                    stringResource(R.string.no_rules),
+                    icon = Icons.Outlined.Repeat,
+                    title = stringResource(R.string.no_rules_title),
+                    action = if (readOnly) null else stringResource(R.string.new_rule),
+                    actionTag = "new_rule",
+                    onAction = actions.onNewRule,
+                )
+            }
+            return@LazyColumn
+        }
         if (!readOnly) {
             item {
                 ActionRow(
@@ -114,7 +128,6 @@ fun RecurringTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) 
             }
         }
         item { SectionHeader(stringResource(R.string.rules)) }
-        if (rules.isEmpty()) item { EmptyState(stringResource(R.string.no_rules), icon = Icons.Outlined.Repeat) }
         itemsIndexed(rules, key = { _, it -> "r:" + it.id }) { i, rule ->
             RuleRow(state, rule, i, rules.size, readOnly, actions, onStop = { stopping = rule })
         }

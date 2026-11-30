@@ -121,7 +121,7 @@ class SetupGateTest {
         compose.onNodeWithTag("setup_alias").performTextInput("taken")
         compose.onNodeWithTag("setup_password").performTextInput("annas-password")
         tap("setup_button")
-        compose.waitUntilAtLeastOneExists(hasText("Another account already has that username."), 10_000)
+        compose.waitUntilAtLeastOneExists(hasText("Someone else already has that username."), 10_000)
         assertTrue(compose.onAllNodes(hasTestTag("new_ledger")).fetchSemanticsNodes().isEmpty())
 
         compose.onNodeWithTag("setup_alias").performTextReplacement("anna")

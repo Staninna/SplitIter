@@ -140,6 +140,9 @@ fun HomeScreen(
         ) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    // A new account has nothing to add up yet: the empty state says what a group is for, with the
+    // one button to start one in the middle, in place of the floating button and a hero of zeros.
+    val nothing = ledgers?.isEmpty() == true && queue.none { it.type == Events.LEDGER_CREATED }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val fab = rememberFabExpansion()
     Scaffold(
@@ -168,13 +171,15 @@ fun HomeScreen(
             )
         },
         floatingActionButton = {
-            MediumExtendedFloatingActionButton(
-                onClick = onNewLedger,
-                expanded = fab.expanded,
-                icon = { Icon(Icons.Outlined.Add, null) },
-                text = { Text(stringResource(R.string.new_ledger)) },
-                modifier = Modifier.testTag("new_ledger"),
-            )
+            if (!nothing) {
+                MediumExtendedFloatingActionButton(
+                    onClick = onNewLedger,
+                    expanded = fab.expanded,
+                    icon = { Icon(Icons.Outlined.Add, null) },
+                    text = { Text(stringResource(R.string.new_ledger)) },
+                    modifier = Modifier.testTag("new_ledger"),
+                )
+            }
         },
     ) { padding ->
         RefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.padding(padding).fillMaxSize()) {
@@ -187,6 +192,20 @@ fun HomeScreen(
             LazyColumn(Modifier.fillMaxSize().testTag("home_list")) {
                 item { SyncNotice(queue) }
                 error?.let { item { Notice(Icons.Outlined.CloudOff, it, action = stringResource(R.string.retry), onAction = ::refresh) } }
+                if (nothing) {
+                    item(key = "empty") {
+                        EmptyState(
+                            stringResource(R.string.no_ledgers),
+                            Modifier.padding(top = 32.dp),
+                            icon = Icons.Outlined.Groups,
+                            title = stringResource(R.string.no_ledgers_title),
+                            action = stringResource(R.string.no_ledgers_button),
+                            actionTag = "new_ledger",
+                            onAction = onNewLedger,
+                        )
+                    }
+                    return@LazyColumn
+                }
                 item(key = "hero") { HomeHero(totals, people, Modifier.padding(top = 4.dp, bottom = 8.dp)) }
                 if (owing.isNotEmpty()) {
                     item(key = "people_title") { SectionHeader(stringResource(R.string.people)) }
@@ -204,7 +223,8 @@ fun HomeScreen(
                 if (ledgers == null && refreshing) {
                     item { Row(Modifier.fillMaxWidth().padding(32.dp), horizontalArrangement = Arrangement.Center) { LoadingIndicator() } }
                 } else if (count == 0) {
-                    item { EmptyState(stringResource(R.string.no_ledgers), icon = Icons.Outlined.Groups) }
+                    // Only archived groups: the floating button starts a new one.
+                    item { EmptyState(stringResource(R.string.no_ledgers), icon = Icons.Outlined.Groups, title = stringResource(R.string.no_ledgers_title)) }
                 }
                 itemsIndexed(pendingLedgers, key = { _, it -> "q:" + it.seq }) { i, it ->
                     PendingLedgerRow(it, i, count, onOpen = { onOpenLedger(it.ledgerId) })

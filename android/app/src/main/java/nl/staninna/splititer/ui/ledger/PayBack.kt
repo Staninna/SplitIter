@@ -68,6 +68,7 @@ import nl.staninna.splititer.ui.components.ConfirmDialog
 import nl.staninna.splititer.ui.components.DialogConfirmButton
 import nl.staninna.splititer.ui.components.DialogDismissButton
 import nl.staninna.splititer.ui.components.DialogIcon
+import nl.staninna.splititer.ui.components.InfoHint
 import nl.staninna.splititer.ui.components.ShapedAvatar
 import nl.staninna.splititer.ui.components.clipEntry
 import nl.staninna.splititer.ui.components.formatDate
@@ -192,6 +193,7 @@ fun PayCardView(state: LedgerState, card: PayCard, actions: LedgerActions, readO
                         title = if (mine) stringResource(R.string.pay_check, state.memberName(payer)) else stringResource(R.string.pay_waiting, state.memberName(receiver)),
                         sub = if (mine) stringResource(R.string.pay_check_sub) else stringResource(R.string.pay_waiting_sub, state.memberName(receiver)),
                         amount = Money.format(e.amount, e.currency),
+                        hint = { InfoHint("waiting", stringResource(R.string.hint_waiting_title), stringResource(R.string.hint_waiting), compact = true) },
                     )
                     if (mine && !readOnly) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,11 +211,14 @@ fun PayCardView(state: LedgerState, card: PayCard, actions: LedgerActions, readO
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PayHead(avatar: String, title: String, sub: String, amount: String) {
+private fun PayHead(avatar: String, title: String, sub: String, amount: String, hint: (@Composable () -> Unit)? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         ShapedAvatar(avatar, size = 40.dp)
         Column(Modifier.padding(start = 12.dp, end = 8.dp).weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium)
+                hint?.invoke()
+            }
             Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(amount, style = MaterialTheme.typography.headlineSmallEmphasized)

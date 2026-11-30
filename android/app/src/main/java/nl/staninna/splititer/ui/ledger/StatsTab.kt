@@ -73,7 +73,7 @@ import java.time.format.TextStyle
 /** Expense stats from the server, drawn here: total, per category, per member and per month. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun StatsTab(state: LedgerState, container: AppContainer) {
+fun StatsTab(state: LedgerState, container: AppContainer, onAddExpense: (() -> Unit)? = null) {
     val context = LocalContext.current
     var range by rememberSaveable { mutableStateOf("all") }
     // The website's free date range; either end may stay open.
@@ -127,7 +127,21 @@ fun StatsTab(state: LedgerState, container: AppContainer) {
         val s = stats ?: return@LazyColumn
         item { TotalCard(s, rangeLabel) }
         if (s.total == 0L) {
-            item { EmptyState(stringResource(R.string.stats_empty), icon = Icons.Outlined.BarChart) }
+            // Another period may have some; with all time empty, the next step is a first expense.
+            item {
+                EmptyState(
+                    stringResource(R.string.stats_empty),
+                    icon = Icons.Outlined.BarChart,
+                    title = stringResource(R.string.stats_empty_title),
+                    action = when {
+                        range != "all" -> stringResource(R.string.stats_show_all)
+                        onAddExpense != null -> stringResource(R.string.add_expense)
+                        else -> null
+                    },
+                    actionTag = if (range != "all") "stats_show_all" else "empty_add_entry",
+                    onAction = { if (range != "all") range = "all" else onAddExpense?.invoke() },
+                )
+            }
             return@LazyColumn
         }
         item { SectionHeader(stringResource(R.string.stats_by_category)) }

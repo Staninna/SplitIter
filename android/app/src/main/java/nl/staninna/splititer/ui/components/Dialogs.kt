@@ -1,19 +1,25 @@
 package nl.staninna.splititer.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -27,8 +33,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -165,6 +174,42 @@ fun ConfirmDialog(
         },
         dismissButton = { DialogDismissButton(dismiss, onDismiss, Modifier.testTag("confirm_dismiss")) },
     )
+}
+
+/**
+ * The (i) next to a tricky part: tapping it explains that part in one sentence, in a dialog.
+ * [key] names it for tests and for the website's `dialog=hint&h=` address.
+ */
+@Composable
+fun InfoHint(
+    key: String,
+    title: String,
+    text: String,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    /** Takes 24 dp in a line of text; the 40 dp touch target overhangs it. */
+    compact: Boolean = false,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val button = @Composable { m: Modifier ->
+        IconButton(onClick = { open = true }, modifier = m.size(40.dp).testTag("hint_$key")) {
+            Icon(Icons.Outlined.Info, stringResource(R.string.hint_more), Modifier.size(20.dp), tint = tint)
+        }
+    }
+    if (compact) {
+        Box(modifier.size(24.dp), contentAlignment = Alignment.Center) { button(Modifier.requiredSize(40.dp)) }
+    } else {
+        button(modifier)
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            icon = { DialogIcon(Icons.Outlined.Info) },
+            title = { Text(title, textAlign = TextAlign.Center) },
+            text = { Text(text, Modifier.testTag("hint_text")) },
+            confirmButton = { DialogConfirmButton(stringResource(R.string.ok), onClick = { open = false }, modifier = Modifier.testTag("hint_ok")) },
+        )
+    }
 }
 
 /** A bottom sheet with a title and its content in a column, kept clear of the navigation bar. */

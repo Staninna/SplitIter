@@ -506,7 +506,13 @@ fun SegmentedRow(
 /** A rounded card around one part of a form, with an optional heading. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun FormCard(modifier: Modifier = Modifier, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun FormCard(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    /** A compact [InfoHint] after the title. */
+    hint: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -514,12 +520,15 @@ fun FormCard(modifier: Modifier = Modifier, title: String? = null, content: @Com
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (title != null) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp),
-                )
+                Row(Modifier.heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                    hint?.invoke()
+                }
             }
             content()
         }
@@ -558,7 +567,15 @@ fun BottomActionBar(
 /** An empty list as a small composition of Material shapes around an icon, and a sentence. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun IllustratedEmpty(text: String, icon: ImageVector, modifier: Modifier = Modifier) {
+fun IllustratedEmpty(
+    text: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    action: String? = null,
+    actionTag: String? = null,
+    onAction: () -> Unit = {},
+) {
     val c = MaterialTheme.colorScheme
     Column(
         modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp),
@@ -582,7 +599,15 @@ fun IllustratedEmpty(text: String, icon: ImageVector, modifier: Modifier = Modif
                 Icon(icon, null, Modifier.size(44.dp), tint = c.onPrimaryContainer)
             }
         }
-        Text(text, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant, textAlign = TextAlign.Center)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (title != null) Text(title, style = MaterialTheme.typography.titleLarge, color = c.onSurface, textAlign = TextAlign.Center)
+            Text(text, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
+        if (action != null) {
+            Button(onClick = onAction, shapes = ButtonDefaults.shapes(), modifier = Modifier.heightIn(min = 48.dp).then(if (actionTag != null) Modifier.testTag(actionTag) else Modifier)) {
+                Text(action)
+            }
+        }
     }
 }
 

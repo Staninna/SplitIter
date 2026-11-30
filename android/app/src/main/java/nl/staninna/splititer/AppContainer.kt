@@ -19,10 +19,12 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import nl.staninna.splititer.data.AccountColour
 import nl.staninna.splititer.data.AdminGroup
 import nl.staninna.splititer.data.AdminUser
@@ -209,6 +211,15 @@ class AppContainer(val context: Context) {
     suspend fun finishSetup(request: SetupRequest): Result<Unit> = online { api ->
         val me = api.setup(request)
         store("me", ApiJson.encodeToString(Me.serializer(), me))
+    }
+
+    /**
+     * The first-run tour was finished or skipped: it goes at once on this phone, and the server
+     * remembers it for the account's other devices and the website.
+     */
+    suspend fun finishTour(): Result<Unit> {
+        me.first()?.let { store("me", ApiJson.encodeToString(Me.serializer(), it.copy(tourSeen = true))) }
+        return online { api -> store("me", ApiJson.encodeToString(Me.serializer(), api.patchMe(buildJsonObject { put("tour_seen", true) }))) }
     }
 
     /** Signs this phone out: the server forgets its token when it can be reached, the phone always. */

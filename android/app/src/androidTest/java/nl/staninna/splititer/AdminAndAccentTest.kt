@@ -383,7 +383,7 @@ class AdminAndAccentTest {
         assertTrue(compose.onAllNodes(hasTestTag("admin_invite_card")).fetchSemanticsNodes().isEmpty())
         tap("admin_pair_link")
         compose.waitUntilExactlyOneExists(hasText(server.url("/invite/again-u2").toString()), 10_000)
-        compose.waitUntilExactlyOneExists(hasText("Pairing link for Bob"), 5_000)
+        compose.waitUntilExactlyOneExists(hasText("Sign-in link for Bob"), 5_000)
         assertTrue(compose.onAllNodes(hasTestTag("link_send")).fetchSemanticsNodes().isEmpty())
         tap("link_close")
         compose.onNodeWithTag("admin_revoke_d2").performScrollTo()
@@ -517,7 +517,7 @@ class AdminAndAccentTest {
         tap("profile")
         compose.waitUntilExactlyOneExists(hasTestTag("accent_system_note"), 5_000)
         compose.onNodeWithTag("accent_system_note").performScrollTo()
-        compose.waitUntilExactlyOneExists(hasText("Phone colours from the wallpaper of Pixel test."), 5_000)
+        compose.waitUntilExactlyOneExists(hasText("The colours of the wallpaper on Pixel test."), 5_000)
         pause(2_000)
 
         // Coming back with the same wallpaper sends nothing new.
@@ -530,7 +530,7 @@ class AdminAndAccentTest {
         tap("accent_1e88e5")
         waitForCall("PUT /api/me/accent {\"accent\":\"1e88e5\"}")
         compose.waitUntil(10_000) { runBlocking { container.colour.first()?.let { it.mode == "seed" && it.phone != null } == true } }
-        compose.waitUntilExactlyOneExists(hasText("Phone colours from the wallpaper of Pixel test."), 5_000)
+        compose.waitUntilExactlyOneExists(hasText("The colours of the wallpaper on Pixel test."), 5_000)
         pause(2_000)
         // The website can switch back too; the app follows on its next look.
         showPhone = true
@@ -604,7 +604,7 @@ class AdminAndAccentTest {
         chip("Bob", "Joined · last seen ", substring = true)
         chip("Cleo", "Joined")
         chip("Stan", "Joined · last seen ", substring = true)
-        chip("Old", "Disabled")
+        chip("Old", "Blocked")
 
         // In the order the server sends: invited, joined, disabled.
         val order = listOf("Anna", "Bob", "Cleo", "Stan", "Old").map { top("admin_user_$it") }
