@@ -262,6 +262,8 @@
     <string name="leave_title">Leave this group, %1$s?</string>
     <string name="ledger_gone">You are no longer in this group.</string>
     <string name="ledger_missing">This group is not on this phone yet.</string>
+    <string name="ledger_offline">This group is not on this phone yet. Try again once you are online.</string>
+    <string name="ledger_offline_title">No connection</string>
     <string name="ledger_name">Name</string>
     <string name="ledger_spent">%1$s spent</string>
     <string name="ledgers">Groups</string>

@@ -261,6 +261,8 @@
     <string name="leave_title">Deze groep verlaten, %1$s?</string>
     <string name="ledger_gone">Je zit niet meer in deze groep.</string>
     <string name="ledger_missing">Deze groep staat nog niet op deze telefoon.</string>
+    <string name="ledger_offline">Deze groep staat nog niet op deze telefoon. Probeer het opnieuw zodra je online bent.</string>
+    <string name="ledger_offline_title">Geen verbinding</string>
     <string name="ledger_name">Naam</string>
     <string name="ledger_spent">%1$s uitgegeven</string>
     <string name="ledgers">Groepen</string>

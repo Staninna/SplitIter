@@ -180,6 +180,7 @@ fun LedgerScreen(
     var loaded by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var offline by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(if (initialTab == "balances") LedgerTab.BALANCES.ordinal else 0) }
     var renaming by rememberSaveable { mutableStateOf(false) }
     var archiving by rememberSaveable { mutableStateOf(false) }
@@ -201,7 +202,9 @@ fun LedgerScreen(
     fun refresh() {
         refreshing = true
         scope.launch {
-            error = container.refreshLedger(ledgerId).exceptionOrNull()?.let {
+            val failure = container.refreshLedger(ledgerId).exceptionOrNull()
+            offline = failure is java.io.IOException
+            error = failure?.let {
                 // A ledger made offline isn't on the server yet; that is not an error to show.
                 if (it is HttpError && it.status == 404 && queue.any { q -> q.type == Events.LEDGER_CREATED }) null
                 else it.userMessage(context)
@@ -286,7 +289,19 @@ fun LedgerScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (s == null) {
-                if (refreshing || !loaded) LoadingState() else EmptyState(error ?: stringResource(R.string.ledger_missing), icon = Icons.Outlined.SearchOff)
+                when {
+                    refreshing || !loaded -> LoadingState()
+                    // Nothing saved to show: "you see what was saved last" would not be true here.
+                    error != null -> EmptyState(
+                        if (offline) stringResource(R.string.ledger_offline) else error.orEmpty(),
+                        icon = Icons.Outlined.CloudOff,
+                        title = if (offline) stringResource(R.string.ledger_offline_title) else null,
+                        action = stringResource(R.string.retry),
+                        actionTag = "ledger_retry",
+                        onAction = ::refresh,
+                    )
+                    else -> EmptyState(stringResource(R.string.ledger_missing), icon = Icons.Outlined.SearchOff)
+                }
                 return@Column
             }
             // The refresh goes around the header, not inside it: see RefreshBox.
