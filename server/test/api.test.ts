@@ -904,19 +904,29 @@ describe("devices", () => {
 });
 
 describe("first-run tour", () => {
+  // Pairing is rate-limited per address; these come from addresses of their own.
+  let n = 0;
+  const device = async (userId: string) =>
+    (await call("POST", "/api/pair", undefined, { token: store.createInvite(userId), device_name: "test" }, { "cf-connecting-ip": `10.2.0.${++n}` })).json
+      .token as string;
+  const account = async (name: string) => {
+    const u = store.createUser(name, false);
+    await store.setPassword(u.id, "test-password");
+    return { id: u.id, token: await device(u.id) };
+  };
+
   test("shows once per account, whichever device or browser saw it", async () => {
-    const t = await pair("Tara");
+    const t = await account("Tara");
     expect((await call("GET", "/api/me", t.token)).json.tour_seen).toBe(false);
     const seen = await call("PATCH", "/api/me", t.token, { tour_seen: true });
     expect(seen.status).toBe(200);
     expect(seen.json.tour_seen).toBe(true);
     // A second device of the same account doesn't show it again.
-    const other = await call("POST", "/api/pair", undefined, { token: store.createInvite(t.id), device_name: "second" });
-    expect((await call("GET", "/api/me", other.json.token)).json.tour_seen).toBe(true);
+    expect((await call("GET", "/api/me", await device(t.id))).json.tour_seen).toBe(true);
     expect(store.user(t.id)!.tour_seen).toBe(true);
     expect((await call("PATCH", "/api/me", t.token, { tour_seen: "yes" })).status).toBe(422);
     // Another account still has it to come.
-    expect((await call("GET", "/api/me", (await pair("Uri")).token)).json.tour_seen).toBe(false);
+    expect((await call("GET", "/api/me", (await account("Uri")).token)).json.tour_seen).toBe(false);
   });
 });
 
