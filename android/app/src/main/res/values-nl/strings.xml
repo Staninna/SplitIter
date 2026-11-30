@@ -347,6 +347,7 @@
     <string name="photo_failed">Die foto kon niet gelezen worden.</string>
     <string name="photo_pick">Foto kiezen</string>
     <string name="photo_remove">Weghalen</string>
+    <string name="photo_open">Foto groot bekijken</string>
     <string name="photo_take">Foto maken</string>
     <string name="photo_unavailable">Foto niet beschikbaar zonder verbinding</string>
     <string name="pick_currency">Valuta kiezen</string>

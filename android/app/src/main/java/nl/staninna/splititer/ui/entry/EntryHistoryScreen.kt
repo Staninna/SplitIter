@@ -1,5 +1,6 @@
 package nl.staninna.splititer.ui.entry
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -33,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,7 @@ import nl.staninna.splititer.ui.components.HeroChip
 import nl.staninna.splititer.ui.components.LoadingState
 import nl.staninna.splititer.ui.components.MoneyPill
 import nl.staninna.splititer.ui.components.Notice
+import nl.staninna.splititer.ui.components.PhotoViewer
 import nl.staninna.splititer.ui.components.ReceiptPhoto
 import nl.staninna.splititer.ui.components.SectionHeader
 import nl.staninna.splititer.ui.components.SegmentedRow
@@ -137,11 +140,20 @@ fun EntryHistoryScreen(container: AppContainer, ledgerId: String, entryId: Strin
                 }
                 entry.photo?.let { uuid ->
                     item {
+                        // A tap shows it large, as the website opens it in full.
+                        var large by rememberSaveable { mutableStateOf(false) }
                         ReceiptPhoto(
                             container,
                             uuid,
-                            Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(horizontal = 16.dp, vertical = 8.dp).clip(MaterialTheme.shapes.extraLarge),
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 480.dp)
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .clip(MaterialTheme.shapes.extraLarge)
+                                .clickable(onClickLabel = stringResource(R.string.photo_open)) { large = true }
+                                .testTag("entry_photo"),
                         )
+                        if (large) PhotoViewer(container, uuid, onDismiss = { large = false })
                     }
                 }
                 item { SectionHeader(stringResource(R.string.effects)) }

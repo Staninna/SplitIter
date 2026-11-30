@@ -348,6 +348,7 @@
     <string name="photo_failed">That photo could not be read.</string>
     <string name="photo_pick">Choose photo</string>
     <string name="photo_remove">Remove</string>
+    <string name="photo_open">Show the photo large</string>
     <string name="photo_take">Take photo</string>
     <string name="photo_unavailable">Photo not available offline</string>
     <string name="pick_currency">Pick currency</string>
