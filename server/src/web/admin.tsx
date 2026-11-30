@@ -6,10 +6,10 @@ import { Hono } from "hono";
 import { pairingUrl, resetUrl } from "../api";
 import { DomainError } from "../domain";
 import type { Env } from "../http";
-import type { T } from "../i18n";
-import type { Group, User } from "../store";
+import { type Locale, type T, translator } from "../i18n";
+import { type Status, statusOf, type Group, type User } from "../store";
 import { closeHref, ConfirmDialog, Dialog, DialogActions, LinkDialog, openHref, TextInputDialog } from "./dialogs";
-import { Avatar, Empty, HeroCard, HeroChip, Icon, icons, mediumDateTime, Page, SectionHeader } from "./layout";
+import { Avatar, Empty, HeroCard, HeroChip, Icon, icons, mediumDate, mediumDateTime, Page, SectionHeader } from "./layout";
 import { ActionRow, AvatarStack, FormCard, IconBadge, Row, Switch, TagPill } from "./parts";
 import { back, base, errMsg, Flash, membersText, qrSvg, refused, tr, type WebCtx } from "./routes";
 
@@ -36,8 +36,20 @@ async function MadeLink({ c, t, close }: { c: WebCtx; t: T; close: string }) {
   );
 }
 
-/** An account in the list: avatar, name with Admin and Disabled pills, email and devices, groups. */
-function UserRow({ t, u, devices, groups }: { t: T; u: User; devices: number; groups: { id: string; name: string }[] }) {
+/** Where someone stands, as a chip: invited, or joined and when they were last seen. Disabled has its own pill. */
+function StatusChip({ t, status, lastSeen, locale, id }: { t: T; status: Status; lastSeen: string | null; locale: Locale; id: string }) {
+  if (status === "disabled") return null;
+  const text = status === "invited" ? t("status.invited") : lastSeen ? t("status.joined", { when: mediumDate(lastSeen, locale) }) : t("status.joined.never");
+  return (
+    <span class={`status-chip ${status}`} id={id}>
+      <Icon d={status === "invited" ? icons.schedule : icons.checkCircle} size={16} />
+      {text}
+    </span>
+  );
+}
+
+/** An account in the list: avatar, name with Admin and Disabled pills, its status, email and devices, groups. */
+function UserRow({ t, u, devices, groups, lastSeen, locale }: { t: T; u: User; devices: number; groups: { id: string; name: string }[]; lastSeen: string | null; locale: Locale }) {
   return (
     <Row
       href={userUrl(u.id)}
@@ -53,6 +65,7 @@ function UserRow({ t, u, devices, groups }: { t: T; u: User; devices: number; gr
       }
       sub={
         <span class="sub-stack">
+          <StatusChip t={t} status={statusOf(u)} lastSeen={lastSeen} locale={locale} id={`status-${u.id}`} />
           <span class="sub-line">{[u.email, u.alias, plural(t, "admin.devices", devices)].filter(Boolean).join(" · ")}</span>
           {groups.length > 0 && (
             <span class="pill-row">
@@ -64,6 +77,42 @@ function UserRow({ t, u, devices, groups }: { t: T; u: User; devices: number; gr
         </span>
       }
     />
+  );
+}
+
+/**
+ * Send invite: the ready-made message for this person in the language the admin picks, their own
+ * to start with. Send opens the browser's share sheet, or copies where there is none.
+ */
+function SendDialog({ t, close, here, name, admin, url, lang }: { t: T; close: string; here: string; name: string; admin: string; url: string; lang: Locale }) {
+  const message = translator(lang)("invite.message", { name, admin, url });
+  const languages: [Locale, string][] = [
+    ["en", "English"],
+    ["nl", "Nederlands"],
+  ];
+  return (
+    <Dialog t={t} close={close} icon={icons.send} title={t("invite.send")} class="send-dialog" id="send">
+      <p class="dialog-label">{t("invite.send.language")}</p>
+      <nav class="segmented send-language" aria-label={t("invite.send.language")}>
+        {languages.map(([code, label]) => (
+          <a class={code === lang ? "seg active" : "seg"} href={openHref(here, "send", { lang: code })} aria-current={code === lang ? "true" : undefined} lang={code}>
+            <span>{label}</span>
+          </a>
+        ))}
+      </nav>
+      <textarea class="link-url invite-message" readonly rows={4} aria-label={t("invite.send")} spellcheck={false} lang={lang}>
+        {message}
+      </textarea>
+      <div class="dialog-actions">
+        <button class="btn text" type="button" data-copy={message} data-copied={t("copied")}>
+          {t("copy")}
+        </button>
+        <button class="btn filled" type="button" data-send={message} data-copied={t("copied")} id="send-button">
+          <Icon d={icons.send} size={18} />
+          {t("invite.send.button")}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -88,7 +137,7 @@ export function adminRoutes() {
   async function accountsPage(c: WebCtx, typed?: { dialog: "new" | "group"; f: FormData; err: string }) {
     const t = tr(c);
     const store = c.get("store");
-    const users = store.users();
+    const users = store.usersByStatus();
     const groups = store.groups();
     const here = c.req.method === "GET" ? c.req.url : "/admin";
     const close = closeHref(here, ["link", "for", "kind"]);
@@ -113,7 +162,7 @@ export function adminRoutes() {
         ) : (
           <div class="list">
             {users.map((u) => (
-              <UserRow t={t} u={u} devices={store.devices(u.id).length} groups={store.groupsOf(u.id)} />
+              <UserRow t={t} u={u} devices={store.devices(u.id).length} groups={store.groupsOf(u.id)} lastSeen={store.lastSeen(u.id)} locale={c.get("locale")} />
             ))}
           </div>
         )}
@@ -180,8 +229,9 @@ export function adminRoutes() {
     // Checked before the account exists, so a bad email doesn't leave a half-made account behind.
     const u = store.createUser(name, f.get("admin") === "1");
     if (email) store.setEmail(u.id, email);
-    const url = pairingUrl(c.get("config").publicUrl, store.createInvite(u.id, "pair"));
-    return c.redirect(`/admin?link=${encodeURIComponent(url)}&for=${encodeURIComponent(u.name)}`, 303);
+    store.createInvite(u.id, "pair", c.get("user").id);
+    // On to their page, with their invite open to send.
+    return c.redirect(`${userUrl(u.id)}?dialog=invite`, 303);
   });
 
   admin.post("/groups", async (c) => {
@@ -203,7 +253,7 @@ export function adminRoutes() {
     const u = store.user(c.req.param("id") ?? "");
     // A refused form comes back from its POST address; links on the page start from the page's own.
     const here = c.req.method === "GET" ? c.req.url : userUrl(u?.id ?? "");
-    const close = closeHref(here, ["link", "for", "kind", "d"]);
+    const close = closeHref(here, ["link", "for", "kind", "d", "lang"]);
     if (!u)
       return c.html(
         <Page {...base(c)} title={t("admin.title")} nav="admin" back="/admin">
@@ -216,6 +266,13 @@ export function adminRoutes() {
     const others = store.groups().filter((g) => !mine.some((m) => m.id === g.id));
     const self = u.id === me.id;
     const dialog = c.req.query("dialog");
+    const invited = statusOf(u) === "invited";
+    const pending = invited ? store.pendingInvite(u.id) : null;
+    const inviteUrl = pending ? pairingUrl(c.get("config").publicUrl, pending.token) : null;
+    const inviter = pending?.invited_by ? store.user(pending.invited_by) : null;
+    // The language of the invite message: the one picked, or the admin's own.
+    const picked = c.req.query("lang");
+    const lang: Locale = picked === "en" || picked === "nl" ? picked : c.get("locale");
     const revoking = dialog === "revoke" ? devices.find((d) => d.id === c.req.query("d")) : undefined;
     const act = (action: string) => ({ action: `/admin/users/${u.id}`, fields: { action } });
     return c.html(
@@ -235,6 +292,48 @@ export function adminRoutes() {
             {u.disabled && <HeroChip icon={icons.block}>{t("admin.disabled")}</HeroChip>}
           </span>
         </HeroCard>
+
+        {invited && (
+          <>
+            <SectionHeader>{t("invite.card")}</SectionHeader>
+            <FormCard class="invite-card">
+              {pending ? (
+                <>
+                  <p class="card-text">{t("invite.pending", { name: u.name })}</p>
+                  <p class="card-help">
+                    {inviter
+                      ? t("invite.made", { date: mediumDate(pending.created_at, c.get("locale")), admin: inviter.name })
+                      : t("invite.made.nobody", { date: mediumDate(pending.created_at, c.get("locale")) })}
+                  </p>
+                  <div class="button-row">
+                    <a class="btn filled" href={openHref(here, "send")} id="invite-send">
+                      <Icon d={icons.send} size={18} />
+                      {t("invite.send")}
+                    </a>
+                    <a class="btn tonal" href={openHref(here, "invite")} id="invite-show">
+                      <Icon d={icons.qrCode2} size={18} />
+                      {t("invite.show")}
+                    </a>
+                  </div>
+                  <a class="btn text danger invite-cancel" href={openHref(here, "cancel")} id="invite-cancel">
+                    {t("invite.cancel")}
+                  </a>
+                </>
+              ) : (
+                <>
+                  <p class="card-text">{t("invite.none", { name: u.name })}</p>
+                  <form method="post" action={`/admin/users/${u.id}`}>
+                    <input type="hidden" name="action" value="invite" />
+                    <button class="btn filled" type="submit" id="invite-make">
+                      <Icon d={icons.personAdd} size={18} />
+                      {t("invite.make")}
+                    </button>
+                  </form>
+                </>
+              )}
+            </FormCard>
+          </>
+        )}
 
         <SectionHeader>{t("admin.account")}</SectionHeader>
         <FormCard>
@@ -340,13 +439,16 @@ export function adminRoutes() {
             <>
               <p class="card-text">{t("admin.links.help")}</p>
               <div class="button-row">
-                <form method="post" action={`/admin/users/${u.id}`}>
-                  <input type="hidden" name="action" value="invite" />
-                  <button class="btn filled" type="submit">
-                    <Icon d={icons.link} size={18} />
-                    {t("admin.invite")}
-                  </button>
-                </form>
+                {/* Someone invited has their invite above; a pairing link is for one more device. */}
+                {!invited && (
+                  <form method="post" action={`/admin/users/${u.id}`}>
+                    <input type="hidden" name="action" value="invite" />
+                    <button class="btn filled" type="submit">
+                      <Icon d={icons.link} size={18} />
+                      {t("admin.invite")}
+                    </button>
+                  </form>
+                )}
                 <form method="post" action={`/admin/users/${u.id}`}>
                   <input type="hidden" name="action" value="reset" />
                   <button class="btn tonal" type="submit" disabled={!u.email && !u.alias}>
@@ -418,6 +520,31 @@ export function adminRoutes() {
             fields={{ user: u.id }}
           />
         )}
+        {dialog === "invite" && inviteUrl && (
+          <LinkDialog
+            t={t}
+            close={close}
+            title={t("invite.for", { name: u.name })}
+            explain={t("invite.help", { name: u.name })}
+            url={inviteUrl}
+            qr={await qrSvg(inviteUrl)}
+            send={openHref(here, "send")}
+          />
+        )}
+        {dialog === "send" && inviteUrl && <SendDialog t={t} close={close} here={here} name={u.name} admin={me.name} url={inviteUrl} lang={lang} />}
+        {dialog === "cancel" && pending && (
+          <ConfirmDialog
+            t={t}
+            close={close}
+            icon={icons.cancel}
+            destructive
+            title={t("invite.cancel.title", { name: u.name })}
+            text={t("invite.cancel.text")}
+            confirm={t("invite.cancel")}
+            cancel={t("invite.cancel.keep")}
+            {...act("cancel")}
+          />
+        )}
         <MadeLink c={c} t={t} close={close} />
       </Page>,
     );
@@ -462,9 +589,15 @@ export function adminRoutes() {
           }
           return back(c, to, { ok: t("me.saved") });
         }
-        case "invite":
+        case "invite": {
           if (u.disabled) break;
-          return link(pairingUrl(pub, store.createInvite(u.id, "pair")), false);
+          const token = store.createInvite(u.id, "pair", me.id);
+          // An invite has a place on their page; a device link is shown once.
+          return u.has_password ? link(pairingUrl(pub, token), false) : c.redirect(`${to}?dialog=invite`, 303);
+        }
+        case "cancel":
+          if (store.cancelInvite(u.id)) return back(c, to, { ok: t("invite.cancelled") });
+          break;
         case "reset":
           if (u.disabled || (!u.email && !u.alias)) break;
           return link(resetUrl(pub, store.createInvite(u.id, "reset")), true);

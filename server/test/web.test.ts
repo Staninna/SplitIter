@@ -53,7 +53,8 @@ describe("website", () => {
     // Looking at the page doesn't spend the link.
     expect(store.inviteUser(token, "pair")).not.toBeNull();
     const r = await req("POST", `/invite/${token}`);
-    expect(r.location).toBe("/?welcome=1");
+    // Stan has not joined yet, so he chooses how to sign in first.
+    expect(r.location).toBe("/setup");
     expect(cookie).toStartWith("splititer=");
   });
 
@@ -231,8 +232,12 @@ describe("website", () => {
     expect((await req("POST", "/me/password", { current: "wrong", new: "another-one-1" })).location).toContain("err=");
 
     const made = await req("POST", "/admin/users", { name: "Dana", email: "dana@example.org" });
-    expect(made.location).toContain("/admin?link=");
     const dana = store.userByEmail("dana@example.org")!;
+    // The new account's page opens with its invite, ready to send.
+    expect(made.location).toBe(`/admin/u/${dana.id}?dialog=invite`);
+    const invite = await req("GET", made.location!);
+    expect(invite.text).toContain(`/invite/${store.pendingInvite(dana.id)!.token}`);
+    expect(invite.text).toContain("Invite for Dana");
     const reset = await req("POST", `/admin/users/${dana.id}`, { action: "reset" });
     expect(reset.location).toContain("kind=reset");
     const resetToken = decodeURIComponent(reset.location!).match(/\/reset\/([^&#]+)/)![1];
@@ -618,5 +623,104 @@ describe("groups on the website", () => {
     expect(page).toMatch(/class="seg active" href="\/l\/[^"]+\?tab=stats" aria-current="page"><span>All time/);
     const year = new Date().toISOString().slice(0, 4);
     expect((await req("GET", `/l/${id}?tab=stats&from=${year}-01-01`)).text).toMatch(/class="seg active"[^>]*><span>This year/);
+  });
+});
+
+describe("invites on the website", () => {
+  const admin = store.createUser("Mira", true);
+  const signedIn = (async () => {
+    await store.setPassword(admin.id, "miras-password");
+    const saved = cookie;
+    cookie = "";
+    await req("POST", `/invite/${store.createInvite(admin.id, "pair")}`);
+    const mine = cookie;
+    cookie = saved;
+    return mine;
+  })();
+  const asMira = async <R>(fn: () => Promise<R>) => {
+    const saved = cookie;
+    cookie = await signedIn;
+    try {
+      return await fn();
+    } finally {
+      cookie = saved;
+    }
+  };
+  const signedOut = async <R>(fn: () => Promise<R>) => {
+    const saved = cookie;
+    cookie = "";
+    try {
+      return await fn();
+    } finally {
+      cookie = saved;
+    }
+  };
+
+  test("the join page says who invited you, and pairs only from its button", async () => {
+    const roos = await asMira(async () => {
+      await req("POST", "/admin/users", { name: "Roos" });
+      return store.users().find((u) => u.name === "Roos")!;
+    });
+    const token = store.pendingInvite(roos.id)!.token;
+    await signedOut(async () => {
+      const page = await req("GET", `/invite/${token}`);
+      expect(page.text).toContain("Mira invited you");
+      expect(page.text).toContain("Hi Roos! SplitIter keeps track");
+      expect(page.text).toContain('href="/android"');
+      expect(page.text).toContain("Use in browser");
+      expect(store.devices(roos.id)).toHaveLength(0);
+      // The browser pairs and goes on to setup; the invite keeps working for the app.
+      expect((await req("POST", `/invite/${token}`)).location).toBe("/setup");
+      expect(store.inviteUser(token)!.id).toBe(roos.id);
+    });
+    // In Dutch, for someone whose browser asks for it.
+    const nl = await app.fetch(new Request(`https://split.test/invite/${token}`, { headers: { "accept-language": "nl" } }));
+    expect(await nl.text()).toContain("Mira nodigt je uit");
+  });
+
+  test("a device link says whose account it signs in to; a dead link says so", async () => {
+    const token = store.createInvite(admin.id, "pair");
+    await signedOut(async () => {
+      expect((await req("GET", `/invite/${token}`)).text).toContain("Sign in as Mira");
+      expect((await req("GET", "/invite/nope")).text).toContain('class="notice error"');
+    });
+  });
+
+  test("Get the Android app leads to the newest release's APK", async () => {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ assets: [{ name: "SHA256SUMS", browser_download_url: "x" }, { name: "SplitIter-v0.5.0-app-release.apk", browser_download_url: "https://github.com/dl/app.apk" }] }))) as unknown as typeof fetch;
+    try {
+      expect((await signedOut(() => req("GET", "/android"))).location).toBe("https://github.com/dl/app.apk");
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
+  test("an invited person's page shows the same invite, sends it in either language, and cancels it", async () => {
+    await asMira(async () => {
+      await req("POST", "/admin/users", { name: "Sem" });
+      const sem = store.users().find((u) => u.name === "Sem")!;
+      const url = `https://split.test/invite/${store.pendingInvite(sem.id)!.token}`;
+      // The list shows Sem as invited, before the people who joined.
+      const list = (await req("GET", "/admin")).text;
+      expect(list).toContain(`id="status-${sem.id}"`);
+      expect(list.indexOf(`id="user-${sem.id}"`)).toBeLessThan(list.indexOf(`id="user-${admin.id}"`));
+      const page = await req("GET", `/admin/u/${sem.id}`);
+      expect(page.text).toContain("Sem hasn&#39;t joined yet");
+      expect(page.text).toContain("by Mira");
+      expect((await req("GET", `/admin/u/${sem.id}?dialog=invite`)).text).toContain(url);
+      // The message follows the language picked, whatever the page's language.
+      expect((await req("GET", `/admin/u/${sem.id}?dialog=send`)).text).toContain(`Hi Sem, Mira invited you to SplitIter to share expenses. Tap to join: ${url}`);
+      expect((await req("GET", `/admin/u/${sem.id}?dialog=send&lang=nl`)).text).toContain(`Hoi Sem, Mira nodigt je uit voor SplitIter om samen kosten te delen. Tik om mee te doen: ${url}`);
+
+      const cancelled = await req("POST", `/admin/users/${sem.id}`, { action: "cancel" });
+      expect(cancelled.location).toContain("ok=");
+      expect(store.pendingInvite(sem.id)).toBeNull();
+      const after = (await req("GET", `/admin/u/${sem.id}`)).text;
+      expect(after).toContain("There is no invite for Sem right now");
+      expect((await req("POST", `/admin/users/${sem.id}`, { action: "invite" })).location).toBe(`/admin/u/${sem.id}?dialog=invite`);
+      expect(store.pendingInvite(sem.id)).not.toBeNull();
+    });
   });
 });

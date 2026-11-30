@@ -92,6 +92,8 @@ export function ConfirmDialog(p: {
   action: string;
   fields?: Record<string, string>;
   boost?: boolean;
+  /** The dismiss button's words, when "Cancel" would read as the action itself. */
+  cancel?: string;
 }) {
   return (
     <Dialog t={p.t} close={p.close} icon={p.icon} destructive={p.destructive} title={p.title}>
@@ -101,7 +103,7 @@ export function ConfirmDialog(p: {
           <input type="hidden" name={k} value={v} />
         ))}
       </form>
-      <DialogActions t={p.t} close={p.close} confirm={p.confirm} destructive={p.destructive} form="dialog-form" />
+      <DialogActions t={p.t} close={p.close} confirm={p.confirm} destructive={p.destructive} form="dialog-form" cancel={p.cancel} />
     </Dialog>
   );
 }
@@ -154,8 +156,9 @@ export function TextInputDialog(p: {
 /**
  * The app's LinkDialog: a centred title, the QR code on a white card, what the link is for, the
  * link itself on a tonal surface (wrapping, as the app's text does), Copy and Share, and Close.
+ * An invite has Send invite (`send`, the address of that dialog) in place of Share.
  */
-export function LinkDialog({ t, close, title, explain, url, qr }: { t: T; close: string; title: string; explain: string; url: string; qr: string }) {
+export function LinkDialog({ t, close, title, explain, url, qr, send }: { t: T; close: string; title: string; explain: string; url: string; qr: string; send?: string }) {
   return (
     <Dialog t={t} close={close} title={title} class="link-dialog" id="link">
       <div class="link-body">
@@ -169,10 +172,17 @@ export function LinkDialog({ t, close, title, explain, url, qr }: { t: T; close:
             <Icon d={icons.contentCopy} size={18} />
             {t("copy")}
           </button>
-          <button class="btn tonal" type="button" data-share={url} data-title={title}>
-            <Icon d={icons.share} size={18} />
-            {t("share")}
-          </button>
+          {send ? (
+            <a class="btn tonal" href={send} id="link-send">
+              <Icon d={icons.send} size={18} />
+              {t("invite.send")}
+            </a>
+          ) : (
+            <button class="btn tonal" type="button" data-share={url} data-title={title}>
+              <Icon d={icons.share} size={18} />
+              {t("share")}
+            </button>
+          )}
         </div>
       </div>
       <div class="dialog-actions">

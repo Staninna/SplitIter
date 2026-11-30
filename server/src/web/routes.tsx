@@ -263,6 +263,27 @@ function setupPage(c: WebCtx, typed?: { email: string; alias: string; field: Set
   );
 }
 
+/** Where the Android app is released. */
+const RELEASES = "Staninna/SplitIter";
+let apk: { url: string; at: number } | null = null;
+
+/** The download address of the newest release's APK, asked of GitHub at most once an hour once known. */
+async function latestApk(): Promise<string> {
+  if (apk && Date.now() - apk.at < 3600_000) return apk.url;
+  const page = `https://github.com/${RELEASES}/releases/latest`;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${RELEASES}/releases/latest`, {
+      headers: { accept: "application/vnd.github+json", "user-agent": "SplitIter" },
+      signal: AbortSignal.timeout(5000),
+    });
+    const asset = r.ok ? ((await r.json()) as { assets?: { name: string; browser_download_url: string }[] }).assets?.find((a) => a.name.endsWith(".apk")) : undefined;
+    if (asset) apk = { url: asset.browser_download_url, at: Date.now() };
+  } catch {
+    // GitHub didn't answer: the release page has the APK too, one tap further.
+  }
+  return apk?.url ?? page;
+}
+
 export function web() {
   const app = new Hono<Env>();
 
@@ -301,22 +322,30 @@ export function web() {
     return c.redirect("/login", 303);
   });
 
+  // The join page: who invited you and what SplitIter is, then the app or this browser. Looking
+  // uses nothing; only "Use in browser" pairs.
   app.get("/invite/:token", (c) => {
     const t = tr(c);
     const token = c.req.param("token");
-    const u = c.get("store").inviteUser(token, "pair");
+    const info = c.get("store").inviteInfo(token);
+    const u = info?.user;
+    const title = !u ? t("app") : u.has_password ? t("invite.device.title", { name: u.name }) : info.by ? t("invite.title", { admin: info.by }) : t("invite.title.nobody");
     return c.html(
       <Page {...base(c)} title={t("pair.title")} nav={null} bare>
-        <Hero title={t("app")} text={u ? t("pair.text", { name: u.name }) : undefined}>
+        <Hero title={title} text={u ? (u.has_password ? t("invite.device.text") : t("invite.text", { name: u.name })) : undefined} small>
           {u ? (
-            <>
+            <div class="welcome-mode join-buttons">
               <form method="post" action={`/invite/${token}`} hx-boost="false">
                 <button class="btn filled wide" type="submit">
-                  {t("pair.button")}
+                  {t("invite.browser")}
                 </button>
               </form>
-              <p class="welcome-hint">{t("pair.android")}</p>
-            </>
+              <a class="btn tonal wide" href="/android" hx-boost="false">
+                <Icon d={icons.android} size={20} />
+                {t("invite.getapp")}
+              </a>
+              <p class="welcome-hint">{t("invite.hint")}</p>
+            </div>
           ) : (
             <Notice kind="error">{t("pair.invalid")}</Notice>
           )}
@@ -330,8 +359,12 @@ export function web() {
     const r = c.get("store").redeemInvite(c.req.param("token"), deviceName(c.req.header("user-agent")));
     if (!r) return c.redirect(`/invite/${c.req.param("token")}`, 303);
     signIn(c, r.token);
-    return c.redirect("/?welcome=1", 303);
+    // Someone new chooses how to sign in first.
+    return c.redirect(r.user.has_password ? "/?welcome=1" : "/setup", 303);
   });
+
+  // "Get the Android app": the APK of the newest GitHub release, or its page when GitHub can't say.
+  app.get("/android", async (c) => c.redirect(await latestApk(), 302));
 
   app.get("/reset/:token", (c) => {
     const t = tr(c);

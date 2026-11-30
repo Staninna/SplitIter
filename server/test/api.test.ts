@@ -725,3 +725,105 @@ describe("sign-in names and setup", () => {
     expect(new Store(d).userByLogin("OLD")!.id).toBe(u.id);
   });
 });
+
+describe("invites", () => {
+  let n = 0;
+  const from = () => ({ "cf-connecting-ip": `10.1.0.${++n}` });
+  const pairWith = (url: string, device = "phone") => call("POST", "/api/pair", undefined, { token: url.split("/").pop(), device_name: device }, from());
+  const row = async (id: string) => (await call("GET", "/api/admin/users", anna)).json.find((u: any) => u.id === id);
+
+  test("an invite for a new account never ends on its own, and works on every device until they join", async () => {
+    const made = await call("POST", "/api/admin/users", anna, { name: "Roos" });
+    const id = made.json.user.id;
+    const url: string = made.json.invite_url;
+    // Before it is used, anyone with the link sees who it is for and who sent it.
+    const info = await call("GET", `/api/invite/${url.split("/").pop()}`, undefined, undefined, from());
+    expect(info.json).toEqual({ name: "Roos", invited_by: "Anna", joined: false });
+    // A year from now it still works: an invite has no end date.
+    const stored = store.db.query("SELECT expires_at FROM invites WHERE user_id = ? AND used_at IS NULL").get(id) as any;
+    expect(stored.expires_at > new Date(Date.now() + 365 * 86400_000).toISOString()).toBe(true);
+    // The admin sees the same link again, and Roos as invited, before the people who joined.
+    const r = await row(id);
+    expect(r).toMatchObject({ status: "invited", last_seen_at: null, invite: { url, invited_by: "Anna" } });
+    const list = (await call("GET", "/api/admin/users", anna)).json as any[];
+    expect(list.findIndex((u) => u.id === id)).toBeLessThan(list.findIndex((u) => u.id === annaId));
+
+    // Opened in the browser and in the app: both pair, the link keeps working.
+    const browser = await pairWith(url, "browser");
+    const phone = await pairWith(url, "phone");
+    expect([browser.status, phone.status]).toEqual([200, 200]);
+    expect((await row(id)).invite.url).toBe(url);
+    expect((await row(id)).last_seen_at).not.toBeNull();
+
+    // Joining (setup) ends it, and the token is gone from the database.
+    expect((await call("POST", "/api/me/setup", phone.json.token, { alias: "roos", password: "roos-password" })).status).toBe(200);
+    expect((await pairWith(url)).status).toBe(400);
+    expect((await call("GET", `/api/invite/${url.split("/").pop()}`, undefined, undefined, from())).status).toBe(404);
+    expect(await row(id)).toMatchObject({ status: "joined", invite: null });
+    expect(store.db.query("SELECT COUNT(*) AS n FROM invites WHERE user_id = ? AND token IS NOT NULL").get(id)).toEqual({ n: 0 });
+  });
+
+  test("a new invite ends the old one, and cancelling ends it with nothing in its place", async () => {
+    const made = await call("POST", "/api/admin/users", anna, { name: "Sem" });
+    const id = made.json.user.id;
+    const again = await call("POST", `/api/admin/users/${id}/invite`, anna);
+    expect(again.json.expires_at).toBeNull();
+    expect((await pairWith(made.json.invite_url)).status).toBe(400);
+    expect((await row(id)).invite.url).toBe(again.json.invite_url);
+
+    expect((await call("DELETE", `/api/admin/users/${id}/invite`, anna)).status).toBe(200);
+    expect((await pairWith(again.json.invite_url)).status).toBe(400);
+    expect(await row(id)).toMatchObject({ status: "invited", invite: null });
+    expect((await call("DELETE", `/api/admin/users/${id}/invite`, anna)).status).toBe(404);
+    // Only admins cancel or see invites.
+    expect((await call("DELETE", `/api/admin/users/${id}/invite`, bob)).status).toBe(403);
+    expect((await call("GET", "/api/admin/users", bob)).status).toBe(403);
+  });
+
+  test("a link for another device of someone who joined is single use and ends after a day", async () => {
+    const own = await call("POST", "/api/me/invite", bob);
+    const day = Date.parse(own.json.expires_at) - Date.now();
+    expect(day).toBeGreaterThan(23 * 3600_000);
+    expect(day).toBeLessThanOrEqual(24 * 3600_000);
+    const token = own.json.url.split("/").pop();
+    expect((await call("GET", `/api/invite/${token}`, undefined, undefined, from())).json).toEqual({ name: "Bob", invited_by: null, joined: true });
+    expect((await pairWith(own.json.url)).status).toBe(200);
+    expect((await pairWith(own.json.url)).status).toBe(400);
+    // An admin's link for a joined account is the same kind, and never shown again.
+    const theirs = await call("POST", `/api/admin/users/${bobId}/invite`, anna);
+    expect(theirs.json.expires_at).not.toBeNull();
+    expect((await row(bobId)).invite).toBeNull();
+    // Cancelling is for invites; someone who joined has none.
+    expect((await call("DELETE", `/api/admin/users/${bobId}/invite`, anna)).status).toBe(404);
+    expect((await pairWith(theirs.json.invite_url)).status).toBe(200);
+  });
+
+  test("an unknown link says so", async () => {
+    expect((await call("GET", "/api/invite/nope", undefined, undefined, from())).json.error).toBe("invalid_invite");
+  });
+
+  test("disabled people are listed last", async () => {
+    const made = await call("POST", "/api/admin/users", anna, { name: "Aaron" });
+    await call("POST", `/api/admin/users/${made.json.user.id}`, anna, { disabled: true });
+    const list = (await call("GET", "/api/admin/users", anna)).json as any[];
+    expect(list.at(-1)).toMatchObject({ id: made.json.user.id, status: "disabled" });
+    const rank = list.map((u) => ["invited", "joined", "disabled"].indexOf(u.status));
+    expect(rank).toEqual([...rank].sort());
+  });
+
+  test("the invite columns come with the migration, and old pending links keep working", () => {
+    const d = mkdtempSync(join(tmpdir(), "splititer-invites-"));
+    const s = new Store(d);
+    const u = s.createUser("Old", false);
+    const token = s.createInvite(u.id);
+    s.db.exec("ALTER TABLE invites DROP COLUMN token");
+    s.db.exec("ALTER TABLE invites DROP COLUMN invited_by");
+    s.db.close();
+    const after = new Store(d);
+    // Hashed only, as before: it still pairs, but there is no link to show again.
+    expect(after.inviteUser(token)!.id).toBe(u.id);
+    expect(after.pendingInvite(u.id)).toBeNull();
+    expect(after.cancelInvite(u.id)).toBe(true);
+    expect(after.inviteUser(token)).toBeNull();
+  });
+});

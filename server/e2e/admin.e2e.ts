@@ -88,11 +88,14 @@ describe("accounts", () => {
     await p.fill('.dialog input[name="email"]', "gus@example.org");
     await p.check('.dialog input[name="admin"]');
     await confirmDialog(p);
-    expect(await text(p, ".link-dialog .dialog-title")).toBe(en("admin.link", { name: "Gus" }));
+    // Their page opens, with their invite.
+    expect(await text(p, ".link-dialog .dialog-title")).toBe(en("invite.for", { name: "Gus" }));
     const link = await p.inputValue(".link-dialog .link-url");
     const gus = (await users()).find((u) => u.name === "Gus");
+    expect(new URL(p.url()).pathname).toBe(`/admin/u/${gus.id}`);
     expect(gus).toMatchObject({ email: "gus@example.org", admin: true, disabled: false });
     await click(p, ".link-dialog .dialog-actions a.btn");
+    await p.goto("/admin");
     await nowAndAfterReload(p, async () => {
       expect(await pill(p, gus.id, en("admin.admin")).count()).toBe(1);
       expect(await text(p, `#user-${gus.id} .sub-line`)).toContain("gus@example.org");
@@ -101,7 +104,8 @@ describe("accounts", () => {
     const other = await w.browser.newContext({ baseURL: w.base });
     const op = await other.newPage();
     await op.goto(link);
-    expect(await text(op, ".welcome-text")).toBe(en("pair.text", { name: "Gus" }));
+    expect(await text(op, ".welcome-title")).toBe(en("invite.title", { admin: "Alex" }));
+    expect(await text(op, ".welcome-text")).toBe(en("invite.text", { name: "Gus" }));
     await settle(op, () => op.click('form[action^="/invite/"] button'));
     // A new account chooses how to sign in first.
     expect(new URL(op.url()).pathname).toBe("/setup");

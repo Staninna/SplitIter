@@ -43,7 +43,7 @@ switch (cmd) {
     if (!name) die(`usage: bun run cli ${cmd} <name> [--email <email>]`);
     const u = store.createUser(name, cmd === "create-admin");
     if (email) store.setEmail(u.id, email);
-    console.log(`Created ${u.admin ? "admin" : "user"} ${u.name}${email ? ` <${email}>` : ""}. Pairing link (single use, 7 days):`);
+    console.log(`Created ${u.admin ? "admin" : "user"} ${u.name}${email ? ` <${email}>` : ""}. Invite link (works until they have joined):`);
     console.log(pairingUrl(publicUrl, store.createInvite(u.id)));
     break;
   }

@@ -4819,3 +4819,76 @@ main:has(.dialog-layer) {
 .list-item:has(> .row-link) .row-end {
   position: relative;
 }
+
+/* ---- invites (the join page, an account's status and invite, Send invite) ------------------------ */
+
+/* The join page's two ways in, 12 px apart, as wide as the welcome card. */
+.join-buttons {
+  gap: 12px;
+}
+
+/* An account's status: a 24 px chip with its icon, tertiary while invited, quiet once joined. */
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 10px 0 6px;
+  border-radius: var(--shape-full);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-chip .icon {
+  flex: none;
+}
+
+.status-chip.invited {
+  background: var(--md-tertiary-container);
+  color: var(--md-on-tertiary-container);
+}
+
+.status-chip.joined {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface-variant);
+}
+
+/* When and by whom, in body small under what the invite is. */
+.invite-card .card-help {
+  padding: 0;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+}
+
+/* Cancel invite sits under the card's buttons, at the start, as a text button. */
+.invite-card .invite-cancel {
+  align-self: flex-start;
+}
+
+/* Send invite: the language as a two-way choice, then the message as it will go out. */
+.dialog-label {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.1px;
+  font-weight: 500;
+  color: var(--md-on-surface-variant);
+}
+
+.send-language {
+  margin: 8px 0 16px;
+}
+
+.send-dialog textarea.invite-message {
+  width: 100%;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.25px;
+}

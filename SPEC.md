@@ -21,12 +21,28 @@ Every dependency is FOSS and AGPL-compatible, its licence noted where it is decl
 ## Accounts and login
 
 - There is no sign-up. Admins create accounts.
-- The first admin comes from `bun run cli create-admin <name>` inside the container. It prints a
-  pairing link.
-- Creating an account gives a **pairing link** (`/invite/<token>`) and its QR code. The token is
-  random, single-use, stored hashed and valid for 7 days. Opening the link shows a page with a
-  "Use SplitIter on this device" button; only that POST spends the token, so chat link previews
-  can't use it up.
+- The first admin comes from `bun run cli create-admin <name>` inside the container. It prints an
+  invite.
+- A pairing link (`/invite/<token>`, random token, stored hashed) comes in two kinds, decided by
+  the account it is for:
+  - An **invite**, for an account that has not **joined** yet (no password). Creating an account
+    gives one. It has no end date and works on any number of devices until the person has joined
+    (finished setup, or set a password through a reset link). It also ends when an admin cancels
+    it or makes a new one. An admin can open the same link and QR code again later, so the server
+    keeps its token readable, in `invites.token`, while the invite is pending, and wipes it the
+    moment the invite ends. Only admins read it. The trade-off: until the person joins, anyone who
+    reads the database or an admin's account can use that link.
+  - A **device link**, for one more device of someone who joined, made by that person ("Pair
+    another device") or by an admin. Single use, valid for 1 day, never shown again.
+- Opening either link shows a page first and pairs nothing: "<admin> invited you" (or "Sign in as
+  <name>" for a device link), what SplitIter is, "Get the Android app" (`/android`, which sends the
+  browser to the APK of the latest GitHub release) and "Use in browser". Only that button's POST
+  uses the link, so chat link previews can't use it up. A new account goes on to setup.
+- An account is `invited` (no password), `joined` (has a password) or `disabled`. The admin list
+  shows that as a chip per person, the invited first, then the joined with when they were last
+  seen, then the disabled. An invited person's page shows their invite again, with Send invite
+  (the share sheet, or the browser's share or copy, with a ready-made message in the language the
+  admin picks, their own to start with) and Cancel invite.
 - Pairing creates a **device** with a long-lived random token (stored hashed). The website keeps it
   in an HttpOnly, Secure, SameSite=Lax cookie; Android sends it as `Authorization: Bearer`.
 - An account has a password (argon2id) and at least one sign-in name: an email, an **alias**, or
@@ -51,7 +67,8 @@ Every dependency is FOSS and AGPL-compatible, its licence noted where it is decl
   own. Admins can rename and disable accounts, set or clear an account's email and alias, revoke
   devices, make a new pairing or reset link and promote admins.
 - Admins see only the ledgers they are a member of.
-- The pairing and invite endpoints are rate-limited per client IP (`CF-Connecting-IP`).
+- The pairing endpoints, and reading what a link is, are rate-limited per client IP
+  (`CF-Connecting-IP`).
 - State-changing web requests must carry a same-origin `Origin` header.
 
 ### Groups: who sees whom
@@ -231,7 +248,8 @@ back to `Accept-Language`, then English.
 
 | Method and path | Returns |
 |---|---|
-| `POST /api/pair` `{token, device_name}` | `{token, user}` |
+| `GET /api/invite/{token}` | `{name, invited_by, joined}`: whose link it is, the name of the admin who sent it (null from the CLI or for a device link) and whether they joined, so it is a device link; 404 `invalid_invite`. No device token needed; uses nothing |
+| `POST /api/pair` `{token, device_name}` | `{token, user}`; an invite stays usable until the person joins, a device link is spent; 400 `invalid_invite` |
 | `POST /api/login` `{login, password, device_name}` | `{token, user}`; `login` is an email or an alias; apps up to 0.4 send it as `email`, which still works, with either; 401 `invalid_login` |
 | `POST /api/reset` `{token, password, device_name}` | `{token, user}`; 400 `invalid_reset` |
 | `GET /api/me` / `PATCH /api/me` `{name?, iban?, locale?, alias?}` | `{id, name, email, alias, has_password, setup_required, iban, locale, admin}`; `setup_required` is true while the account has no password; `alias` null or `""` removes it; 422 `invalid_alias`, 409 `alias_taken`, 422 `name_required` when that would leave no sign-in name |
@@ -239,7 +257,7 @@ back to `Accept-Language`, then English.
 | `POST /api/logout` | `{ok}`; revokes the calling device |
 | `POST /api/me/password` `{current?, new}` | the user; 403 `wrong_password` |
 | `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices: `[{id, user_id, name, created_at, last_seen_at, revoked_at, accent, current}]`; `current` marks the calling device; `accent` is the account's seed (null for the default and for system colours), kept for apps from 0.2 |
-| `POST /api/me/invite` | `{url}` pairing link for another own device |
+| `POST /api/me/invite` | `{url, expires_at}`: a device link for another own device, valid for 1 day |
 | `GET /api/me/accent` | the account's colour, see below |
 | `PUT /api/me/accent` `{accent: "rrggbb"\|null}` | sets a seed for the account and answers like `GET`; the default colour and null both mean the default theme; replaces system colours; 422 `invalid` for anything else |
 | `PUT /api/me/accent/system` `{light, dark}` | system colours: the role maps the calling phone read from its wallpaper; answers like `GET`; 422 `invalid` unless `light` and `dark` each hold every role name of `roles` in `theme.ts`, as `#rrggbb`, and nothing else |
@@ -259,7 +277,7 @@ back to `Accept-Language`, then English.
 | `GET /api/photos/{uuid}` | the JPEG |
 | `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | Web Push (website only) |
 | `GET /api/stream` | SSE, `event: ledger`, `data: {ledger, seq}` |
-| `GET /api/admin/users`, `POST /api/admin/users` `{name, email?, admin}` (409 `exists` or 422 for the email before any account is made), `POST /api/admin/users/{id}` `{name?, email?, alias?, admin?, disabled?}` (409 `alias_taken`, 422 `invalid_alias`), `POST /api/admin/users/{id}/invite`, `POST /api/admin/users/{id}/reset`, `DELETE /api/admin/devices/{id}` | admin; user rows carry `devices` and `groups: [{id, name}]` |
+| `GET /api/admin/users`, `POST /api/admin/users` `{name, email?, admin}` (409 `exists` or 422 for the email before any account is made), `POST /api/admin/users/{id}` `{name?, email?, alias?, admin?, disabled?}` (409 `alias_taken`, 422 `invalid_alias`), `POST /api/admin/users/{id}/invite` (`{invite_url, expires_at}`: a new invite, ending the old one, for someone who has not joined, `expires_at` null; a device link for someone who has), `DELETE /api/admin/users/{id}/invite` (cancels the pending invite; 404 when there is none), `POST /api/admin/users/{id}/reset`, `DELETE /api/admin/devices/{id}` | admin; user rows carry `status` (`invited`, `joined` or `disabled`), `last_seen_at` (the newest use of any of their devices, or null), `invite: {url, created_at, invited_by}` (the pending invite, or null), `devices` and `groups: [{id, name}]`; the list comes invited first, then joined, then disabled, by name inside each |
 | `GET /api/admin/groups`, `POST /api/admin/groups` `{name}` (201), `POST /api/admin/groups/{id}` `{name}`, `DELETE /api/admin/groups/{id}`, `POST /api/admin/groups/{id}/users` `{user}`, `DELETE /api/admin/groups/{id}/users/{user}` | admin; a group is `{id, name, created_at, users: [{id, name}]}`; names have 1 to 60 characters (422 otherwise) |
 
 The account's colour (`GET /api/me/accent`), the same on the website and every device:
@@ -308,12 +326,13 @@ Expressive shape scale (pill buttons, 28 px cards, shape change on press), empha
 spring-like motion, top app bar and FAB.
 
 Pages: sign-in (a pasted pairing link goes through `/pair` to its `/invite/<token>` page, or an
-email or username and a password), pairing, password reset, setup (`/setup`, the app's setup
-screen), home (net balance, per-person totals, ledgers), ledger, entry form, repeating-entry form
-(new and edit), entry history, new ledger, profile (name, IBAN, email, username, password, colour,
-language, notifications, devices, pair another device, server), admin (accounts and groups), one
-account (`/admin/u/<id>`: name, email, username, admin, disabled, groups, links, devices) and one
-group (`/admin/g/<id>`: name, people, delete).
+email or username and a password), pairing (the join page), password reset, setup (`/setup`, the
+app's setup screen), home (net balance, per-person totals, ledgers), ledger, entry form,
+repeating-entry form (new and edit), entry history, new ledger, profile (name, IBAN, email,
+username, password, colour, language, notifications, devices, pair another device, server), admin
+(accounts with their status, and groups), one account (`/admin/u/<id>`: the invite while they have
+not joined, name, email, username, admin, disabled, groups, links, devices) and one group
+(`/admin/g/<id>`: name, people, delete).
 
 A ledger has the app's tabs: entries, balances (with settle up), stats (quick ranges and any date
 range, applied as soon as a date is picked), recurring, members and activity. The top bar's menu
@@ -375,15 +394,17 @@ Open tabs refresh over SSE. Web Push (VAPID keys made on first start) notifies w
 
 - Application ID `nl.staninna.splititer`, name SplitIter, minSdk 26.
 - Pairing: opening a `https://splititer.stn.gg/invite/…` link (App Links, verified through
-  `/.well-known/assetlinks.json`) or pasting the link. The server URL comes from the link.
+  `/.well-known/assetlinks.json`) or pasting the link. The server URL comes from the link. An
+  opened link shows the join page first, as on the website, from `GET /api/invite/{token}`; its
+  button pairs, and a new account goes on to the setup screen.
 - Caches every ledger state in Room. Events made offline go into a queue and upload in order when
   online; they show as "not synced yet" and don't count in balances until the server has them.
 - A WorkManager job polls `/api/changes` about hourly and on connectivity, and posts
   notifications for other people's changes.
 - Screens mirror the website, admin tools included. The admin screen shows only for admins; it
-  creates users, edits name, email, admin and disabled, revokes devices, manages groups and each
-  user's groups, and makes pairing and reset links that the admin hands on through the share sheet
-  or the clipboard.
+  creates users, shows each one's status, edits name, email, username, admin and disabled, revokes
+  devices, manages groups and each user's groups, shows, sends and cancels invites, and makes
+  device and reset links that the admin hands on through the share sheet or the clipboard.
 - The colour is the account's, as on the website. The app reads `GET /api/me/accent` on start and
   resume, sets a seed with `PUT /api/me/accent` and keeps the answer's role maps in Room, so it
   themes itself offline and needs no colour library. Phones below Android 12 render system colours

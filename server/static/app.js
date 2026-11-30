@@ -97,6 +97,19 @@ document.documentElement.classList.add("js");
     await navigator.share({ title: b.dataset.title, url: b.dataset.share }).catch(() => {});
   });
 
+  // ---- send a message (an invite): the share sheet, or a copy where the browser has none -----------
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-send]");
+    if (!b) return;
+    e.preventDefault();
+    if (navigator.share) {
+      await navigator.share({ text: b.dataset.send }).catch(() => {});
+      return;
+    }
+    await navigator.clipboard.writeText(b.dataset.send).catch(() => {});
+    snack(b.dataset.copied || "Copied");
+  });
+
   // ---- entry form ----------------------------------------------------------------------------------
   function initEntryForm(form) {
     if (!form || form.dataset.ready) return;

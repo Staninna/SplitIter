@@ -19,7 +19,7 @@ import {
 } from "./http";
 import { entryHistory, exportCsv, exportJson, ledgerJson, ledgerName, ledgerSummary, people, peopleTotals, stats } from "./present";
 import { rateFor } from "./rates";
-import type { Store, User } from "./store";
+import { statusOf, type Store, type User } from "./store";
 import { checkRoles, money, normAccent, palette, SEED } from "./theme";
 
 export const pairingUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/$/, "")}/invite/${token}`;
@@ -61,6 +61,13 @@ export const meJson = (u: User) => ({
   locale: u.locale,
   admin: u.admin,
 });
+
+/** An account's pending invite as admins see it: the same link again, and who made it when. */
+function inviteJson(store: Store, publicUrl: string, userId: string) {
+  const p = store.pendingInvite(userId);
+  if (!p) return null;
+  return { url: pairingUrl(publicUrl, p.token), created_at: p.created_at, invited_by: p.invited_by ? (store.user(p.invited_by)?.name ?? null) : null };
+}
 
 function ledgerFor(store: Store, id: string, user: string) {
   const state = store.ledgers.get(id);
@@ -109,6 +116,15 @@ export function api() {
     } catch (e) {
       return errorJson(c, e);
     }
+  });
+
+  // What a pairing link is, before it is used: whose account, which admin invited them, and whether
+  // they joined already (then it is a link for one more device).
+  app.get("/invite/:token", (c) => {
+    if (rateLimited("invite:" + clientIp(c), 60)) return c.json({ error: "rate_limited", message: "too many tries, wait a bit" }, 429);
+    const info = c.get("store").inviteInfo(c.req.param("token"));
+    if (!info) return c.json({ error: "invalid_invite", message: "this pairing link was used or has expired" }, 404);
+    return c.json({ name: info.user.name, invited_by: info.by, joined: info.user.has_password });
   });
 
   app.get("/healthz", (c) => c.json({ ok: true }));
@@ -244,8 +260,9 @@ export function api() {
 
   app.post("/me/invite", (c) => {
     if (rateLimited("selfinvite:" + c.get("user").id, 10)) return c.json({ error: "rate_limited", message: "too many links, wait a bit" }, 429);
-    const token = c.get("store").createInvite(c.get("user").id);
-    return c.json({ url: pairingUrl(c.get("config").publicUrl, token) });
+    const store = c.get("store");
+    const token = store.createInvite(c.get("user").id);
+    return c.json({ url: pairingUrl(c.get("config").publicUrl, token), expires_at: store.linkExpires(token) });
   });
 
   // The people the caller can add to a ledger: active accounts that share a group with them, or
@@ -480,10 +497,20 @@ export function api() {
   const admin = new Hono<Env>();
   admin.use("*", requireApiAdmin);
 
+  // People who were invited and have not joined come first, then those who joined, then disabled.
   admin.get("/users", (c) => {
     const store = c.get("store");
+    const pub = c.get("config").publicUrl;
     return c.json(
-      store.users().map((u) => ({ ...meJson(u), disabled: u.disabled, devices: store.devices(u.id), groups: store.groupsOf(u.id) })),
+      store.usersByStatus().map((u) => ({
+        ...meJson(u),
+        disabled: u.disabled,
+        status: statusOf(u),
+        last_seen_at: store.lastSeen(u.id),
+        invite: inviteJson(store, pub, u.id),
+        devices: store.devices(u.id),
+        groups: store.groupsOf(u.id),
+      })),
     );
   });
 
@@ -541,7 +568,7 @@ export function api() {
     if (email && store.userByEmail(email)) return c.json({ error: "exists", message: "another account has that email" }, 409);
     const u = store.createUser(name, !!b?.admin);
     if (email) store.setEmail(u.id, email);
-    const token = store.createInvite(u.id);
+    const token = store.createInvite(u.id, "pair", c.get("user").id);
     return c.json({ user: meJson(store.user(u.id)!), invite_url: pairingUrl(c.get("config").publicUrl, token) }, 201);
   });
 
@@ -567,11 +594,18 @@ export function api() {
     return c.json(meJson(store.user(u.id)!));
   });
 
+  // An invite for someone who has not joined (it ends the old one), or a device link for one who has.
   admin.post("/users/:id/invite", (c) => {
     const store = c.get("store");
     const u = store.user(c.req.param("id"));
     if (!u || u.disabled) return c.json({ error: "not_found", message: "no such active user" }, 404);
-    return c.json({ invite_url: pairingUrl(c.get("config").publicUrl, store.createInvite(u.id)) });
+    const token = store.createInvite(u.id, "pair", c.get("user").id);
+    return c.json({ invite_url: pairingUrl(c.get("config").publicUrl, token), expires_at: store.linkExpires(token) });
+  });
+
+  admin.delete("/users/:id/invite", (c) => {
+    const ok = c.get("store").cancelInvite(c.req.param("id"));
+    return ok ? c.json({ ok: true }) : c.json({ error: "not_found", message: "no pending invite" }, 404);
   });
 
   admin.post("/users/:id/reset", (c) => {

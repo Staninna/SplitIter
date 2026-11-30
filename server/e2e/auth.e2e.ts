@@ -107,7 +107,7 @@ describe("pairing", () => {
     await p.fill('form[action="/pair"] input[name="link"]', `here you go: ${link} `);
     await click(p, 'form[action="/pair"] button');
     expect(new URL(p.url()).pathname).toStartWith("/invite/");
-    expect(await text(p, ".welcome-text")).toBe(en("pair.text", { name: "Bea" }));
+    expect(await text(p, ".welcome-title")).toBe(en("invite.device.title", { name: "Bea" }));
     // Looking at the page doesn't use the link up.
     expect(await signedIn()).toBe(false);
     await click(p, 'form[action^="/invite/"] button');

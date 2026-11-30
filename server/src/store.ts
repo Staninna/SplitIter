@@ -140,6 +140,15 @@ export function normAlias(input: string): string | null {
 export const ALIAS_RULE = "an alias has 3 to 32 characters: letters, digits, dots, dashes and underscores, starting with a letter or digit";
 
 export const newId = () => crypto.randomUUID();
+/**
+ * Where an account stands: invited until the person has joined (has a password), and disabled
+ * whatever else holds.
+ */
+export type Status = "invited" | "joined" | "disabled";
+export const statusOf = (u: User): Status => (u.disabled ? "disabled" : u.has_password ? "joined" : "invited");
+
+/** The end date of an invite, which has none. */
+const NEVER = "9999-12-31T23:59:59.999Z";
 export const now = () => new Date().toISOString();
 
 export function randomToken(): string {
@@ -180,6 +189,10 @@ export class Store {
     if (!cols.has("password_hash")) this.db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT");
     const inv = new Set((this.db.query("PRAGMA table_info(invites)").all() as any[]).map((c) => c.name));
     if (!inv.has("purpose")) this.db.exec("ALTER TABLE invites ADD COLUMN purpose TEXT NOT NULL DEFAULT 'pair'");
+    // An invite for an account that has not joined keeps its token, so an admin can show the same
+    // link and code again, and says which admin made it. Older invites have neither.
+    if (!inv.has("token")) this.db.exec("ALTER TABLE invites ADD COLUMN token TEXT");
+    if (!inv.has("invited_by")) this.db.exec("ALTER TABLE invites ADD COLUMN invited_by TEXT");
     // devices.accent held a colour per device in 0.2; the colour moved to the account below. The
     // column stays, unused, so the table needn't be rebuilt.
     const dev = new Set((this.db.query("PRAGMA table_info(devices)").all() as any[]).map((c) => c.name));
@@ -307,7 +320,10 @@ export class Store {
     if (password !== null && (password.length < 8 || password.length > 200))
       throw new DomainError("invalid", "a password needs 8 to 200 characters");
     const hash = password === null ? null : await Bun.password.hash(password, { algorithm: "argon2id" });
+    const joining = hash !== null && !this.user(id)?.has_password;
     this.db.query("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, id);
+    // A first password means the person has joined: their invite has done its work.
+    if (joining) this.endInvites(id, "pair");
   }
 
   async checkPassword(id: string, password: string): Promise<boolean> {
@@ -343,6 +359,12 @@ export class Store {
 
   users(): User[] {
     return (this.db.query("SELECT * FROM users ORDER BY name COLLATE NOCASE").all() as any[]).map(this.userRow);
+  }
+
+  /** Every account as admins list them: invited first, then joined, then disabled, by name in each. */
+  usersByStatus(): User[] {
+    const rank: Record<Status, number> = { invited: 0, joined: 1, disabled: 2 };
+    return this.users().sort((a, b) => rank[statusOf(a)] - rank[statusOf(b)]);
   }
 
   createUser(name: string, admin: boolean): User {
@@ -470,40 +492,98 @@ export class Store {
   // ---- invites and devices -----------------------------------------------------------------
 
   /**
-   * A single-use link token. "pair" links sign a device in; "reset" links let the person choose a
-   * new password (and sign that device in). A new link replaces any unused one of the same kind.
+   * A link token. "reset" links let the person choose a new password (and sign that device in);
+   * single use, 48 hours. "pair" links sign a device in, and depend on the account:
+   *
+   * - An **invite**, for an account that has not joined (no password): no end date, and any number
+   *   of devices may use it until the person has joined. The token is kept, so admins can show the
+   *   same link again; `by` is the admin who made it.
+   * - A **device link**, for an account that has joined: single use, 1 day.
+   *
+   * A new link ends any unused one of the same kind.
    */
-  createInvite(userId: string, purpose: "pair" | "reset" = "pair", days = 7): string {
+  createInvite(userId: string, purpose: "pair" | "reset" = "pair", by: string | null = null): string {
     const token = randomToken();
-    const hours = purpose === "reset" ? 48 : days * 24;
-    const expires = new Date(Date.now() + hours * 3600_000).toISOString();
+    const invite = purpose === "pair" && !this.user(userId)?.has_password;
+    const expires = invite ? NEVER : new Date(Date.now() + (purpose === "reset" ? 48 : 24) * 3600_000).toISOString();
+    this.endInvites(userId, purpose);
     this.db
-      .query("UPDATE invites SET used_at = ? WHERE user_id = ? AND purpose = ? AND used_at IS NULL")
-      .run(now(), userId, purpose);
-    this.db
-      .query("INSERT INTO invites (token_hash, user_id, created_at, expires_at, purpose) VALUES (?, ?, ?, ?, ?)")
-      .run(hashToken(token), userId, now(), expires, purpose);
+      .query("INSERT INTO invites (token_hash, user_id, created_at, expires_at, purpose, token, invited_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(hashToken(token), userId, now(), expires, purpose, invite ? token : null, invite ? by : null);
     return token;
+  }
+
+  /** When a link ends; null for an invite, which doesn't. */
+  linkExpires(token: string): string | null {
+    const r = this.db.query("SELECT expires_at FROM invites WHERE token_hash = ?").get(hashToken(token)) as any;
+    return !r || r.expires_at === NEVER ? null : r.expires_at;
+  }
+
+  /** Ends every unused link of that kind for the account, and forgets their tokens. */
+  private endInvites(userId: string, purpose: "pair" | "reset"): boolean {
+    return (
+      this.db
+        .query("UPDATE invites SET used_at = ?, token = NULL WHERE user_id = ? AND purpose = ? AND used_at IS NULL")
+        .run(now(), userId, purpose).changes > 0
+    );
+  }
+
+  /** Cancels an account's pending invite. False when it had none. */
+  cancelInvite(userId: string): boolean {
+    if (this.user(userId)?.has_password) return false;
+    return this.endInvites(userId, "pair");
+  }
+
+  /**
+   * The invite an account that has not joined can still use, with its token, for an admin to show
+   * again. Null when there is none, or only one from before tokens were kept.
+   */
+  pendingInvite(userId: string): { token: string; created_at: string; invited_by: string | null } | null {
+    if (this.user(userId)?.has_password) return null;
+    return (
+      (this.db
+        .query(
+          "SELECT token, created_at, invited_by FROM invites WHERE user_id = ? AND purpose = 'pair' AND used_at IS NULL AND token IS NOT NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 1",
+        )
+        .get(userId, now()) as any) ?? null
+    );
   }
 
   /** The user an unused, unexpired link of that kind belongs to. */
   inviteUser(token: string, purpose: "pair" | "reset" = "pair"): User | null {
+    return this.inviteInfo(token, purpose)?.user ?? null;
+  }
+
+  /** An unused, unexpired link's account and the name of the admin who made it, if one did. */
+  inviteInfo(token: string, purpose: "pair" | "reset" = "pair"): { user: User; by: string | null } | null {
     const r = this.db
-      .query("SELECT user_id FROM invites WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?")
+      .query("SELECT user_id, invited_by FROM invites WHERE token_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?")
       .get(hashToken(token), purpose, now()) as any;
     if (!r) return null;
     const u = this.user(r.user_id);
-    return u && !u.disabled ? u : null;
+    if (!u || u.disabled) return null;
+    return { user: u, by: r.invited_by ? (this.user(r.invited_by)?.name ?? null) : null };
   }
 
-  /** Spends a pairing link and creates a device. Returns the device token, or null. */
+  /**
+   * Signs a device in with a pairing link. An invite stays usable until the person has joined; a
+   * device link is spent. Returns the device token, or null.
+   */
   redeemInvite(token: string, deviceName: string): { token: string; user: User; device: string } | null {
     return this.db.transaction(() => {
       const user = this.inviteUser(token, "pair");
       if (!user) return null;
-      this.db.query("UPDATE invites SET used_at = ? WHERE token_hash = ?").run(now(), hashToken(token));
+      if (user.has_password) this.db.query("UPDATE invites SET used_at = ?, token = NULL WHERE token_hash = ?").run(now(), hashToken(token));
       return this.newDevice(user, deviceName);
     })();
+  }
+
+  /** When any of an account's devices, signed out ones too, was last used; null without devices. */
+  lastSeen(userId: string): string | null {
+    const r = this.db
+      .query("SELECT MAX(COALESCE(last_seen_at, created_at)) AS at FROM devices WHERE user_id = ?")
+      .get(userId) as any;
+    return r?.at ?? null;
   }
 
   /** Spends a reset link: sets the new password and signs this device in. */
