@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AdminPanelSettings
@@ -64,6 +65,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
@@ -290,7 +292,7 @@ private fun HomeHero(totals: List<Total>?, people: List<Person>?, modifier: Modi
                 Money.format(abs(main.amount), main.currency),
                 style = MaterialTheme.typography.displayMediumEmphasized,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(minFontSize = 20.sp, maxFontSize = MaterialTheme.typography.displayMediumEmphasized.fontSize),
             )
             totals.drop(1).forEach { other ->
                 Text(
@@ -356,6 +358,8 @@ private fun PersonCard(person: Person) {
                     style = MaterialTheme.typography.titleLargeEmphasized,
                     color = moneyColor(total.amount),
                     maxLines = 1,
+                    // Smaller with a large font, instead of losing the last digits at the card's edge.
+                    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = MaterialTheme.typography.titleLargeEmphasized.fontSize),
                 )
             }
             if (oneSign && first != 0L) {
@@ -388,6 +392,9 @@ private fun LedgerRow(ledger: LedgerSummary, index: Int, count: Int, onClick: ()
             Text(
                 if (direct) stringResource(R.string.direct_ledger)
                 else pluralStringResource(R.plurals.members_count, ledger.members, ledger.members),
+                // Next to a wide balance with a large font: a phrase may wrap, a count is cut short.
+                maxLines = if (direct) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         trailing = { BalanceBadge(ledger.balance, ledger.currency) },

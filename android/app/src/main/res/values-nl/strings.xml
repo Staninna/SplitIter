@@ -466,7 +466,7 @@
     <string name="tab_members">Leden</string>
     <string name="tab_recurring">Vaste lasten</string>
     <string name="tab_stats">Cijfers</string>
-    <string name="this_device">%1$s (deze telefoon)</string>
+    <string name="this_device">Deze telefoon: %1$s</string>
     <string name="too_much">%1$s te veel</string>
     <string name="transfer_from">Van</string>
     <string name="transfer_to">Aan</string>

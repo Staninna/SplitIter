@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -81,10 +82,12 @@ fun <T> ConnectedChoice(
                 contentPadding = PaddingValues(horizontal = 8.dp),
                 modifier = Modifier.weight(1f).semantics { role = Role.RadioButton }.testTag("${tagPrefix}_$value"),
             ) {
-                // Long labels (Dutch, a large font) shrink to fit instead of being cut off.
+                // Long labels (Dutch, a large font) shrink to fit instead of being cut off; ones
+                // of more than one word may also take a second line.
                 Text(
                     label,
-                    maxLines = 1,
+                    maxLines = if (' ' in label) 2 else 1,
+                    textAlign = TextAlign.Center,
                     overflow = TextOverflow.Ellipsis,
                     autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = MaterialTheme.typography.labelLarge.fontSize),
                 )

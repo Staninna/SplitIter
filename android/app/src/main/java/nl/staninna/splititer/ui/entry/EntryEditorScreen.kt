@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
@@ -316,7 +317,14 @@ private fun EditorFields(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ShapedAvatar(m.name, size = 40.dp)
-                    Text(m.name, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyLarge)
+                    // Two lines at most: next to an amount field a long name would break mid-word.
+                    Text(
+                        m.name,
+                        Modifier.weight(1f).padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     if (on && form.splitMode == "shares") {
                         OutlinedTextField(
                             value = form.shares[m.id] ?: "1",

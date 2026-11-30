@@ -75,7 +75,7 @@ import nl.staninna.splititer.ui.ledger.EntryBadge
 import nl.staninna.splititer.ui.ledger.signedMoney
 
 /** One entry: what it is now, what it did to each balance, and every version with its author. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun EntryHistoryScreen(container: AppContainer, ledgerId: String, entryId: String, onBack: () -> Unit, onEdit: () -> Unit) {
     val context = LocalContext.current
@@ -153,8 +153,9 @@ fun EntryHistoryScreen(container: AppContainer, ledgerId: String, entryId: Strin
                         leading = { ShapedAvatar(name, size = 40.dp) },
                         trailing = { MoneyPill(signedMoney(e.amount, state.currency), e.amount) },
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(name, style = MaterialTheme.typography.titleMedium)
+                        // A pill that does not fit next to the name goes under it.
+                        FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (e.member == state.me) TagPill(stringResource(R.string.you))
                         }
                     }

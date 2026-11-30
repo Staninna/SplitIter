@@ -10,9 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CloudOff
@@ -46,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import nl.staninna.splititer.AppContainer
 import nl.staninna.splititer.R
@@ -199,7 +201,12 @@ private fun TotalCard(s: Stats, range: String) {
     val c = MaterialTheme.colorScheme
     HeroCard(Tone(c.tertiaryContainer, c.onTertiaryContainer), Modifier.padding(vertical = 4.dp).testTag("stats_total"), decoration = MaterialShapes.Cookie12Sided) {
         Text(stringResource(R.string.stats_total), style = MaterialTheme.typography.titleMedium)
-        Text(Money.format(s.total, s.currency), style = MaterialTheme.typography.displaySmallEmphasized, maxLines = 1)
+        Text(
+            Money.format(s.total, s.currency),
+            style = MaterialTheme.typography.displaySmallEmphasized,
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 20.sp, maxFontSize = MaterialTheme.typography.displaySmallEmphasized.fontSize),
+        )
         HeroChip(range, Modifier.padding(top = 12.dp), icon = Icons.Outlined.DateRange)
     }
 }
@@ -224,7 +231,9 @@ private fun LabelledBar(label: String, fraction: Float, color: Color) {
             style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
             textAlign = TextAlign.End,
-            modifier = Modifier.padding(start = 12.dp).width(112.dp),
+            // At least as wide as most amounts, so the bars line up; wider with a large font
+            // instead of cutting the amount off.
+            modifier = Modifier.padding(start = 12.dp).widthIn(min = 112.dp),
         )
     }
 }

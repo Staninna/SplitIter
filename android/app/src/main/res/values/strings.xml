@@ -467,7 +467,7 @@
     <string name="tab_members">Members</string>
     <string name="tab_recurring">Repeating</string>
     <string name="tab_stats">Stats</string>
-    <string name="this_device">%1$s (this phone)</string>
+    <string name="this_device">This phone: %1$s</string>
     <string name="too_much">%1$s too much</string>
     <string name="transfer_from">From</string>
     <string name="transfer_to">To</string>

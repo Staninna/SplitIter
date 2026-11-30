@@ -346,7 +346,7 @@ fun DueCard(state: LedgerState, due: Due, actions: LedgerActions) {
 
 // Balances and settling
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean, notReceived: String? = null) {
     var paying by remember { mutableStateOf<Settle?>(null) }
@@ -388,7 +388,8 @@ fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean, n
                 },
                 modifier = Modifier.testTag("balance_${m.id}"),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // A pill that does not fit next to the name goes under it.
+                FlowRow(itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(m.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (m.id == state.me) TagPill(stringResource(R.string.you))
                 }
