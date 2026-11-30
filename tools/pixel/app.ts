@@ -117,7 +117,8 @@ async function tap(id: string, insets: Insets) {
     const nodes = parseNodes(dump());
     const n = find(nodes, id);
     const [x1, y1, x2, y2] = n?.bounds ?? [0, 0, 0, 0];
-    if (n && x2 - x1 > 0 && y2 - y1 > 0 && x1 >= 0 && x2 <= insets.width) {
+    // Whole and above the navigation bar: a node half under it takes the tap as Back or Home.
+    if (n && x2 - x1 > 0 && y2 - y1 > 0 && x1 >= 0 && x2 <= insets.width && y2 <= insets.height - insets.bottom) {
       adb("shell", "input", "tap", String((x1 + x2) >> 1), String((y1 + y2) >> 1));
       return;
     }
