@@ -187,6 +187,7 @@ class Api(baseUrl: String, private val token: String?, private val http: OkHttpC
     suspend fun usersRaw(): String = getText(url("users"))
     suspend fun ledgersRaw(): String = getText(url("ledgers"))
     suspend fun peopleRaw(): String = getText(url("people"))
+    suspend fun peopleTotalsRaw(): String = getText(url("people", "totals"))
     suspend fun ledgerRaw(id: String): String = getText(url("ledgers", id))
 
     suspend fun postEvent(ledgerId: String, event: EventEnvelope): EventResult {

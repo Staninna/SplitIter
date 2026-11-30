@@ -30,15 +30,15 @@ import nl.staninna.splititer.data.ApiJson
 import nl.staninna.splititer.data.AppDb
 import nl.staninna.splititer.data.CacheRow
 import nl.staninna.splititer.data.Category
-import nl.staninna.splititer.data.Events
-import nl.staninna.splititer.data.Member
 import nl.staninna.splititer.data.Changes
 import nl.staninna.splititer.data.ChangesWorker
 import nl.staninna.splititer.data.EntryHistory
+import nl.staninna.splititer.data.Events
 import nl.staninna.splititer.data.HttpError
 import nl.staninna.splititer.data.LedgerState
 import nl.staninna.splititer.data.LedgerSummary
 import nl.staninna.splititer.data.Me
+import nl.staninna.splititer.data.Member
 import nl.staninna.splititer.data.PairResponse
 import nl.staninna.splititer.data.Person
 import nl.staninna.splititer.data.Photos
@@ -48,6 +48,7 @@ import nl.staninna.splititer.data.Settings
 import nl.staninna.splititer.data.Stats
 import nl.staninna.splititer.data.SyncWorker
 import nl.staninna.splititer.data.SystemColours
+import nl.staninna.splititer.data.Total
 import nl.staninna.splititer.data.UserRef
 import nl.staninna.splititer.domain.BUILTIN_CATEGORIES
 import nl.staninna.splititer.domain.Invite
@@ -111,6 +112,8 @@ class AppContainer(val context: Context) {
 
     val ledgers: Flow<List<LedgerSummary>?> = cached("ledgers", ListSerializer(LedgerSummary.serializer()))
     val people: Flow<List<Person>?> = cached("people", ListSerializer(Person.serializer()))
+    /** My net balance over everyone, per currency, largest first: the server adds it up. */
+    val totals: Flow<List<Total>?> = cached("totals", ListSerializer(Total.serializer()))
     val me: Flow<Me?> = cached("me", Me.serializer())
     val users: Flow<List<UserRef>?> = cached("users", ListSerializer(UserRef.serializer()))
     /** Every account, for the admin screen; only an admin's phone ever fills it. */
@@ -181,9 +184,11 @@ class AppContainer(val context: Context) {
         coroutineScope {
             val ledgers = async { api.ledgersRaw() }
             val people = async { api.peopleRaw() }
+            val totals = async { api.peopleTotalsRaw() }
             val me = async { api.meRaw() }
             store("ledgers", ledgers.await())
             store("people", people.await())
+            store("totals", totals.await())
             store("me", me.await())
         }
     }

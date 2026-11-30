@@ -21,17 +21,17 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -42,8 +42,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -83,12 +83,16 @@ import nl.staninna.splititer.data.QueuedEvent
 import nl.staninna.splititer.domain.Money
 import nl.staninna.splititer.ui.components.CollapsingHeader
 import nl.staninna.splititer.ui.components.ConfirmDialog
+import nl.staninna.splititer.ui.components.EmojiBadge
 import nl.staninna.splititer.ui.components.EmptyState
 import nl.staninna.splititer.ui.components.HeroCard
 import nl.staninna.splititer.ui.components.HeroChip
 import nl.staninna.splititer.ui.components.LoadingState
+import nl.staninna.splititer.ui.components.MenuAction
 import nl.staninna.splititer.ui.components.Notice
+import nl.staninna.splititer.ui.components.OverflowMenu
 import nl.staninna.splititer.ui.components.RefreshBox
+import nl.staninna.splititer.ui.components.Sheet
 import nl.staninna.splititer.ui.components.TextInputDialog
 import nl.staninna.splititer.ui.components.Tone
 import nl.staninna.splititer.ui.components.moneyTone
@@ -148,7 +152,6 @@ fun LedgerScreen(
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var archiving by remember { mutableStateOf(false) }
     var categories by remember { mutableStateOf(false) }
@@ -194,40 +197,26 @@ fun LedgerScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back)) } },
                 actions = {
                     if (s != null) {
-                        IconButton(onClick = { menu = true }, modifier = Modifier.testTag("ledger_menu")) {
-                            Icon(Icons.Outlined.MoreVert, stringResource(R.string.more))
-                        }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            if (s.kind == "group" && !readOnly) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = {
-                                    menu = false
-                                    renaming = true
-                                })
-                            }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.categories)) },
-                                onClick = {
-                                    menu = false
-                                    categories = true
-                                },
-                                modifier = Modifier.testTag("ledger_categories"),
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(if (readOnly) R.string.unarchive else R.string.archive)) },
-                                onClick = {
-                                    menu = false
-                                    if (readOnly) actions.post(Events.LEDGER_UNARCHIVED, Events.empty()) else archiving = true
-                                },
-                            )
-                            DropdownMenuItem(text = { Text(stringResource(R.string.export_csv)) }, onClick = {
-                                menu = false
-                                scope.launch { export(container, context, s, "csv")?.let { actions.showMessage(it) } }
-                            })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.export_json)) }, onClick = {
-                                menu = false
-                                scope.launch { export(container, context, s, "json")?.let { actions.showMessage(it) } }
-                            })
-                        }
+                        OverflowMenu(
+                            buildList {
+                                if (s.kind == "group" && !readOnly) add(MenuAction(stringResource(R.string.rename), Icons.Outlined.Edit, { renaming = true }))
+                                add(MenuAction(stringResource(R.string.categories), Icons.Outlined.Category, { categories = true }, tag = "ledger_categories"))
+                                add(
+                                    MenuAction(
+                                        stringResource(if (readOnly) R.string.unarchive else R.string.archive),
+                                        if (readOnly) Icons.Outlined.Unarchive else Icons.Outlined.Inventory2,
+                                        { if (readOnly) actions.post(Events.LEDGER_UNARCHIVED, Events.empty()) else archiving = true },
+                                    ),
+                                )
+                                add(MenuAction(stringResource(R.string.export_csv), Icons.Outlined.TableChart, {
+                                    scope.launch { export(container, context, s, "csv")?.let { actions.showMessage(it) } }
+                                }))
+                                add(MenuAction(stringResource(R.string.export_json), Icons.Outlined.DataObject, {
+                                    scope.launch { export(container, context, s, "json")?.let { actions.showMessage(it) } }
+                                }))
+                            },
+                            modifier = Modifier.testTag("ledger_menu"),
+                        )
                     }
                 },
             )
@@ -254,6 +243,7 @@ fun LedgerScreen(
                 header = {
                     LedgerHero(
                         state = s,
+                        archived = readOnly,
                         spent = spent?.takeIf { it.currency == s.currency }?.total,
                         onSettle = if (!readOnly && s.settle.isNotEmpty()) ({ tab = LedgerTab.BALANCES.ordinal }) else null,
                     )
@@ -263,7 +253,14 @@ fun LedgerScreen(
                 RefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                         error?.let { Notice(Icons.Outlined.CloudOff, it) }
-                        if (readOnly) Notice(Icons.Outlined.Inventory2, stringResource(R.string.archived_notice))
+                        if (readOnly) {
+                            Notice(
+                                Icons.Outlined.Inventory2,
+                                stringResource(R.string.archived_notice),
+                                action = stringResource(R.string.unarchive),
+                                onAction = { actions.post(Events.LEDGER_UNARCHIVED, Events.empty()) },
+                            )
+                        }
                         when (LedgerTab.entries[tab]) {
                             LedgerTab.ENTRIES -> EntriesTab(s, queue, actions, readOnly)
                             LedgerTab.BALANCES -> BalancesTab(s, actions, readOnly)
@@ -292,7 +289,7 @@ fun LedgerScreen(
         )
     }
     if (categories && s != null) {
-        CategoriesDialog(
+        CategoriesSheet(
             state = s,
             readOnly = readOnly,
             onDismiss = { categories = false },
@@ -306,6 +303,7 @@ fun LedgerScreen(
             confirm = stringResource(R.string.archive),
             onDismiss = { archiving = false },
             onConfirm = { actions.post(Events.LEDGER_ARCHIVED, Events.empty()) },
+            icon = Icons.Outlined.Inventory2,
         )
     }
 }
@@ -331,10 +329,15 @@ private fun LedgerTabRow(selected: Int, onSelect: (Int) -> Unit) {
 /** Your balance in this ledger as the big number, with members, spending and a way to settle. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun LedgerHero(state: LedgerState, spent: Long?, onSettle: (() -> Unit)?) {
+private fun LedgerHero(state: LedgerState, archived: Boolean, spent: Long?, onSettle: (() -> Unit)?) {
     val mine = state.members.firstOrNull { it.id == state.me }?.balance ?: 0L
     val c = MaterialTheme.colorScheme
-    val tone = if (mine == 0L) Tone(c.primaryContainer, c.onPrimaryContainer) else moneyTone(mine)
+    val tone = when {
+        // Archived is read-only: the card goes quiet, whatever the balance.
+        archived -> Tone(c.surfaceContainerHighest, c.onSurface)
+        mine == 0L -> Tone(c.primaryContainer, c.onPrimaryContainer)
+        else -> moneyTone(mine)
+    }
     HeroCard(tone, Modifier.padding(top = 4.dp, bottom = 4.dp).testTag("ledger_hero")) {
         Text(
             stringResource(
@@ -363,6 +366,7 @@ private fun LedgerHero(state: LedgerState, spent: Long?, onSettle: (() -> Unit)?
             if (state.kind == "group") HeroChip(active.toString(), icon = Icons.Outlined.Groups)
             if (spent != null && spent > 0) HeroChip(stringResource(R.string.ledger_spent, Money.format(spent, state.currency)), icon = Icons.AutoMirrored.Outlined.ReceiptLong)
             HeroChip(state.currency)
+            if (archived) HeroChip(stringResource(R.string.archived), icon = Icons.Outlined.Inventory2)
         }
         if (onSettle != null) {
             Button(
@@ -379,60 +383,66 @@ private fun LedgerHero(state: LedgerState, spent: Long?, onSettle: (() -> Unit)?
 }
 
 /** The ledger's categories, built in and its own, and a way to add one. */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun CategoriesDialog(state: LedgerState, readOnly: Boolean, onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
+private fun CategoriesSheet(state: LedgerState, readOnly: Boolean, onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var emoji by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.categories)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.categories.forEach { c ->
-                        AssistChip(onClick = {}, label = { Text("${c.emoji} ${c.name}") })
-                    }
-                }
-                if (!readOnly) {
-                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = emoji,
-                            onValueChange = { emoji = it.take(16) },
-                            label = { Text(stringResource(R.string.category_emoji)) },
-                            placeholder = { Text("🏷️") },
-                            singleLine = true,
-                            modifier = Modifier.width(88.dp).testTag("category_new_emoji"),
-                        )
-                        OutlinedTextField(
-                            value = name,
-                            onValueChange = { name = it.take(40) },
-                            label = { Text(stringResource(R.string.category_name)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                            modifier = Modifier.weight(1f).testTag("category_new_name"),
-                        )
+    Sheet(stringResource(R.string.categories), onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.categories.forEach { c ->
+                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                        Row(Modifier.padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            EmojiBadge(c.emoji, size = 32.dp, color = MaterialTheme.colorScheme.secondaryContainer)
+                            Text(c.name, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
+                        }
                     }
                 }
             }
-        },
-        confirmButton = {
-            if (readOnly) {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
-            } else {
-                TextButton(
+            if (!readOnly) {
+                Text(
+                    stringResource(R.string.new_category),
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = emoji,
+                        onValueChange = { emoji = it.take(16) },
+                        label = { Text(stringResource(R.string.category_emoji)) },
+                        placeholder = { Text("🏷️") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.width(96.dp).testTag("category_new_emoji"),
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(40) },
+                        label = { Text(stringResource(R.string.category_name)) },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.large,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        modifier = Modifier.weight(1f).testTag("category_new_name"),
+                    )
+                }
+                Button(
                     onClick = {
                         onAdd(name.trim(), emoji.trim().ifBlank { "🏷️" })
                         name = ""
                         emoji = ""
                     },
                     enabled = name.isNotBlank(),
-                    modifier = Modifier.testTag("category_new_add"),
-                ) { Text(stringResource(R.string.add)) }
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.fillMaxWidth().testTag("category_new_add"),
+                ) {
+                    Icon(Icons.Outlined.Add, null, Modifier.padding(end = 8.dp))
+                    Text(stringResource(R.string.add))
+                }
             }
-        },
-        dismissButton = { if (!readOnly) TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
-    )
+        }
+    }
 }
 
 /** Downloads the export and hands it to the share sheet. Returns an error to show, or null. */

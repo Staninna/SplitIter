@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -86,6 +87,9 @@ import nl.staninna.splititer.ui.components.BottomActionBar
 import nl.staninna.splititer.ui.components.ConnectedChoice
 import nl.staninna.splititer.ui.components.CurrencyPill
 import nl.staninna.splititer.ui.components.DateField
+import nl.staninna.splititer.ui.components.DialogConfirmButton
+import nl.staninna.splititer.ui.components.DialogDismissButton
+import nl.staninna.splititer.ui.components.DialogIcon
 import nl.staninna.splititer.ui.components.FieldLabel
 import nl.staninna.splititer.ui.components.FormCard
 import nl.staninna.splititer.ui.components.LoadingState
@@ -511,37 +515,42 @@ private fun CategoryPicker(
         var emoji by rememberSaveable { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { adding = false },
+            icon = { DialogIcon(Icons.Outlined.Category) },
             title = { Text(stringResource(R.string.new_category)) },
             text = {
-                Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = emoji,
                         onValueChange = { emoji = it.take(16) },
                         label = { Text(stringResource(R.string.category_emoji)) },
+                        placeholder = { Text("🏷️") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.width(96.dp),
                     )
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it.take(40) },
                         label = { Text(stringResource(R.string.category_name)) },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.large,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.weight(1f),
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                DialogConfirmButton(stringResource(R.string.add), onClick = {
                     onAdd(name, emoji)
                     adding = false
-                }, enabled = name.isNotBlank()) { Text(stringResource(R.string.add)) }
+                }, enabled = name.isNotBlank())
             },
-            dismissButton = { TextButton(onClick = { adding = false }) { Text(stringResource(R.string.cancel)) } },
+            dismissButton = { DialogDismissButton(stringResource(R.string.cancel), { adding = false }) },
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PhotoSection(
     container: AppContainer,
@@ -568,7 +577,8 @@ private fun PhotoSection(
             }
         }
     } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Whole buttons wrap to the next line with a large font, instead of their labels.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
                 Icon(Icons.Outlined.PhotoLibrary, null)
                 Text(stringResource(R.string.photo_pick), Modifier.padding(start = 8.dp))

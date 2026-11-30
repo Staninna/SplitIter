@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -21,11 +22,13 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -89,6 +93,7 @@ fun CurrencyPill(value: String, onChange: (String) -> Unit, modifier: Modifier =
     if (open) CurrencyDialog(onPick = onChange, onDismiss = { open = false })
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CurrencyDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
@@ -108,14 +113,22 @@ private fun CurrencyDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
                     leadingIcon = { Icon(Icons.Outlined.Search, null) },
                     placeholder = { Text(stringResource(R.string.search)) },
                     singleLine = true,
+                    shape = CircleShape,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 )
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(shown, key = { it.currencyCode }) { c ->
                         ListItem(
-                            headlineContent = { Text(c.currencyCode) },
+                            leadingContent = {
+                                val tone = toneFor(c.currencyCode)
+                                ShapedBadge(avatarPolygon(c.currencyCode).toShape(), tone.container, size = 40.dp) {
+                                    Text(c.getSymbol(locale).take(3), style = MaterialTheme.typography.labelLarge, color = tone.content, maxLines = 1)
+                                }
+                            },
+                            headlineContent = { Text(c.currencyCode, style = MaterialTheme.typography.titleMedium) },
                             supportingContent = { Text(c.getDisplayName(locale)) },
-                            modifier = Modifier.clickable {
+                            colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                            modifier = Modifier.clip(MaterialTheme.shapes.large).clickable {
                                 onPick(c.currencyCode)
                                 onDismiss()
                             },
@@ -125,7 +138,7 @@ private fun CurrencyDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { DialogDismissButton(stringResource(R.string.cancel), onDismiss) },
     )
 }
 

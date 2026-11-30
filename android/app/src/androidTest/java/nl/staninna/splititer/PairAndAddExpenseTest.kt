@@ -59,7 +59,7 @@ class PairAndAddExpenseTest {
                 path == "/api/pair" -> json("""{"token": "device-token", "user": $me}""")
                 path == "/api/me" -> json(me)
                 path == "/api/users" -> json("""[{"id": "u1", "name": "Tester"}, {"id": "u2", "name": "Buddy"}]""")
-                path == "/api/people" -> json("[]")
+                path == "/api/people" || path == "/api/people/totals" -> json("[]")
                 path == "/api/changes" -> json("""{"seq": 0, "items": []}""")
                 path == "/api/ledgers" -> json(if (created == null) "[]" else "[${summary(created)}]")
                 path.endsWith("/events") && request.method == "POST" -> {

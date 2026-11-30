@@ -1,18 +1,19 @@
 package nl.staninna.splititer.ui.admin
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,23 +32,25 @@ import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumExtendedFloatingActionButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +61,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -78,12 +82,27 @@ import nl.staninna.splititer.R
 import nl.staninna.splititer.data.AdminUser
 import nl.staninna.splititer.data.Device
 import nl.staninna.splititer.data.HttpError
+import nl.staninna.splititer.ui.components.ActionRow
+import nl.staninna.splititer.ui.components.AvatarStack
 import nl.staninna.splititer.ui.components.ConfirmDialog
+import nl.staninna.splititer.ui.components.DialogConfirmButton
+import nl.staninna.splititer.ui.components.DialogDismissButton
+import nl.staninna.splititer.ui.components.DialogIcon
 import nl.staninna.splititer.ui.components.EmptyState
+import nl.staninna.splititer.ui.components.FormCard
+import nl.staninna.splititer.ui.components.HeroCard
+import nl.staninna.splititer.ui.components.HeroChip
+import nl.staninna.splititer.ui.components.IconBadge
 import nl.staninna.splititer.ui.components.LinkDialog
-import nl.staninna.splititer.ui.components.SectionTitle
+import nl.staninna.splititer.ui.components.RefreshBox
+import nl.staninna.splititer.ui.components.SectionHeader
+import nl.staninna.splititer.ui.components.SegmentedRow
+import nl.staninna.splititer.ui.components.ShapedAvatar
+import nl.staninna.splititer.ui.components.TagPill
 import nl.staninna.splititer.ui.components.TextInputDialog
+import nl.staninna.splititer.ui.components.Tone
 import nl.staninna.splititer.ui.components.formatDateTime
+import nl.staninna.splititer.ui.components.rememberFabExpansion
 import nl.staninna.splititer.ui.components.userMessage
 
 /** A pairing or reset link the admin just made, to hand on outside SplitIter. */
@@ -108,7 +127,7 @@ private fun Throwable.adminMessage(context: android.content.Context): String = w
 }
 
 /** Every account and group on the server, for admins: make one, or open one to change it. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String) -> Unit, onOpenGroup: (String) -> Unit) {
     val context = LocalContext.current
@@ -121,6 +140,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
     var creating by rememberSaveable { mutableStateOf(false) }
     var creatingGroup by rememberSaveable { mutableStateOf(false) }
     var link by remember { mutableStateOf<MadeLink?>(null) }
+    val fab = rememberFabExpansion()
 
     fun refresh() {
         refreshing = true
@@ -132,6 +152,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
     LaunchedEffect(Unit) { refresh() }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(fab.connection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.admin_title)) },
@@ -139,8 +160,9 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            MediumExtendedFloatingActionButton(
                 onClick = { creating = true },
+                expanded = fab.expanded,
                 icon = { Icon(Icons.Outlined.PersonAdd, null) },
                 text = { Text(stringResource(R.string.admin_new)) },
                 modifier = Modifier.testTag("admin_new"),
@@ -148,47 +170,56 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.padding(padding).fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize()) {
+        RefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.padding(padding).fillMaxSize()) {
+            // A plain scrolling column: a server has a handful of accounts, and every row stays reachable.
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 val list = users
-                if (list != null && list.isEmpty()) item(key = "none") { EmptyState(stringResource(R.string.admin_none)) }
-                items(list.orEmpty(), key = { "u:" + it.id }) { u -> UserRow(u, onClick = { onOpenUser(u.id) }) }
-
-                // Groups decide who sees whom when people start a ledger or add someone.
-                item(key = "groups") {
-                    SectionTitle(stringResource(R.string.admin_groups))
-                    Text(
-                        stringResource(R.string.admin_groups_help),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
                 val gs = groups
-                if (gs != null && gs.isEmpty()) item(key = "groups_none") { EmptyState(stringResource(R.string.admin_groups_none)) }
-                items(gs.orEmpty(), key = { "g:" + it.id }) { g ->
-                    ListItem(
-                        leadingContent = { Icon(Icons.Outlined.Groups, null) },
-                        headlineContent = { Text(g.name) },
-                        supportingContent = {
-                            Text(
-                                listOf(pluralStringResource(R.plurals.members_count, g.users.size, g.users.size))
-                                    .plus(g.users.map { it.name })
-                                    .joinToString(" · "),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        modifier = Modifier.clickable { onOpenGroup(g.id) }.testTag("admin_group_${g.name}"),
-                    )
-                }
-                item(key = "group_new") {
-                    FilledTonalButton(onClick = { creatingGroup = true }, modifier = Modifier.padding(16.dp).testTag("admin_group_new")) {
-                        Icon(Icons.Outlined.GroupAdd, null)
-                        Text(stringResource(R.string.admin_group_new), Modifier.padding(start = 8.dp))
+                val c = MaterialTheme.colorScheme
+                HeroCard(Tone(c.secondaryContainer, c.onSecondaryContainer), Modifier.padding(top = 4.dp, bottom = 4.dp).testTag("admin_hero"), decoration = MaterialShapes.Clover8Leaf) {
+                    val accounts = list?.size ?: 0
+                    Text(pluralStringResource(R.plurals.admin_accounts, accounts, accounts), style = MaterialTheme.typography.headlineMediumEmphasized)
+                    FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val admins = list.orEmpty().count { it.admin }
+                        val disabled = list.orEmpty().count { it.disabled }
+                        val groupCount = gs?.size ?: 0
+                        HeroChip(pluralStringResource(R.plurals.admin_groups_count, groupCount, groupCount), icon = Icons.Outlined.Groups)
+                        if (admins > 0) HeroChip("${stringResource(R.string.admin_admin)}: $admins", icon = Icons.Outlined.AdminPanelSettings)
+                        if (disabled > 0) HeroChip("${stringResource(R.string.admin_disabled)}: $disabled", icon = Icons.Outlined.Block)
                     }
                 }
-                item(key = "end") { Column(Modifier.padding(bottom = 96.dp)) {} }
+                SectionHeader(stringResource(R.string.admin_title))
+                if (list != null && list.isEmpty()) EmptyState(stringResource(R.string.admin_none), icon = Icons.Outlined.Person)
+                list.orEmpty().forEachIndexed { i, u -> UserRow(u, i, list.orEmpty().size, onClick = { onOpenUser(u.id) }) }
+
+                // Groups decide who sees whom when people start a ledger or add someone.
+                SectionHeader(stringResource(R.string.admin_groups))
+                Text(
+                    stringResource(R.string.admin_groups_help),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                )
+                // First, not last: at the end of a short page the floating button would cover it.
+                ActionRow(
+                    stringResource(R.string.admin_group_new),
+                    Icons.Outlined.GroupAdd,
+                    onClick = { creatingGroup = true },
+                    modifier = Modifier.padding(bottom = 12.dp).testTag("admin_group_new"),
+                )
+                if (gs != null && gs.isEmpty()) EmptyState(stringResource(R.string.admin_groups_none), icon = Icons.Outlined.Groups)
+                gs.orEmpty().forEachIndexed { i, g ->
+                    SegmentedRow(
+                        index = i,
+                        count = gs.orEmpty().size,
+                        onClick = { onOpenGroup(g.id) },
+                        leading = { ShapedAvatar(g.name, key = g.id, letters = 2, size = 44.dp) },
+                        supporting = { Text(pluralStringResource(R.plurals.members_count, g.users.size, g.users.size)) },
+                        trailing = { AvatarStack(g.users.map { it.id to it.name }, size = 30.dp, max = 3) },
+                        modifier = Modifier.testTag("admin_group_${g.name}"),
+                    ) { Text(g.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+                Spacer(Modifier.height(136.dp))
             }
         }
     }
@@ -198,6 +229,8 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
             title = stringResource(R.string.admin_group_new),
             label = stringResource(R.string.admin_group_name),
             initial = "",
+            icon = Icons.Outlined.GroupAdd,
+            keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
             onDismiss = { creatingGroup = false },
             onConfirm = { name ->
                 creatingGroup = false
@@ -233,34 +266,41 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** An account: avatar, name with admin or disabled pills, email and devices, its groups as pills. */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun UserRow(u: AdminUser, onClick: () -> Unit) {
-    ListItem(
-        leadingContent = { Icon(if (u.admin) Icons.Outlined.AdminPanelSettings else Icons.Outlined.Person, null) },
-        headlineContent = { Text(u.name) },
-        supportingContent = {
-            Column {
+private fun UserRow(u: AdminUser, index: Int, count: Int, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    SegmentedRow(
+        index = index,
+        count = count,
+        onClick = onClick,
+        leading = {
+            if (u.disabled) ShapedAvatar(u.name, key = u.id, size = 44.dp, tone = Tone(c.surfaceContainerHighest, c.onSurfaceVariant))
+            else ShapedAvatar(u.name, key = u.id, size = 44.dp)
+        },
+        supporting = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val devices = pluralStringResource(R.plurals.admin_devices, u.devices.size, u.devices.size)
-                Text((listOfNotNull(u.email, devices) + u.groups.map { it.name }).joinToString(" · "))
-                if (u.admin || u.disabled) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (u.admin) AssistChip(onClick = onClick, label = { Text(stringResource(R.string.admin_admin)) })
-                        if (u.disabled) {
-                            AssistChip(
-                                onClick = onClick,
-                                label = { Text(stringResource(R.string.admin_disabled)) },
-                                leadingIcon = { Icon(Icons.Outlined.Block, null) },
-                            )
-                        }
+                Text(listOfNotNull(u.email, devices).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (u.groups.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        u.groups.forEach { g -> TagPill(g.name, tone = Tone(c.surfaceContainerHighest, c.onSurfaceVariant)) }
                     }
                 }
             }
         },
-        modifier = Modifier.clickable(onClick = onClick).testTag("admin_user_${u.name}"),
-    )
+        modifier = Modifier.testTag("admin_user_${u.name}"),
+    ) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(u.name, style = MaterialTheme.typography.titleMedium, color = if (u.disabled) c.onSurfaceVariant else c.onSurface)
+            if (u.admin) TagPill(stringResource(R.string.admin_admin), tone = Tone(c.primaryContainer, c.onPrimaryContainer))
+            if (u.disabled) TagPill(stringResource(R.string.admin_disabled), tone = Tone(c.errorContainer, c.onErrorContainer))
+        }
+    }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CreateUserDialog(onDismiss: () -> Unit, onCreate: (String, String?, Boolean, (String) -> Unit) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
@@ -270,6 +310,7 @@ private fun CreateUserDialog(onDismiss: () -> Unit, onCreate: (String, String?, 
     var busy by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = { DialogIcon(Icons.Outlined.PersonAdd) },
         title = { Text(stringResource(R.string.admin_new)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -278,6 +319,7 @@ private fun CreateUserDialog(onDismiss: () -> Unit, onCreate: (String, String?, 
                     onValueChange = { name = it.take(60) },
                     label = { Text(stringResource(R.string.admin_name)) },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.large,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     modifier = Modifier.fillMaxWidth().testTag("admin_new_name"),
                 )
@@ -291,18 +333,23 @@ private fun CreateUserDialog(onDismiss: () -> Unit, onCreate: (String, String?, 
                     singleLine = true,
                     isError = error != null,
                     supportingText = error?.let { { Text(it) } },
+                    shape = MaterialTheme.shapes.large,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth().testTag("admin_new_email"),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.admin_make_admin), Modifier.weight(1f))
-                    Switch(checked = admin, onCheckedChange = { admin = it }, modifier = Modifier.testTag("admin_new_admin"))
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                    Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.AdminPanelSettings, null)
+                        Text(stringResource(R.string.admin_make_admin), Modifier.weight(1f).padding(start = 12.dp))
+                        Switch(checked = admin, onCheckedChange = { admin = it }, modifier = Modifier.testTag("admin_new_admin"))
+                    }
                 }
                 Text(stringResource(R.string.admin_new_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {
-            TextButton(
+            DialogConfirmButton(
+                stringResource(R.string.create),
                 onClick = {
                     busy = true
                     onCreate(name.trim(), email.ifBlank { null }, admin) {
@@ -312,9 +359,9 @@ private fun CreateUserDialog(onDismiss: () -> Unit, onCreate: (String, String?, 
                 },
                 enabled = name.isNotBlank() && !busy,
                 modifier = Modifier.testTag("admin_new_create"),
-            ) { Text(stringResource(R.string.create)) }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { DialogDismissButton(stringResource(R.string.cancel), onDismiss) },
     )
 }
 
@@ -325,7 +372,7 @@ private sealed interface UserDialog {
 }
 
 /** One account: name, email, admin, disabled, groups, links and devices. Admins never set passwords here. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -375,26 +422,48 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         val u = user ?: run {
-            EmptyState(stringResource(R.string.admin_user_missing), Modifier.padding(padding))
+            EmptyState(stringResource(R.string.admin_user_missing), Modifier.padding(padding), icon = Icons.Outlined.Person)
             return@Scaffold
         }
+        val c = MaterialTheme.colorScheme
         Column(Modifier.padding(padding).fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
-            SectionTitle(stringResource(R.string.admin_account))
+            HeroCard(
+                if (u.disabled) Tone(c.surfaceContainerHighest, c.onSurface) else Tone(c.primaryContainer, c.onPrimaryContainer),
+                Modifier.padding(top = 4.dp).testTag("admin_user_hero"),
+                decoration = MaterialShapes.Cookie12Sided,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ShapedAvatar(u.name, key = u.id, size = 72.dp, tone = if (u.disabled) Tone(c.surfaceContainer, c.onSurfaceVariant) else Tone(c.primary, c.onPrimary))
+                    Column(Modifier.padding(start = 20.dp).weight(1f)) {
+                        Text(u.name, style = MaterialTheme.typography.headlineMediumEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        u.email?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+                FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HeroChip(pluralStringResource(R.plurals.admin_devices, u.devices.size, u.devices.size), icon = Icons.Outlined.Smartphone)
+                    if (u.admin) HeroChip(stringResource(R.string.admin_admin), icon = Icons.Outlined.AdminPanelSettings)
+                    if (u.disabled) HeroChip(stringResource(R.string.admin_disabled), icon = Icons.Outlined.Block)
+                }
+            }
+
+            SectionHeader(stringResource(R.string.admin_account))
             var name by rememberSaveable(u.id, u.name) { mutableStateOf(u.name) }
             var email by rememberSaveable(u.id, u.email) { mutableStateOf(u.email.orEmpty()) }
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FormCard(Modifier.padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it.take(60) },
                         label = { Text(stringResource(R.string.admin_name)) },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.large,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier.weight(1f).testTag("admin_name"),
                     )
                     FilledTonalButton(
                         onClick = { patch({ put("name", JsonPrimitive(name.trim())) }, done = { say(resources.getString(R.string.saved)) }) },
                         enabled = !busy && name.isNotBlank() && name.trim() != u.name,
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier.testTag("admin_name_save"),
                     ) { Text(stringResource(R.string.save)) }
                 }
@@ -404,6 +473,7 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                         onValueChange = { email = it.trim() },
                         label = { Text(stringResource(R.string.login_email)) },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.large,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         modifier = Modifier.weight(1f).testTag("admin_email"),
                     )
@@ -412,16 +482,20 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                             patch({ put("email", if (email.isBlank()) JsonNull else JsonPrimitive(email)) }, done = { say(resources.getString(R.string.saved)) })
                         },
                         enabled = !busy && email != u.email.orEmpty(),
+                        shapes = ButtonDefaults.shapes(),
                         modifier = Modifier.testTag("admin_email_save"),
                     ) { Text(stringResource(R.string.save)) }
                 }
             }
 
             if (!self) {
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.admin_make_admin)) },
-                    supportingContent = { Text(stringResource(R.string.admin_make_admin_help)) },
-                    trailingContent = {
+                Spacer(Modifier.height(12.dp))
+                SegmentedRow(
+                    index = 0,
+                    count = 2,
+                    leading = { IconBadge(Icons.Outlined.AdminPanelSettings, tone = Tone(c.primaryContainer, c.onPrimaryContainer)) },
+                    supporting = { Text(stringResource(R.string.admin_make_admin_help)) },
+                    trailing = {
                         Switch(
                             checked = u.admin,
                             onCheckedChange = { on -> if (on) patch({ put("admin", JsonPrimitive(true)) }) else dialog = UserDialog.Demote },
@@ -429,11 +503,13 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                             modifier = Modifier.testTag("admin_toggle_admin"),
                         )
                     },
-                )
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.admin_disabled_switch)) },
-                    supportingContent = { Text(stringResource(R.string.admin_disabled_help)) },
-                    trailingContent = {
+                ) { Text(stringResource(R.string.admin_make_admin), style = MaterialTheme.typography.titleMedium) }
+                SegmentedRow(
+                    index = 1,
+                    count = 2,
+                    leading = { IconBadge(Icons.Outlined.Block, tone = Tone(c.errorContainer, c.onErrorContainer)) },
+                    supporting = { Text(stringResource(R.string.admin_disabled_help)) },
+                    trailing = {
                         Switch(
                             checked = u.disabled,
                             onCheckedChange = { on -> if (on) dialog = UserDialog.Disable else patch({ put("disabled", JsonPrimitive(false)) }) },
@@ -441,14 +517,14 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                             modifier = Modifier.testTag("admin_toggle_disabled"),
                         )
                     },
-                )
+                ) { Text(stringResource(R.string.admin_disabled_switch), style = MaterialTheme.typography.titleMedium) }
             }
 
             // The groups decide whom this person can pick; a chip takes them out of one.
-            SectionTitle(stringResource(R.string.admin_user_groups))
-            Column(Modifier.padding(horizontal = 16.dp)) {
+            SectionHeader(stringResource(R.string.admin_user_groups))
+            FormCard(Modifier.padding(horizontal = 16.dp)) {
                 if (u.groups.isEmpty()) {
-                    Text(stringResource(R.string.admin_user_nogroups), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.admin_user_nogroups), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     u.groups.forEach { g ->
@@ -456,15 +532,22 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                             selected = true,
                             onClick = { act({ it.removeFromGroup(g.id, u.id) }) },
                             label = { Text(g.name) },
-                            trailingIcon = { Icon(Icons.Outlined.Close, stringResource(R.string.remove)) },
+                            avatar = { ShapedAvatar(g.name, key = g.id, size = 24.dp) },
+                            trailingIcon = { Icon(Icons.Outlined.Close, stringResource(R.string.remove), Modifier.size(18.dp)) },
                             enabled = !busy,
+                            shape = CircleShape,
                             modifier = Modifier.testTag("user_group_${g.name}"),
                         )
                     }
                 }
                 val others = groups.orEmpty().filter { g -> u.groups.none { it.id == g.id } }
                 if (others.isNotEmpty()) {
-                    Text(stringResource(R.string.admin_user_addgroup), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    Text(
+                        stringResource(R.string.admin_user_addgroup),
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = c.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         others.forEach { g ->
                             AssistChip(
@@ -472,6 +555,7 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                                 label = { Text(g.name) },
                                 leadingIcon = { Icon(Icons.Outlined.Add, null) },
                                 enabled = !busy,
+                                shape = CircleShape,
                                 modifier = Modifier.testTag("user_addgroup_${g.name}"),
                             )
                         }
@@ -479,13 +563,13 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                 }
             }
 
-            SectionTitle(stringResource(R.string.admin_links))
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHeader(stringResource(R.string.admin_links))
+            FormCard(Modifier.padding(horizontal = 16.dp)) {
                 if (u.disabled) {
-                    Text(stringResource(R.string.admin_links_disabled), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.admin_links_disabled), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                 } else {
-                    Text(stringResource(R.string.admin_links_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.admin_links_help), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
                                 busy = true
@@ -497,10 +581,11 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                                 }
                             },
                             enabled = !busy,
+                            shapes = ButtonDefaults.shapes(),
                             modifier = Modifier.testTag("admin_pair_link"),
                         ) {
-                            Icon(Icons.Outlined.Link, null)
-                            Text(stringResource(R.string.admin_invite), Modifier.padding(start = 8.dp))
+                            Icon(Icons.Outlined.Link, null, Modifier.size(ButtonDefaults.IconSize))
+                            Text(stringResource(R.string.admin_invite), Modifier.padding(start = ButtonDefaults.IconSpacing))
                         }
                         FilledTonalButton(
                             onClick = {
@@ -513,33 +598,39 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                                 }
                             },
                             enabled = !busy && u.email != null,
+                            shapes = ButtonDefaults.shapes(),
                             modifier = Modifier.testTag("admin_reset_link"),
                         ) {
-                            Icon(Icons.Outlined.Key, null)
-                            Text(stringResource(R.string.admin_reset), Modifier.padding(start = 8.dp))
+                            Icon(Icons.Outlined.Key, null, Modifier.size(ButtonDefaults.IconSize))
+                            Text(stringResource(R.string.admin_reset), Modifier.padding(start = ButtonDefaults.IconSpacing))
                         }
                     }
                     if (u.email == null) {
-                        Text(stringResource(R.string.admin_reset_needs_email), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.admin_reset_needs_email), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
                     }
                 }
             }
 
-            SectionTitle(stringResource(R.string.admin_user_devices))
-            if (u.devices.isEmpty()) EmptyState(stringResource(R.string.admin_no_devices))
-            u.devices.forEach { d ->
-                ListItem(
-                    leadingContent = { Icon(Icons.Outlined.Smartphone, null) },
-                    headlineContent = { Text(d.name) },
-                    supportingContent = { Text(stringResource(R.string.device_seen, formatDateTime(d.lastSeenAt ?: d.createdAt))) },
-                    trailingContent = {
-                        TextButton(onClick = { dialog = UserDialog.Revoke(d) }, enabled = !busy, modifier = Modifier.testTag("admin_revoke_${d.id}")) {
-                            Text(stringResource(R.string.revoke))
-                        }
+            SectionHeader(stringResource(R.string.admin_user_devices))
+            if (u.devices.isEmpty()) EmptyState(stringResource(R.string.admin_no_devices), icon = Icons.Outlined.Smartphone)
+            u.devices.forEachIndexed { i, d ->
+                SegmentedRow(
+                    index = i,
+                    count = u.devices.size,
+                    leading = { IconBadge(Icons.Outlined.Smartphone) },
+                    supporting = { Text(stringResource(R.string.device_seen, formatDateTime(d.lastSeenAt ?: d.createdAt))) },
+                    trailing = {
+                        TextButton(
+                            onClick = { dialog = UserDialog.Revoke(d) },
+                            enabled = !busy,
+                            shapes = ButtonDefaults.shapes(),
+                            colors = ButtonDefaults.textButtonColors(contentColor = c.error),
+                            modifier = Modifier.testTag("admin_revoke_${d.id}"),
+                        ) { Text(stringResource(R.string.revoke)) }
                     },
-                )
+                ) { Text(d.name, style = MaterialTheme.typography.titleMedium) }
             }
-            Column(Modifier.padding(bottom = 32.dp)) {}
+            Spacer(Modifier.height(48.dp))
         }
     }
 
@@ -552,6 +643,8 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
             confirm = stringResource(R.string.admin_disable),
             onDismiss = { dialog = null },
             onConfirm = { patch({ put("disabled", JsonPrimitive(true)) }) },
+            icon = Icons.Outlined.Block,
+            destructive = true,
         )
         UserDialog.Demote -> ConfirmDialog(
             title = stringResource(R.string.admin_demote_title, u?.name.orEmpty()),
@@ -559,6 +652,7 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
             confirm = stringResource(R.string.admin_demote),
             onDismiss = { dialog = null },
             onConfirm = { patch({ put("admin", JsonPrimitive(false)) }) },
+            icon = Icons.Outlined.AdminPanelSettings,
         )
         is UserDialog.Revoke -> ConfirmDialog(
             title = stringResource(R.string.revoke_title, d.device.name),
@@ -566,6 +660,8 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
             confirm = stringResource(R.string.revoke),
             onDismiss = { dialog = null },
             onConfirm = { act({ it.adminRevokeDevice(d.device.id) }) },
+            icon = Icons.Outlined.Smartphone,
+            destructive = true,
         )
     }
     link?.let { l ->

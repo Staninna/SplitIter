@@ -5,29 +5,31 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -55,16 +57,21 @@ import nl.staninna.splititer.R
 import nl.staninna.splititer.data.Events
 import nl.staninna.splititer.data.NewMember
 import nl.staninna.splititer.data.Session
+import nl.staninna.splititer.ui.components.AvatarToggle
+import nl.staninna.splititer.ui.components.BottomActionBar
 import nl.staninna.splititer.ui.components.ConnectedChoice
-import nl.staninna.splititer.ui.components.CurrencyField
-import nl.staninna.splititer.ui.components.FieldLabel
+import nl.staninna.splititer.ui.components.CurrencyPill
+import nl.staninna.splititer.ui.components.FormCard
+import nl.staninna.splititer.ui.components.IconBadge
 import nl.staninna.splititer.ui.components.NobodyToPick
 import nl.staninna.splititer.ui.components.Notice
+import nl.staninna.splititer.ui.components.ShapedAvatar
+import nl.staninna.splititer.ui.components.Tone
 import nl.staninna.splititer.ui.components.userMessage
 import java.util.UUID
 
 /** A new group (a name, any members) or direct ledger (me and one other person). */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Unit, onCreated: (String) -> Unit) {
     val context = LocalContext.current
@@ -128,108 +135,153 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
                 },
             )
         },
+        bottomBar = {
+            BottomActionBar(
+                text = stringResource(R.string.create),
+                onClick = ::create,
+                enabled = valid && !saving,
+                icon = Icons.Outlined.Add,
+                modifier = Modifier.testTag("create_ledger"),
+            )
+        },
     ) { padding ->
         Column(
-            Modifier.padding(padding).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ConnectedChoice(
                 options = listOf("group" to stringResource(R.string.kind_group), "direct" to stringResource(R.string.kind_direct)),
                 selected = kind,
                 onSelect = { kind = it },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 tagPrefix = "ledger_kind",
             )
-            Text(
-                stringResource(if (kind == "group") R.string.group_explain else R.string.direct_explain),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (kind == "group") {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(100) },
-                    label = { Text(stringResource(R.string.ledger_name)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("ledger_name"),
-                )
+
+            // What it will look like on the home screen: its shape and initials, its name, its currency.
+            FormCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val c = MaterialTheme.colorScheme
+                    if (kind == "group" && name.isNotBlank()) {
+                        ShapedAvatar(name, key = name.trim(), size = 64.dp, letters = 2)
+                    } else {
+                        IconBadge(
+                            if (kind == "group") Icons.Outlined.Groups else Icons.Outlined.Person,
+                            tone = Tone(c.primaryContainer, c.onPrimaryContainer),
+                            polygon = MaterialShapes.Cookie9Sided,
+                            size = 64.dp,
+                        )
+                    }
+                    Text(
+                        stringResource(if (kind == "group") R.string.group_explain else R.string.direct_explain),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp).weight(1f),
+                    )
+                }
+                if (kind == "group") {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(100) },
+                        label = { Text(stringResource(R.string.ledger_name)) },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.large,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("ledger_name"),
+                    )
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.currency),
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    )
+                    CurrencyPill(currency, { currency = it })
+                }
             }
-            CurrencyField(currency, { currency = it }, Modifier.fillMaxWidth().padding(top = 8.dp))
 
             usersError?.let { Notice(Icons.Outlined.CloudOff, stringResource(R.string.users_offline)) }
 
             if (kind == "group") {
-                FieldLabel(stringResource(R.string.members))
-                Text(stringResource(R.string.you_are_member, session.name), style = MaterialTheme.typography.bodyMedium)
-                if (nobody) NobodyToPick(Modifier.padding(top = 8.dp))
-                others.forEach { user ->
-                    val checked = user.id in picked
-                    Row(
-                        Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox) { if (it) picked += user.id else picked -= user.id },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(12.dp))
-                        Text(user.name)
+                FormCard(title = stringResource(R.string.members)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // You are always in it.
+                        AvatarToggle(name = session.name, selected = true, onClick = {}, key = session.name)
+                        others.forEach { user ->
+                            val checked = user.id in picked
+                            AvatarToggle(
+                                name = user.name,
+                                selected = checked,
+                                onClick = { if (checked) picked -= user.id else picked += user.id },
+                                modifier = Modifier.testTag("newmember_${user.id}"),
+                            )
+                        }
+                        guests.forEach { g ->
+                            AvatarToggle(name = g, selected = true, onClick = { guests -= g }, modifier = Modifier.testTag("newguest_$g"))
+                        }
                     }
+                    if (nobody) NobodyToPick(Modifier.padding(top = 4.dp))
                 }
-                FieldLabel(stringResource(R.string.guests))
-                Text(stringResource(R.string.guests_explain), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    guests.forEach { g ->
-                        InputChip(
-                            selected = false,
-                            onClick = { guests -= g },
-                            label = { Text(g) },
-                            trailingIcon = { Icon(Icons.Outlined.Close, stringResource(R.string.remove)) },
-                        )
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = guestName,
-                        onValueChange = { guestName = it.take(60) },
-                        label = { Text(stringResource(R.string.guest_name)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { addGuest() }),
-                        modifier = Modifier.weight(1f).testTag("guest_name"),
+                FormCard(title = stringResource(R.string.guests)) {
+                    Text(
+                        stringResource(R.string.guests_explain),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
-                    IconButton(onClick = ::addGuest, enabled = guestName.isNotBlank(), modifier = Modifier.testTag("add_guest")) {
-                        Icon(Icons.Outlined.Add, stringResource(R.string.add_guest))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = guestName,
+                            onValueChange = { guestName = it.take(60) },
+                            label = { Text(stringResource(R.string.guest_name)) },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.large,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { addGuest() }),
+                            modifier = Modifier.weight(1f).testTag("guest_name"),
+                        )
+                        FilledTonalIconButton(
+                            onClick = ::addGuest,
+                            enabled = guestName.isNotBlank(),
+                            shapes = IconButtonDefaults.shapes(),
+                            modifier = Modifier.size(56.dp).testTag("add_guest"),
+                        ) {
+                            Icon(Icons.Outlined.Add, stringResource(R.string.add_guest))
+                        }
                     }
                 }
             } else {
-                FieldLabel(stringResource(R.string.direct_with))
-                if (nobody) NobodyToPick(Modifier.padding(bottom = 8.dp))
-                others.forEach { user ->
-                    Row(
-                        Modifier.fillMaxWidth().toggleable(directWith == user.id, role = Role.RadioButton) {
-                            directWith = user.id
-                            directGuest = ""
-                        },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(directWith == user.id, onClick = null, modifier = Modifier.padding(12.dp))
-                        Text(user.name)
+                FormCard(title = stringResource(R.string.direct_with)) {
+                    if (nobody) NobodyToPick(Modifier.padding(bottom = 4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        others.forEach { user ->
+                            AvatarToggle(
+                                name = user.name,
+                                selected = directWith == user.id,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    directWith = user.id
+                                    directGuest = ""
+                                },
+                                modifier = Modifier.testTag("direct_${user.id}"),
+                            )
+                        }
                     }
+                    OutlinedTextField(
+                        value = directGuest,
+                        onValueChange = {
+                            directGuest = it.take(60)
+                            if (it.isNotBlank()) directWith = null
+                        },
+                        label = { Text(stringResource(R.string.direct_guest)) },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.large,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-                OutlinedTextField(
-                    value = directGuest,
-                    onValueChange = {
-                        directGuest = it.take(60)
-                        if (it.isNotBlank()) directWith = null
-                    },
-                    label = { Text(stringResource(R.string.direct_guest)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
-            Button(
-                onClick = ::create,
-                enabled = valid && !saving,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp).testTag("create_ledger"),
-            ) { Text(stringResource(R.string.create)) }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

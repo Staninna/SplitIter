@@ -52,7 +52,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -86,6 +85,7 @@ import nl.staninna.splititer.ui.components.BalanceBadge
 import nl.staninna.splititer.ui.components.EmptyState
 import nl.staninna.splititer.ui.components.HeroCard
 import nl.staninna.splititer.ui.components.HeroChip
+import nl.staninna.splititer.ui.components.IconBadge
 import nl.staninna.splititer.ui.components.Notice
 import nl.staninna.splititer.ui.components.RefreshBox
 import nl.staninna.splititer.ui.components.SectionHeader
@@ -111,6 +111,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val ledgers by container.ledgers.collectAsStateWithLifecycle(null)
     val people by container.people.collectAsStateWithLifecycle(null)
+    val totals by container.totals.collectAsStateWithLifecycle(null)
     val queue by container.queue.collectAsStateWithLifecycle(emptyList())
     val me by container.me.collectAsStateWithLifecycle(null)
     var refreshing by remember { mutableStateOf(false) }
@@ -186,7 +187,7 @@ fun HomeScreen(
             LazyColumn(Modifier.fillMaxSize().testTag("home_list")) {
                 item { SyncNotice(queue) }
                 error?.let { item { Notice(Icons.Outlined.CloudOff, it, action = stringResource(R.string.retry), onAction = ::refresh) } }
-                item(key = "hero") { HomeHero(people, Modifier.padding(top = 4.dp, bottom = 8.dp)) }
+                item(key = "hero") { HomeHero(totals, people, Modifier.padding(top = 4.dp, bottom = 8.dp)) }
                 if (owing.isNotEmpty()) {
                     item(key = "people_title") { SectionHeader(stringResource(R.string.people)) }
                     item(key = "people") {
@@ -219,10 +220,15 @@ fun HomeScreen(
                             index = 0,
                             count = 1 + shown,
                             onClick = { showArchived = !showArchived },
-                            leading = { Icon(Icons.Outlined.Inventory2, null) },
+                            leading = {
+                                IconBadge(
+                                    Icons.Outlined.Inventory2,
+                                    tone = Tone(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant),
+                                )
+                            },
                             trailing = { Icon(Icons.Outlined.ExpandMore, null, Modifier.rotate(turn)) },
                             modifier = Modifier.padding(top = 16.dp).testTag("archived_toggle"),
-                        ) { Text(stringResource(R.string.archived_count, archived.size)) }
+                        ) { Text(stringResource(R.string.archived_count, archived.size), style = MaterialTheme.typography.titleMedium) }
                     }
                     if (showArchived) {
                         itemsIndexed(archived, key = { _, it -> it.id }) { i, it -> LedgerRow(it, 1 + i, 1 + shown, onClick = { onOpenLedger(it.id) }) }
@@ -234,28 +240,19 @@ fun HomeScreen(
     }
 }
 
-/**
- * Your net balance over everyone, per currency, in display type. The per-person totals come from
- * the server; this only adds them up per currency.
- */
+/** Your net balance over everyone, per currency, in display type, as the server added it up. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun HomeHero(people: List<Person>?, modifier: Modifier = Modifier) {
+private fun HomeHero(totals: List<Total>?, people: List<Person>?, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
-    val nets = remember(people) {
-        people.orEmpty().flatMap { it.totals }.groupBy { it.currency }
-            .map { (currency, totals) -> Total(currency, totals.sumOf { it.amount }) }
-            .filter { it.amount != 0L }
-            .sortedByDescending { abs(it.amount) }
-    }
     val owedBy = people.orEmpty().count { p -> p.totals.any { it.amount > 0 } }
     val owedTo = people.orEmpty().count { p -> p.totals.any { it.amount < 0 } }
     HeroCard(Tone(c.primaryContainer, c.onPrimaryContainer), modifier.testTag("home_hero")) {
-        val main = nets.firstOrNull()
-        if (people == null) {
+        if (totals == null) {
             LoadingIndicator(Modifier.padding(vertical = 24.dp))
             return@HeroCard
         }
+        val main = totals.firstOrNull()
         Text(
             stringResource(
                 when {
@@ -273,7 +270,7 @@ private fun HomeHero(people: List<Person>?, modifier: Modifier = Modifier) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            nets.drop(1).forEach { other ->
+            totals.drop(1).forEach { other ->
                 Text(
                     (if (other.amount > 0) "+" else "-") + Money.format(abs(other.amount), other.currency),
                     style = MaterialTheme.typography.titleLarge,
@@ -354,11 +351,17 @@ private fun PersonCard(person: Person) {
 @Composable
 private fun LedgerRow(ledger: LedgerSummary, index: Int, count: Int, onClick: () -> Unit) {
     val direct = ledger.kind == "direct"
+    val c = MaterialTheme.colorScheme
     SegmentedRow(
         index = index,
         count = count,
         onClick = onClick,
-        leading = { ShapedAvatar(ledger.name, key = if (direct) ledger.name else ledger.id, letters = if (direct) 1 else 2) },
+        leading = {
+            val key = if (direct) ledger.name else ledger.id
+            // Archived ledgers keep their shape but lose their colour.
+            if (ledger.archived) ShapedAvatar(ledger.name, key = key, letters = if (direct) 1 else 2, tone = Tone(c.surfaceContainerHighest, c.onSurfaceVariant))
+            else ShapedAvatar(ledger.name, key = key, letters = if (direct) 1 else 2)
+        },
         supporting = {
             Text(
                 if (direct) stringResource(R.string.direct_ledger)
@@ -368,7 +371,13 @@ private fun LedgerRow(ledger: LedgerSummary, index: Int, count: Int, onClick: ()
         trailing = { BalanceBadge(ledger.balance, ledger.currency) },
         modifier = Modifier.testTag("ledger_${ledger.id}"),
     ) {
-        Text(ledger.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            ledger.name,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (ledger.archived) c.onSurfaceVariant else c.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

@@ -65,6 +65,7 @@
     <string name="archived_notice">This ledger is archived. Unarchive it to make changes.</string>
     <string name="archive_text">An archived ledger is read-only and moves to the bottom of the list. You can unarchive it any time.</string>
     <string name="archive_title">Archive this ledger?</string>
+    <string name="archived">Archived</string>
     <string name="back">Back</string>
     <string name="balance_caption_get">you get</string>
     <string name="balance_caption_owe">you owe</string>
@@ -401,9 +402,17 @@
     <string name="you_are_member">You, %1$s, are in it.</string>
     <string name="you_owe_person">You owe %1$s %2$s</string>
     <string name="your_name">Your name</string>
+    <plurals name="admin_accounts">
+        <item quantity="one">%d account</item>
+        <item quantity="other">%d accounts</item>
+    </plurals>
     <plurals name="admin_devices">
         <item quantity="one">%d device</item>
         <item quantity="other">%d devices</item>
+    </plurals>
+    <plurals name="admin_groups_count">
+        <item quantity="one">%d group</item>
+        <item quantity="other">%d groups</item>
     </plurals>
     <plurals name="changes_count">
         <item quantity="one">%d change</item>

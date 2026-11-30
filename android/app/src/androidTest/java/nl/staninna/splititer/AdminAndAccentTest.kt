@@ -131,7 +131,7 @@ class AdminAndAccentTest {
                 }
                 path == "/api/me/accent" -> json(colour)
                 path == "/api/users" -> json("[" + pickable(me).joinToString { """{"id": "${it.id}", "name": "${it.name}"}""" } + "]")
-                path == "/api/people" || path == "/api/ledgers" -> json("[]")
+                path == "/api/people" || path == "/api/people/totals" || path == "/api/ledgers" -> json("[]")
                 path == "/api/changes" -> json("""{"seq": 0, "items": []}""")
                 path == "/api/admin/users" && request.method == "GET" -> json("[" + users.joinToString { adminJson(it) } + "]")
                 path == "/api/admin/users" && request.method == "POST" -> {
@@ -206,6 +206,8 @@ class AdminAndAccentTest {
 
     private fun tap(tag: String, wait: Long = 10_000) {
         compose.waitUntilExactlyOneExists(hasTestTag(tag), wait)
+        // Pages open with a large card now, so a button may sit below the fold: scroll to it first.
+        runCatching { compose.onNodeWithTag(tag).performScrollTo() }
         compose.onNodeWithTag(tag).performClick()
         pause()
     }

@@ -1,32 +1,37 @@
 package nl.staninna.splititer.ui.profile
 
 import android.os.Build
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Wallpaper
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -48,6 +53,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.Morph
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import nl.staninna.splititer.AppContainer
@@ -58,7 +64,10 @@ import nl.staninna.splititer.domain.argbOf
 import nl.staninna.splititer.domain.hexToHsv
 import nl.staninna.splititer.domain.hsvToHex
 import nl.staninna.splititer.domain.normAccent
-import nl.staninna.splititer.ui.components.SectionTitle
+import nl.staninna.splititer.ui.components.DialogConfirmButton
+import nl.staninna.splititer.ui.components.DialogDismissButton
+import nl.staninna.splititer.ui.components.MorphShape
+import nl.staninna.splititer.ui.components.SectionHeader
 import nl.staninna.splititer.ui.components.userMessage
 import nl.staninna.splititer.ui.theme.wallpaperColours
 
@@ -73,7 +82,7 @@ private fun colorOf(hex: String) = Color(argbOf(hex) ?: 0xFF1E7A5F.toInt())
  * The account's colour, the same on the website and every device: the nine presets from the
  * website, any colour, or (Android 12 and newer) this phone's wallpaper colours. Needs the server.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AccentSection(container: AppContainer, say: (String) -> Unit) {
     val context = LocalContext.current
@@ -109,65 +118,77 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
         save { container.useSystemColours(colours) }
     }
 
-    SectionTitle(stringResource(R.string.colour))
-    Column(Modifier.padding(horizontal = 16.dp)) {
-        Text(
-            stringResource(R.string.colour_help),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FlowRow(
-            Modifier.padding(vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (canSystem) {
-                val wallpaper = remember(context) { dynamicLightColorScheme(context).primary }
-                Swatch(
-                    color = wallpaper,
-                    label = stringResource(R.string.colour_system),
-                    selected = here,
-                    enabled = !saving,
-                    tag = "accent_system",
-                    icon = if (here) null else Icons.Outlined.Wallpaper,
-                    iconTint = Color.White,
-                    onClick = ::useWallpaper,
-                )
-            }
-            ACCENT_PRESETS.forEachIndexed { i, hex ->
-                Swatch(
-                    color = colorOf(hex),
-                    label = stringResource(PRESET_LABELS[i]),
-                    selected = !system && hex == shown,
-                    enabled = !saving,
-                    tag = "accent_$hex",
-                    onClick = { pick(hex) },
-                )
-            }
-            val isCustom = shown !in ACCENT_PRESETS
-            Swatch(
-                color = if (isCustom) colorOf(shown) else MaterialTheme.colorScheme.surfaceContainerHighest,
-                label = stringResource(R.string.colour_custom),
-                selected = !system && isCustom,
-                enabled = !saving,
-                tag = "accent_custom",
-                icon = if (isCustom) null else Icons.Outlined.Palette,
-                onClick = { custom = true },
-            )
-        }
-        if (system) {
-            // Another phone's wallpaper shows here as it came; below Android 12 too.
+    SectionHeader(stringResource(R.string.colour))
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(20.dp)) {
             Text(
-                if (here) stringResource(R.string.colour_system_help)
-                else stringResource(R.string.colour_system_from, colour?.device?.name ?: "?"),
-                style = MaterialTheme.typography.bodySmall,
+                stringResource(R.string.colour_help),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("accent_system_note"),
             )
-        }
-        if (current != null || system) {
-            TextButton(onClick = { pick(null) }, enabled = !saving, modifier = Modifier.testTag("accent_reset")) {
-                Text(stringResource(R.string.colour_reset))
+            FlowRow(
+                Modifier.padding(vertical = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (canSystem) {
+                    val wallpaper = remember(context) { dynamicLightColorScheme(context).primary }
+                    Swatch(
+                        color = wallpaper,
+                        label = stringResource(R.string.colour_system),
+                        selected = here,
+                        enabled = !saving,
+                        tag = "accent_system",
+                        icon = if (here) null else Icons.Outlined.Wallpaper,
+                        iconTint = Color.White,
+                        onClick = ::useWallpaper,
+                    )
+                }
+                ACCENT_PRESETS.forEachIndexed { i, hex ->
+                    Swatch(
+                        color = colorOf(hex),
+                        label = stringResource(PRESET_LABELS[i]),
+                        selected = !system && hex == shown,
+                        enabled = !saving,
+                        tag = "accent_$hex",
+                        onClick = { pick(hex) },
+                    )
+                }
+                val isCustom = shown !in ACCENT_PRESETS
+                Swatch(
+                    color = if (isCustom) colorOf(shown) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    label = stringResource(R.string.colour_custom),
+                    selected = !system && isCustom,
+                    enabled = !saving,
+                    tag = "accent_custom",
+                    icon = if (isCustom) null else Icons.Outlined.Palette,
+                    onClick = { custom = true },
+                )
+            }
+            if (system) {
+                // Another phone's wallpaper shows here as it came; below Android 12 too.
+                Text(
+                    if (here) stringResource(R.string.colour_system_help)
+                    else stringResource(R.string.colour_system_from, colour?.device?.name ?: "?"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("accent_system_note"),
+                )
+            }
+            if (current != null || system) {
+                OutlinedButton(
+                    onClick = { pick(null) },
+                    enabled = !saving,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.padding(top = 8.dp).testTag("accent_reset"),
+                ) {
+                    Icon(Icons.Outlined.RestartAlt, null, Modifier.size(ButtonDefaults.IconSize))
+                    Text(stringResource(R.string.colour_reset), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                }
             }
         }
     }
@@ -184,6 +205,8 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
     }
 }
 
+/** A colour to pick: a circle that morphs into a cookie shape with a check when it is the one. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Swatch(
     color: Color,
@@ -196,12 +219,13 @@ private fun Swatch(
     iconTint: Color? = null,
 ) {
     val onColor = if (color.luminance() > 0.5f) Color.Black else Color.White
+    val morph = remember { Morph(MaterialShapes.Circle, MaterialShapes.Cookie9Sided) }
+    val progress by animateFloatAsState(if (selected) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "swatch")
     Box(
         Modifier
-            .size(44.dp)
-            .clip(CircleShape)
+            .size(48.dp)
+            .clip(MorphShape(morph, progress))
             .background(color)
-            .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = label }
             .testTag(tag),
@@ -215,6 +239,7 @@ private fun Swatch(
 }
 
 /** Hue, saturation and brightness sliders, or six hex digits typed in. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CustomColourDialog(initial: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val start = remember { hexToHsv(initial) ?: floatArrayOf(160f, 0.75f, 0.48f) }
@@ -230,12 +255,13 @@ private fun CustomColourDialog(initial: String, onDismiss: () -> Unit, onPick: (
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = {
+            // The colour itself, large, on the shape a picked colour gets.
+            Box(Modifier.size(72.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(colorOf(normAccent(text) ?: hex)))
+        },
         title = { Text(stringResource(R.string.colour_custom)) },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                Box(
-                    Modifier.fillMaxWidth().height(56.dp).clip(MaterialTheme.shapes.large).background(colorOf(hex)),
-                )
                 Text(stringResource(R.string.colour_hue), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
                 Slider(value = hue, onValueChange = { hue = it; fromSliders() }, valueRange = 0f..359f, modifier = Modifier.testTag("accent_hue"))
                 Text(stringResource(R.string.colour_saturation), style = MaterialTheme.typography.labelLarge)
@@ -256,16 +282,15 @@ private fun CustomColourDialog(initial: String, onDismiss: () -> Unit, onPick: (
                     label = { Text(stringResource(R.string.colour_hex)) },
                     isError = normAccent(text) == null,
                     singleLine = true,
+                    shape = MaterialTheme.shapes.large,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("accent_hex"),
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onPick(normAccent(text) ?: hex) }, modifier = Modifier.testTag("accent_use")) {
-                Text(stringResource(R.string.colour_use))
-            }
+            DialogConfirmButton(stringResource(R.string.colour_use), onClick = { onPick(normAccent(text) ?: hex) }, modifier = Modifier.testTag("accent_use"))
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { DialogDismissButton(stringResource(R.string.cancel), onDismiss) },
     )
 }

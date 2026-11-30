@@ -184,6 +184,8 @@ fun EntryHistoryScreen(container: AppContainer, ledgerId: String, entryId: Strin
                 container.scope.launch { container.enqueue(ledgerId, Events.ENTRY_VOIDED, Events.id(entryId)) }
                 onBack()
             },
+            icon = Icons.Outlined.Delete,
+            destructive = true,
         )
     }
 }
@@ -222,7 +224,18 @@ private fun Summary(state: LedgerState, e: EntryView) {
         )
         if (e.split.parts.isNotEmpty() && e.kind != "transfer" && e.kind != "payment") {
             Text(
-                stringResource(R.string.split_between, e.split.parts.joinToString(", ") { state.memberName(it.member) }),
+                stringResource(
+                    R.string.split_between,
+                    // Shares and exact amounts say what each person carries, as entered.
+                    e.split.parts.joinToString(", ") {
+                        val name = state.memberName(it.member)
+                        when (e.split.mode) {
+                            "shares" -> if (it.value == 1L) name else "$name ×${it.value}"
+                            "exact" -> "$name ${Money.format(it.value, e.currency)}"
+                            else -> name
+                        }
+                    },
+                ),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

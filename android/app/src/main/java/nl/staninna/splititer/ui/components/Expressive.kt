@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -132,10 +133,12 @@ fun moneyTone(amount: Long): Tone {
     }
 }
 
-/** "A" for "Anna"; with [letters] 2, "ST" for "Ski trip". Emoji and accents stay whole. */
+/** "A" for "Anna"; with [letters] 2, "ST" for "Ski trip" and "K" for "Kerkstraat 12". Emoji and accents stay whole. */
 fun initials(name: String, letters: Int = 1): String {
-    val words = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    if (words.isEmpty()) return "?"
+    val all = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (all.isEmpty()) return "?"
+    // Words that start with a letter make the initials; a house number or year does not.
+    val words = all.filter { Character.isLetter(it.codePointAt(0)) }.ifEmpty { all }
     return words.take(letters).joinToString("") { String(Character.toChars(it.codePointAt(0))) }.uppercase()
 }
 
@@ -250,6 +253,76 @@ fun AvatarToggle(
     }
 }
 
+/** An icon on a Material shape in a tonal colour: the leading badge of action and setting rows. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun IconBadge(
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    tone: Tone = Tone(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer),
+    polygon: RoundedPolygon = MaterialShapes.Cookie4Sided,
+    size: Dp = 44.dp,
+) {
+    ShapedBadge(polygon.toShape(), tone.container, modifier, size) {
+        Icon(icon, null, Modifier.size(size * 0.5f), tint = tone.content)
+    }
+}
+
+/**
+ * One thing to do, as a row of its own: "Add member", "New group", "Pair another device". The
+ * icon sits on a shape in the primary container colour, so it reads as an action, not as data.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ActionRow(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    supporting: String? = null,
+    enabled: Boolean = true,
+) {
+    val c = MaterialTheme.colorScheme
+    SegmentedRow(
+        index = 0,
+        count = 1,
+        onClick = if (enabled) onClick else null,
+        leading = { IconBadge(icon, tone = Tone(c.primaryContainer, c.onPrimaryContainer), polygon = MaterialShapes.Cookie6Sided) },
+        supporting = supporting?.let { { Text(it) } },
+        modifier = modifier,
+    ) {
+        Text(text, style = MaterialTheme.typography.titleMediumEmphasized, color = if (enabled) c.onSurface else c.onSurfaceVariant)
+    }
+}
+
+/** A few people as overlapping avatars, for a group; "+3" when there are more than [max]. */
+@Composable
+fun AvatarStack(
+    people: List<Pair<String, String>>,
+    modifier: Modifier = Modifier,
+    size: Dp = 32.dp,
+    max: Int = 4,
+    ring: Color = MaterialTheme.colorScheme.surfaceContainer,
+) {
+    val shown = people.take(max)
+    val more = people.size - shown.size
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(-(size / 4))) {
+        shown.forEach { (key, name) ->
+            Box(Modifier.size(size).clip(CircleShape).background(ring).padding(2.dp)) {
+                ShapedAvatar(name, key = key, size = size - 4.dp)
+            }
+        }
+        if (more > 0) {
+            Box(
+                Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("+$more", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
 /** A pill in the money colours: green when it comes back to you, red when you owe, grey at zero. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -349,11 +422,15 @@ fun HeroChip(text: String, modifier: Modifier = Modifier, icon: ImageVector? = n
 
 /** A small tonal label next to a name: "you", "guest", "admin". */
 @Composable
-fun TagPill(text: String, modifier: Modifier = Modifier) {
+fun TagPill(
+    text: String,
+    modifier: Modifier = Modifier,
+    tone: Tone = Tone(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer),
+) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        color = tone.container,
+        contentColor = tone.content,
         modifier = modifier,
     ) {
         Text(text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
@@ -599,3 +676,46 @@ class FabExpansion {
 
 @Composable
 fun rememberFabExpansion(): FabExpansion = remember { FabExpansion() }
+
+/** One item of an [OverflowMenu]. */
+data class MenuAction(
+    val label: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+    val enabled: Boolean = true,
+    val destructive: Boolean = false,
+    val tag: String? = null,
+)
+
+/** The three dots on a row or app bar, opening a rounded menu whose items carry icons. */
+@Composable
+fun OverflowMenu(actions: List<MenuAction>, modifier: Modifier = Modifier, description: String = stringResource(R.string.more)) {
+    var open by remember { androidx.compose.runtime.mutableStateOf(false) }
+    Box {
+        // The tag goes on the button itself: a row merges the semantics of what it holds.
+        androidx.compose.material3.IconButton(onClick = { open = true }, modifier = modifier) {
+            Icon(androidx.compose.material.icons.Icons.Outlined.MoreVert, description)
+        }
+        androidx.compose.material3.DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = MaterialTheme.shapes.large,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            actions.forEach { a ->
+                val color = if (a.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(a.label) },
+                    leadingIcon = { Icon(a.icon, null) },
+                    enabled = a.enabled,
+                    onClick = {
+                        open = false
+                        a.onClick()
+                    },
+                    colors = androidx.compose.material3.MenuDefaults.itemColors(textColor = color, leadingIconColor = color),
+                    modifier = if (a.tag != null) Modifier.testTag(a.tag) else Modifier,
+                )
+            }
+        }
+    }
+}

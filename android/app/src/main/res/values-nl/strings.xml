@@ -64,6 +64,7 @@
     <string name="archived_notice">Dit potje is gearchiveerd. Haal het uit het archief om iets te wijzigen.</string>
     <string name="archive_text">Een gearchiveerd potje kun je alleen bekijken, en het zakt naar onderen in de lijst. Je kunt het altijd terughalen.</string>
     <string name="archive_title">Dit potje archiveren?</string>
+    <string name="archived">Gearchiveerd</string>
     <string name="back">Terug</string>
     <string name="balance_caption_get">je krijgt</string>
     <string name="balance_caption_owe">je betaalt</string>
@@ -400,9 +401,17 @@
     <string name="you_are_member">Jij, %1$s, doet mee.</string>
     <string name="you_owe_person">Je moet %1$s %2$s betalen</string>
     <string name="your_name">Je naam</string>
+    <plurals name="admin_accounts">
+        <item quantity="one">%d account</item>
+        <item quantity="other">%d accounts</item>
+    </plurals>
     <plurals name="admin_devices">
         <item quantity="one">%d apparaat</item>
         <item quantity="other">%d apparaten</item>
+    </plurals>
+    <plurals name="admin_groups_count">
+        <item quantity="one">%d groep</item>
+        <item quantity="other">%d groepen</item>
     </plurals>
     <plurals name="changes_count">
         <item quantity="one">%d wijziging</item>

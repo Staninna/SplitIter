@@ -1,9 +1,9 @@
 package nl.staninna.splititer.ui.ledger
 
+import android.icu.text.ListFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import android.icu.text.ListFormatter
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,11 +37,11 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -80,10 +80,11 @@ import nl.staninna.splititer.domain.compactIban
 import nl.staninna.splititer.domain.epcPayload
 import nl.staninna.splititer.domain.prettyIban
 import nl.staninna.splititer.ui.components.ConfirmDialog
+import nl.staninna.splititer.ui.components.DialogConfirmButton
 import nl.staninna.splititer.ui.components.EmojiBadge
 import nl.staninna.splititer.ui.components.EmptyState
 import nl.staninna.splititer.ui.components.MoneyPill
-import nl.staninna.splititer.ui.components.QrCode
+import nl.staninna.splititer.ui.components.QrCard
 import nl.staninna.splititer.ui.components.SectionHeader
 import nl.staninna.splititer.ui.components.SegmentedRow
 import nl.staninna.splititer.ui.components.ShapedAvatar
@@ -92,6 +93,7 @@ import nl.staninna.splititer.ui.components.TagPill
 import nl.staninna.splititer.ui.components.clipEntry
 import nl.staninna.splititer.ui.components.formatDate
 import nl.staninna.splititer.ui.components.formatDateTime
+import nl.staninna.splititer.ui.components.parseInstant
 import nl.staninna.splititer.ui.kindLabel
 import nl.staninna.splititer.ui.queuedLabel
 import nl.staninna.splititer.ui.theme.LocalMoneyColors
@@ -243,10 +245,10 @@ private fun QueuedRow(state: LedgerState, event: QueuedEvent, actions: LedgerAct
         supporting = {
             if (event.failed) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                    Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
                     Text(
                         stringResource(R.string.sync_failed_with, event.error.orEmpty()),
-                        color = MaterialTheme.colorScheme.error,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(start = 4.dp),
                     )
                 }
@@ -256,18 +258,30 @@ private fun QueuedRow(state: LedgerState, event: QueuedEvent, actions: LedgerAct
         },
         trailing = {
             if (event.failed) {
-                TextButton(onClick = { actions.discard(event) }, modifier = Modifier.testTag("discard_${event.seq}")) {
+                Button(
+                    onClick = { actions.discard(event) },
+                    shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                    modifier = Modifier.testTag("discard_${event.seq}"),
+                ) {
                     Text(stringResource(R.string.discard))
                 }
             } else if (entry != null) {
                 Text(Money.format(entry.amount, entry.currency), style = MaterialTheme.typography.titleMediumEmphasized)
             }
         },
+        colors = if (event.failed) {
+            // Refused by the server: the row turns to the error colours until it is discarded.
+            ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+        } else {
+            ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        },
         modifier = Modifier.testTag("queued_${event.seq}"),
     ) {
         Text(
             entry?.title?.takeIf { it.isNotBlank() } ?: stringResource(queuedLabel(event.type)),
             style = MaterialTheme.typography.titleMedium,
+            color = if (event.failed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -276,7 +290,7 @@ private fun QueuedRow(state: LedgerState, event: QueuedEvent, actions: LedgerAct
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DueCard(state: LedgerState, due: Due, actions: LedgerActions) {
+fun DueCard(state: LedgerState, due: Due, actions: LedgerActions) {
     val rule = state.rules.firstOrNull { it.id == due.rule }
     val c = MaterialTheme.colorScheme
     Card(
@@ -323,7 +337,7 @@ fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
     var paying by remember { mutableStateOf<Settle?>(null) }
     var qrFor by remember { mutableStateOf<Settle?>(null) }
     val shown = state.members.filter { !it.left || it.balance != 0L }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize().testTag("balances_list")) {
         item { SectionHeader(stringResource(R.string.balances)) }
         itemsIndexed(shown, key = { _, it -> "m:" + it.id }) { i, m ->
             SegmentedRow(
@@ -386,6 +400,7 @@ fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
             text = stringResource(R.string.mark_paid_text, state.memberName(s.from), state.memberName(s.to), Money.format(s.amount, state.currency)),
             confirm = stringResource(R.string.mark_paid),
             onDismiss = { paying = null },
+            icon = Icons.Outlined.Handshake,
             onConfirm = {
                 val entry = Entry(
                     kind = "payment",
@@ -495,35 +510,60 @@ private fun EpcDialog(state: LedgerState, s: Settle, onDismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.payment_qr)) },
+        title = { Text(stringResource(R.string.payment_qr), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                if (payload != null) QrCode(payload, 240.dp) else Text(stringResource(R.string.qr_unavailable))
+                if (payload != null) QrCard(payload) else Text(stringResource(R.string.qr_unavailable))
+                Text(
+                    Money.format(s.amount, state.currency),
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
                 Text(
                     stringResource(R.string.payment_qr_explain, receiver?.name.orEmpty(), Money.format(s.amount, state.currency)),
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 12.dp),
+                    modifier = Modifier.padding(top = 8.dp),
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+        confirmButton = { DialogConfirmButton(stringResource(R.string.close), onDismiss) },
     )
 }
 
 // Activity
 
+/** Who did what, newest first, one group per day, with the time on each row. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ActivityTab(state: LedgerState) {
-    LazyColumn(Modifier.fillMaxSize()) {
+    val zone = java.time.ZoneId.systemDefault()
+    val days = remember(state.activity) {
+        state.activity.groupBy { a ->
+            runCatching { parseInstant(a.at!!).atZone(zone).toLocalDate().toString() }.getOrDefault(a.at.orEmpty().take(10))
+        }.toList()
+    }
+    val time = DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT)
+    LazyColumn(Modifier.fillMaxSize().testTag("activity_list")) {
         if (state.activity.isEmpty()) item { EmptyState(stringResource(R.string.no_activity), icon = Icons.Outlined.History) }
-        item { Spacer(Modifier.height(8.dp)) }
-        itemsIndexed(state.activity, key = { _, it -> "a:" + it.seq }) { i, a ->
-            SegmentedRow(
-                index = i,
-                count = state.activity.size,
-                leading = { ShapedAvatar(a.author.orEmpty().ifBlank { "?" }, size = 40.dp) },
-                supporting = { Text(formatDateTime(a.at)) },
-            ) { Text(a.text) }
+        days.forEach { (date, items) ->
+            item(key = "day:$date") {
+                Text(
+                    dayLabel(date),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 28.dp, end = 24.dp, top = 16.dp, bottom = 8.dp),
+                )
+            }
+            itemsIndexed(items, key = { _, it -> "a:" + it.seq }) { i, a ->
+                SegmentedRow(
+                    index = i,
+                    count = items.size,
+                    leading = { ShapedAvatar(a.author.orEmpty().ifBlank { "?" }, size = 40.dp) },
+                    supporting = {
+                        Text(runCatching { parseInstant(a.at!!).atZone(zone).format(time) }.getOrDefault(formatDateTime(a.at)))
+                    },
+                ) { Text(a.text, style = MaterialTheme.typography.bodyLarge) }
+            }
         }
         item { Spacer(Modifier.height(48.dp)) }
     }

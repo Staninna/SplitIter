@@ -4,10 +4,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,6 +30,9 @@ import nl.staninna.splititer.domain.parseInvite
 import nl.staninna.splititer.ui.admin.AdminGroupScreen
 import nl.staninna.splititer.ui.admin.AdminScreen
 import nl.staninna.splititer.ui.admin.AdminUserScreen
+import nl.staninna.splititer.ui.components.DialogConfirmButton
+import nl.staninna.splititer.ui.components.DialogDismissButton
+import nl.staninna.splititer.ui.components.DialogIcon
 import nl.staninna.splititer.ui.entry.EntryEditorScreen
 import nl.staninna.splititer.ui.entry.EntryHistoryScreen
 import nl.staninna.splititer.ui.home.HomeScreen
@@ -61,6 +65,7 @@ fun SplitIterNavHost(
         val parsed = parseInvite(invite)
         AlertDialog(
             onDismissRequest = onInviteHandled,
+            icon = { DialogIcon(Icons.Outlined.Link) },
             title = { Text(stringResource(R.string.repair_title)) },
             text = {
                 Text(
@@ -70,12 +75,10 @@ fun SplitIterNavHost(
             },
             confirmButton = {
                 if (parsed != null) {
-                    TextButton(onClick = { scope.launch { container.signOut(revoked = false) } }) {
-                        Text(stringResource(R.string.repair_switch))
-                    }
+                    DialogConfirmButton(stringResource(R.string.repair_switch), onClick = { scope.launch { container.signOut(revoked = false) } })
                 }
             },
-            dismissButton = { TextButton(onClick = onInviteHandled) { Text(stringResource(R.string.repair_keep)) } },
+            dismissButton = { DialogDismissButton(stringResource(R.string.repair_keep), onInviteHandled) },
         )
     }
 
