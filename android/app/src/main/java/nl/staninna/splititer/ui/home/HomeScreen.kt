@@ -146,7 +146,7 @@ fun HomeScreen(
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val fab = rememberFabExpansion()
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection).nestedScroll(fab.connection),
+        modifier = Modifier.nestedScroll(fab.connection),
         topBar = {
             MediumFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.app_name)) },
@@ -168,6 +168,7 @@ fun HomeScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer),
                 scrollBehavior = scroll,
+                modifier = Modifier.testTag("home_bar"),
             )
         },
         floatingActionButton = {
@@ -189,7 +190,8 @@ fun HomeScreen(
             val known = all.map { it.id }.toSet()
             val pendingLedgers = queue.filter { it.type == Events.LEDGER_CREATED && it.ledgerId !in known }
             val owing = people.orEmpty()
-            LazyColumn(Modifier.fillMaxSize().testTag("home_list")) {
+            // The app bar listens inside the refresh, not around it: see RefreshBox.
+            LazyColumn(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection).testTag("home_list")) {
                 item { SyncNotice(queue) }
                 error?.let { item { Notice(Icons.Outlined.CloudOff, it, action = stringResource(R.string.retry), onAction = ::refresh) } }
                 if (nothing) {

@@ -284,18 +284,19 @@ fun LedgerScreen(
                 if (refreshing || !loaded) LoadingState() else EmptyState(error ?: stringResource(R.string.ledger_missing), icon = Icons.Outlined.SearchOff)
                 return@Column
             }
-            CollapsingHeader(
-                header = {
-                    LedgerHero(
-                        state = s,
-                        archived = readOnly,
-                        spent = spent?.takeIf { it.currency == s.currency }?.total,
-                        onSettle = if (!readOnly && (s.settle.isNotEmpty() || payCards(s).isNotEmpty())) ({ tab = LedgerTab.BALANCES.ordinal }) else null,
-                    )
-                },
-                pinned = { LedgerTabRow(tab, onSelect = { tab = it }) },
-            ) {
-                RefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.fillMaxSize()) {
+            // The refresh goes around the header, not inside it: see RefreshBox.
+            RefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.fillMaxSize()) {
+                CollapsingHeader(
+                    header = {
+                        LedgerHero(
+                            state = s,
+                            archived = readOnly,
+                            spent = spent?.takeIf { it.currency == s.currency }?.total,
+                            onSettle = if (!readOnly && (s.settle.isNotEmpty() || payCards(s).isNotEmpty())) ({ tab = LedgerTab.BALANCES.ordinal }) else null,
+                        )
+                    },
+                    pinned = { LedgerTabRow(tab, onSelect = { tab = it }) },
+                ) {
                     Column(Modifier.fillMaxSize()) {
                         error?.let { Notice(Icons.Outlined.CloudOff, it) }
                         s.deleteRequest?.let { DeleteRequestCard(s, it, actions, onAgree = { agreeingDelete = true }) }

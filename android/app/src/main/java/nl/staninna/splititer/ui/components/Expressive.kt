@@ -669,7 +669,13 @@ fun CollapsingHeader(
     }
 }
 
-/** Pull to refresh with the expressive loading indicator. */
+/**
+ * Pull to refresh with the expressive loading indicator.
+ *
+ * It takes every downward drag its content leaves over, so a header that comes back on that
+ * drag ([CollapsingHeader], a top app bar's scroll behavior) has to sit inside this box, nearer
+ * the list. Put around it, the header never sees the drag and stays hidden.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RefreshBox(isRefreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
