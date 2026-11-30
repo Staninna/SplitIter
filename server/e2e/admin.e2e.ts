@@ -337,17 +337,18 @@ describe("groups", () => {
     s = await w.open(w.bea.id);
     const p = s.page;
     await p.goto("/new");
-    expect(await p.locator(".nobody").count()).toBe(1);
+    // The members card says it; the "Two of us" card, hidden until picked, says it too.
+    expect(await p.locator(".nobody:visible").count()).toBe(1);
     expect(await p.locator('input[name="users"]').count()).toBe(0);
     const g = await w.api(w.alex.token, "POST", "/api/admin/groups", { name: "Friends" });
     await w.api(w.alex.token, "POST", `/api/admin/groups/${g.id}/users`, { user: w.alex.id });
     await w.api(w.alex.token, "POST", `/api/admin/groups/${g.id}/users`, { user: w.bea.id });
     await p.reload();
-    expect(await p.locator(".nobody").count()).toBe(0);
+    expect(await p.locator(".nobody:visible").count()).toBe(0);
     expect(await p.locator('input[name="users"]').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual([w.alex.id]);
     expect((await w.api(w.bea.token, "GET", "/api/users")).map((u: any) => u.id)).toEqual([w.alex.id]);
     await w.api(w.alex.token, "DELETE", `/api/admin/groups/${g.id}`);
     await p.reload();
-    expect(await p.locator(".nobody").count()).toBe(1);
+    expect(await p.locator(".nobody:visible").count()).toBe(1);
   });
 });

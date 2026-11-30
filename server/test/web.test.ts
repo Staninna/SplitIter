@@ -77,6 +77,10 @@ describe("website", () => {
   test("the entry form adds, edits and deletes", async () => {
     const state = store.ledgers.get(ledgerId)!;
     const [s, a, c] = state.members.map((m) => m.id);
+    // A new category comes from the form's dialog, as in the app: added right away, then back.
+    const cat = await req("POST", `/l/${ledgerId}/categories`, { name: "Ski pass", emoji: "⛷️", back: `/l/${ledgerId}/add` });
+    expect(cat.location).toBe(`/l/${ledgerId}/add`);
+    expect(state.categories[0].name).toBe("Ski pass");
     const add = await req("POST", `/l/${ledgerId}/save`, {
       event_id: crypto.randomUUID(),
       kind: "expense",
@@ -92,16 +96,13 @@ describe("website", () => {
       [`share_${s}`]: "1",
       [`share_${a}`]: "1",
       [`share_${c}`]: "1",
-      category: "__new",
-      cat_name: "Ski pass",
-      cat_emoji: "⛷️",
-      repeat: "",
+      category: state.categories[0].id,
     });
     expect(add.status).toBe(303);
     expect(add.location).toBe(`/l/${ledgerId}`);
     const e = [...state.entries.values()][0];
     expect(current(e).amount).toBe(9000);
-    expect(state.categories[0].name).toBe("Ski pass");
+    expect(current(e).category).toBe(state.categories[0].id);
     expect(balances(state).get(s)).toBe(6000);
 
     expect((await req("GET", `/l/${ledgerId}/e/${e.id}`)).text).toContain("Fondue");
@@ -520,7 +521,7 @@ describe("groups on the website", () => {
     const id = [...store.ledgers.keys()][0];
     const state = store.ledgers.get(id)!;
     const [s, a] = state.members.map((m) => m.id);
-    expect((await req("GET", `/l/${id}/rules/new`)).text).toContain("New repeating entry");
+    expect((await req("GET", `/l/${id}/rules/new`)).text).toContain("New recurring entry");
     const base = {
       kind: "expense",
       amount: "12,50",
@@ -546,7 +547,7 @@ describe("groups on the website", () => {
     expect(store.ledgers.get(id)!.entries.size).toBe(before);
 
     const edit = (await req("GET", `/l/${id}/rules/${rule.id}/edit`)).text;
-    expect(edit).toContain("Edit repeating entry");
+    expect(edit).toContain("Edit recurring entry");
     expect(edit).toContain(`name="rule_id" value="${rule.id}"`);
     await req("POST", `/l/${id}/rules/save`, { ...base, rule_id: rule.id, title: "Gym card", repeat: "week", repeat_interval: "2" });
     expect(store.ledgers.get(id)!.rules.get(rule.id)).toMatchObject({ every: "week", interval: 2, template: { title: "Gym card" } });

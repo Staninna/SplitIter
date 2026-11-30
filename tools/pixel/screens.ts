@@ -11,7 +11,7 @@
 // app's first Revoke button names); {base} the server's address, URL-encoded.
 //
 // `webClick` lists CSS selectors the website clicks after loading, for states the page switches
-// in place (a split mode, the new-category fields) and has no address for. `webScroll` scrolls the
+// in place (a split mode) and has no address for. `webScroll` scrolls the
 // website that far down before the shot, where the app had to drag the content to reach a button
 // below the fold (app.ts drags 300 dp at a time) and the dialog it opened leaves the page scrolled.
 //
@@ -68,7 +68,7 @@ export const SCREENS: Screen[] = [
 
   { name: "editor", web: `${L}/add`, app: [ledger, "add_entry"] },
   { name: "editor-currency", web: `${L}/add?dialog=currency`, app: [ledger, "add_entry", "currency_pick"] },
-  { name: "editor-category", web: `${L}/add?dialog=category`, app: [ledger, "add_entry", "text:New category|Nieuwe categorie"], webClick: ["input[name=category][value=__new]"] },
+  { name: "editor-category", web: `${L}/add?dialog=category`, app: [ledger, "add_entry", "text:New category|Nieuwe categorie"], webScroll: 596 },
   { name: "editor-income", web: `${L}/add?kind=income`, app: [ledger, "add_entry", "kind_income"] },
   { name: "editor-transfer", web: `${L}/add?kind=transfer`, app: [ledger, "add_entry", "kind_transfer"] },
   { name: "editor-payment", web: `${L}/add?kind=payment`, app: [ledger, "add_entry", "kind_payment"] },

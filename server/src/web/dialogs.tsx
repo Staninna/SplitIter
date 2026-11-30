@@ -5,8 +5,9 @@
 // form posts where the page's own forms post. No script needed; a boosted link swaps it in.
 
 import type { Child } from "hono/jsx";
-import type { T } from "../i18n";
+import type { Locale, T } from "../i18n";
 import { Badge, Icon, icons } from "./layout";
+import { avatarShape, avatarTone } from "./shapes";
 
 /** The page's address without the dialog and what only the dialog used. */
 export function closeHref(url: string, drop: string[] = []): string {
@@ -234,5 +235,85 @@ export function Menu({ t, close, items, anchor }: { t: T; close: string; items: 
         })}
       </div>
     </div>
+  );
+}
+
+// ---- the currency picker (Pickers.kt CurrencyDialog) -------------------------------------------------
+
+/** The common European currencies first, as the app lists them, then every other code. */
+const COMMON = ["EUR", "USD", "GBP", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "JPY"];
+const ALL = [...COMMON, ...Intl.supportedValuesOf("currency").filter((c) => !COMMON.includes(c))];
+const listed = new Map<Locale, { code: string; symbol: string; name: string }[]>();
+
+/** Every currency with its symbol and name in the reader's language. */
+export function currencyList(locale: Locale) {
+  let l = listed.get(locale);
+  if (!l) {
+    const tag = locale === "nl" ? "nl-NL" : "en-US";
+    const names = new Intl.DisplayNames([tag], { type: "currency" });
+    l = ALL.map((code) => {
+      const parts = new Intl.NumberFormat(tag, { style: "currency", currency: code }).formatToParts(0);
+      return { code, symbol: (parts.find((p) => p.type === "currency")?.value ?? code).slice(0, 3), name: names.of(code) ?? code };
+    });
+    listed.set(locale, l);
+  }
+  return l;
+}
+
+/**
+ * Pick currency: a search field over the list, each currency its symbol on its shape, its code and
+ * its name. A currency is a link to the page with `currency=` set; on a form being filled in, app.js
+ * sets it in place instead. Without script the search is a form that filters on the server.
+ */
+export function CurrencyDialog({ t, locale, here }: { t: T; locale: Locale; here: string }) {
+  const u = new URL(here, "http://x");
+  const q = (u.searchParams.get("q") ?? "").trim().toLowerCase();
+  const close = closeHref(here, ["q"]);
+  const pick = (code: string) => {
+    const p = new URL(close, "http://x");
+    p.searchParams.set("currency", code);
+    return p.pathname + p.search;
+  };
+  const shown = currencyList(locale).filter((c) => !q || c.code.toLowerCase().includes(q) || c.name.toLowerCase().includes(q));
+  return (
+    <Dialog t={t} close={close} title={t("pick.currency")} class="currency-dialog">
+      <form method="get" action={u.pathname} class="currency-search" role="search">
+        {[...u.searchParams].filter(([k]) => k !== "q").map(([k, v]) => (
+          <input type="hidden" name={k} value={v} />
+        ))}
+        <label class="search-field">
+          <Icon d={icons.search} />
+          <input type="search" name="q" value={q} placeholder={t("search")} aria-label={t("search")} autocomplete="off" />
+        </label>
+      </form>
+      <div class="currency-list">
+        {shown.map((c) => (
+          <a class="currency-option" href={pick(c.code)} data-pick={c.code} data-search={`${c.code} ${c.name}`.toLowerCase()}>
+            <Badge shape={avatarShape(c.code)} tone={avatarTone(c.code)} size={40}>
+              {c.symbol}
+            </Badge>
+            <span class="li-main">
+              <span class="li-title">{c.code}</span>
+              <span class="li-sub">{c.name}</span>
+            </span>
+          </a>
+        ))}
+      </div>
+      <div class="dialog-actions">
+        <a class="btn text" href={close}>
+          {t("cancel")}
+        </a>
+      </div>
+    </Dialog>
+  );
+}
+
+/** The currency as the app's tonal pill with a drop-down arrow; it opens the picker. */
+export function CurrencyPill({ t, here, value }: { t: T; here: string; value: string }) {
+  return (
+    <a class="btn tonal currency-pill" href={openHref(here, "currency")} aria-label={`${t("pick.currency")}: ${value}`}>
+      <span class="currency-code">{value}</span>
+      <Icon d={icons.arrowDropDown} />
+    </a>
   );
 }

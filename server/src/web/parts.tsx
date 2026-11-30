@@ -8,7 +8,7 @@ import { Avatar, Badge, Icon } from "./layout";
 import type { ShapeName } from "./shapes";
 
 /** The app's IconBadge: an icon on a 44 px cookie, secondary container unless told otherwise. */
-export function IconBadge({ icon, shape = "cookie4Sided", tone = "secondary", size = 44 }: { icon: string; shape?: ShapeName; tone?: string; size?: 40 | 44 | 48 | 56 }) {
+export function IconBadge({ icon, shape = "cookie4Sided", tone = "secondary", size = 44 }: { icon: string; shape?: ShapeName; tone?: string; size?: 40 | 44 | 48 | 56 | 64 }) {
   return (
     <Badge shape={shape} tone={tone} size={size}>
       <Icon d={icon} size={Math.round(size / 2)} />

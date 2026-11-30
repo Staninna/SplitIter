@@ -1763,8 +1763,7 @@ details.pay {
   margin-top: 8px;
 }
 
-details.pay > summary,
-details.repeat > summary {
+details.pay > summary {
   list-style: none;
   display: flex;
   align-items: center;
@@ -1776,8 +1775,7 @@ details.repeat > summary {
   font-weight: 500;
 }
 
-details.pay > summary::-webkit-details-marker,
-details.repeat > summary::-webkit-details-marker {
+details.pay > summary::-webkit-details-marker {
   display: none;
 }
 
@@ -1785,22 +1783,11 @@ details.pay > summary {
   justify-content: space-between;
 }
 
-details.repeat > summary {
-  margin: -12px 0;
-  font-size: 16px;
-  line-height: 24px;
-}
-
-details.repeat[open] > summary {
-  margin-bottom: 8px;
-}
-
 details > summary > .icon:last-child {
   transition: transform var(--med) var(--spring);
 }
 
-details.pay[open] > summary > .icon:last-child,
-details.repeat[open] > summary > .icon:last-child {
+details.pay[open] > summary > .icon:last-child {
   transform: rotate(90deg);
 }
 
@@ -2030,13 +2017,6 @@ input[type="checkbox"]:not(.switch):focus-visible {
   outline-offset: 2px;
 }
 
-/* A form that can't be sent yet shows its button as the app's disabled one. */
-.new-form:invalid .create-btn {
-  pointer-events: none;
-  background: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
-  color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
-}
-
 .check {
   display: flex;
   align-items: center;
@@ -2180,30 +2160,16 @@ fieldset.form-card > legend.card-title {
   color: color-mix(in srgb, var(--md-on-surface-variant) 45%, transparent) !important;
 }
 
-.currency-pick {
-  position: relative;
+/* CurrencyPill: a tonal button, the code in title medium and a drop-down arrow; it opens the picker. */
+.currency-pill {
+  align-self: center;
+  /* The 48 px touch target around the 40 px button takes room, as in Compose. */
   margin: 4px 0;
-}
-
-.currency-pick::before {
-  content: "";
-  position: absolute;
-  inset: -4px 0;
-}
-
-.currency-pick select {
-  width: auto;
-  min-height: 40px;
-  padding: 0 40px 0 20px;
-  border-radius: var(--shape-full);
+  gap: 4px;
+  padding: 0 12px 0 20px;
   font-size: 16px;
   line-height: 24px;
   letter-spacing: 0.15px;
-  font-weight: 500;
-  background-color: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
-  box-shadow: none !important;
-  background-position: right 12px center;
 }
 
 .rate-field {
@@ -2229,7 +2195,8 @@ fieldset.form-card > legend.card-title {
   cursor: pointer;
 }
 
-.toggle-input {
+.toggle-input,
+.toggle-input:disabled {
   position: absolute;
   opacity: 0;
   pointer-events: none;
@@ -2339,7 +2306,7 @@ fieldset.form-card > legend.card-title {
 .member-row {
   display: flex;
   align-items: center;
-  min-height: 60px;
+  min-height: 68px;
   padding: 0 4px;
   border-radius: var(--shape-l);
   cursor: pointer;
@@ -2352,15 +2319,27 @@ fieldset.form-card > legend.card-title {
   letter-spacing: 0.5px;
 }
 
+/* The row takes the taps, so the app's check box has no touch target of its own: a 20 px box
+   with 2 px around it, 8 px after the field. */
 .member-row > input[type="checkbox"] {
-  margin: 15px 15px 15px 23px;
+  width: 20px;
+  height: 20px;
+  margin: 2px 2px 2px 10px;
+  background-size: 16px;
 }
 
-.split-preview {
-  font-size: 14px;
-  line-height: 20.19px;
-  color: var(--md-on-surface-variant);
-  white-space: nowrap;
+/* A person's share or amount shows while they are in the split, as in the app. */
+.member-row:has(> input[type="checkbox"]:not(:checked)) > .num {
+  display: none;
+}
+
+/* "€10.00 still to divide": under the payers or the split, while it doesn't add up. */
+.left-line {
+  padding: 4px 0 0;
+}
+
+.left-line[hidden] {
+  display: none;
 }
 
 input.num {
@@ -2375,16 +2354,6 @@ input.num {
 
 input.num.split-exact {
   width: 112px !important;
-}
-
-.split-left.neg {
-  color: var(--md-error);
-}
-
-.emoji-input {
-  flex: none;
-  width: 88px !important;
-  text-align: center;
 }
 
 /* Filter chips: 32 px, 8 px corners, an outline; chosen ones fill and show a check. */
@@ -2437,17 +2406,45 @@ input.num.split-exact {
   margin: 8px 0;
 }
 
-.new-category {
+a.chip.filter.new {
+  text-decoration: none;
+}
+
+/* A repeating entry: how often, the number and its unit side by side. */
+.every-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.every-row > .segmented {
+  flex: 1;
+}
+
+.every-row > .num {
+  text-align: start;
+}
+
+/* The receipt: its two buttons, or the photo with Remove beside it. */
+.photo-buttons,
+.photo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.photo-buttons[hidden],
+.photo-row[hidden] {
   display: none;
 }
 
-.form-card:has(input[name="category"][value="__new"]:checked) .new-category {
-  display: flex;
-}
-
-.repeat-n {
-  width: 96px;
-  flex: none;
+.photo-row .photo-preview img {
+  display: block;
+  width: 120px;
+  height: 120px;
+  object-fit: cover;
+  border-radius: var(--shape-m);
 }
 
 /* The form shows what fits the chosen kind and split mode, without script. */
@@ -2475,15 +2472,20 @@ input.num.split-exact {
   display: none;
 }
 
-.entry-form:has(input[name="split_mode"][value="exact"]:checked) .split-preview {
-  display: none;
-}
-
+/* ConnectedChoice keeps a 48 px touch target around its 40 px buttons. */
 fieldset.form-card > .segmented {
-  margin-top: 0;
+  margin: 4px 0 0;
 }
 
-.entry-form .form-bar {
+/* The forms' cards are the app's FormCard: 8 px between their parts, the column's width. */
+.entry-form .form-card,
+.new-form .form-card {
+  gap: 8px;
+  margin: 0;
+}
+
+.entry-form .form-bar,
+.new-form .form-bar {
   margin: 12px -16px 0;
 }
 
@@ -3403,50 +3405,84 @@ main {
 .new-form {
   display: flex;
   flex-direction: column;
-  padding: 0 16px;
+  gap: 12px;
+  padding: 8px 16px 0;
+  /* The Create bar sits at the bottom of the screen, as the app's bottom bar. */
+  min-height: calc(100dvh - var(--top-h));
 }
 
-.new-form > .segmented {
-  margin: 12px 0;
+/* A full-screen form ends at its bottom bar, as the app's Scaffold does. */
+.shell:has(.new-form),
+.shell:has(.entry-form) {
+  padding-bottom: 0;
+}
+
+.new-form .form-bar {
+  margin-top: auto;
+}
+
+.new-form:has(input[name="kind"][value="group"]:checked) .only-direct,
+.new-form:has(input[name="kind"][value="direct"]:checked) .only-group {
+  display: none;
+}
+
+/* What it is: its icon on a cookie and a line about it. */
+.new-intro {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: var(--md-on-surface-variant);
+}
+
+.new-intro p {
+  margin: 0;
 }
 
 .new-form .new-name {
-  margin-top: 12px;
-}
-
-.new-form .new-currency {
   margin-top: 8px;
 }
 
-.check-row {
+.currency-row {
   display: flex;
   align-items: center;
-  min-height: 48px;
-  font-size: 16px;
-  line-height: 24px;
-  letter-spacing: 0.5px;
-  cursor: pointer;
+  padding-top: 4px;
 }
 
-.check-row > input {
-  margin: 15px;
+.currency-label {
+  flex: 1;
+  padding-left: 4px;
+  font-size: 14px;
+  line-height: 20.19px;
+  letter-spacing: 0.1px;
+  font-weight: 700;
+  color: var(--md-on-surface-variant);
 }
 
-.guest-row {
-  display: flex;
-  align-items: center;
+.card-help {
+  margin: 0;
+  padding: 0 4px;
+  color: var(--md-on-surface-variant);
 }
 
 /* One guest per line, every line in sight: the field grows with what is typed. */
-.guest-row textarea {
+.guest-field textarea {
   resize: none;
   field-sizing: content;
-  min-height: 0;
+  min-height: 56px;
 }
 
-.create-btn {
-  margin: 28px 0 28px;
-  width: 100%;
+/* Fields the app draws with large (16 px) corners. */
+label.field.round > input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]),
+label.field.round > textarea {
+  border-radius: var(--shape-l);
+}
+
+/* A form that can't be sent yet shows its button as the app's disabled one. */
+.new-form:has(input[name="kind"][value="group"]:checked):has(input[name="name"]:placeholder-shown) .create-btn,
+.new-form:has(input[name="kind"][value="direct"]:checked):not(:has(input[name="with"]:checked)):has(input[name="guest"]:placeholder-shown) .create-btn {
+  pointer-events: none;
+  background: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
+  color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
 }
 
 /* ---- accounts (AdminScreen.kt) --------------------------------------------------------------------- */
@@ -3970,6 +4006,88 @@ body:has(.dialog-layer) {
 
 main:has(.dialog-layer) {
   animation: none;
+}
+
+/* Pick currency: a round search field over a list of at most 360 px, each currency a two-line
+   ListItem with its symbol on its shape. */
+.search-field {
+  --field-start: 52px;
+  position: relative;
+  display: block;
+  margin-bottom: 8px;
+}
+
+.search-field > .icon {
+  position: absolute;
+  top: 16px;
+  left: 12px;
+  color: var(--md-on-surface-variant);
+  pointer-events: none;
+}
+
+.search-field > input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]) {
+  border-radius: var(--shape-full);
+}
+
+.search-field > input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.currency-list {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.currency-option {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 72px;
+  padding: 8px 24px 8px 16px;
+  border-radius: var(--shape-l);
+  color: var(--md-on-surface);
+  text-decoration: none;
+}
+
+.currency-option[hidden] {
+  display: none;
+}
+
+.currency-option:hover {
+  background: color-mix(in srgb, var(--md-on-surface) var(--state-hover), transparent);
+}
+
+.currency-option .badge {
+  font-size: 14px;
+  line-height: 20.19px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+}
+
+.currency-option .li-title {
+  font-weight: 400;
+}
+
+/* New category: the emoji and the name side by side, in 16 px corners; Add waits for a name. */
+.category-fields {
+  display: flex;
+  gap: 8px;
+}
+
+.category-fields > .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.category-fields > .emoji-field {
+  flex: none;
+  width: 96px;
+}
+
+.category-dialog:has(input[name="name"]:placeholder-shown) .dialog-actions .btn.filled {
+  pointer-events: none;
+  background: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
+  color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
 }
 
 /* ---- rows from the app's building blocks (parts.tsx) ----------------------------------------------- */

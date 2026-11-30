@@ -140,11 +140,13 @@ A rule holds an entry template and a schedule: every `interval` weeks, months or
 
 - `auto`: the server appends the entry on the due day (checked every 15 minutes and at start),
   authored by `system`. The entry ID is derived from rule ID and occurrence date, so it never
-  doubles. An entry saved with a repeat is the rule's first occurrence.
+  doubles.
 - `confirm`: the ledger shows "Rent is due, add it?". Confirming posts the entry with `rule` and
   `occurrence` set; skipping appends `rule.skipped`.
 
-Rules can be updated and stopped (both are events).
+Rules can be updated and stopped (both are events). The app and the website make them on a form of
+their own (recurring tab, "New recurring entry"), which starts on `confirm`; the entry form has no
+repeat.
 
 ### Stats
 
@@ -309,11 +311,16 @@ where the page's forms post, then returns to the page it was opened on. A row's 
 ⋮ button that opened it, below it or above it when there is no room, as the app's do. Renaming a
 ledger or a guest, adding a member or a category, marking a payment, stopping a rule, deleting an
 entry, leaving, and on the profile the name, IBAN, password and any colour all go through one, as
-in the app.
+in the app. The entry form and the new-ledger page pick a currency in the app's searchable picker
+(`dialog=currency`; a currency leads to the form with `currency=` set), and the entry form adds a
+category in the app's dialog (`dialog=category`), which adds it to the ledger right away. Over a
+form being filled in, the script opens these in place, so what was typed stays. The kind of entry
+or ledger switches in place too and has an address of its own (`/l/<id>/add?kind=income`,
+`/new?kind=direct`).
 
 There is no navigation bar, as in the app. Home's top bar leads to the profile and, for admins, to
 admin; other pages have a back arrow. Creating a ledger, an entry or an account is the FAB.
-Full-screen forms (new ledger, entry form) show a close icon instead.
+The entry forms (an entry, a recurring entry) show a close icon instead, as in the app.
 
 A form the server refuses comes back with what was typed and the reason, in place of a redirect
 that would drop it; the address bar keeps the form's page. The language buttons are a form of their

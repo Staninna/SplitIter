@@ -161,12 +161,12 @@ export function Avatar({ name, id, size = 40, letters = 1, tone }: { name: strin
  * A person to pick (the app's AvatarToggle): their initial on a grey circle that turns into their
  * shape in the primary colour when chosen, with a check, and their name below.
  */
-export function AvatarToggle(p: { name: string; label: string; input: "radio" | "checkbox"; field: string; value: string; checked: boolean }) {
+export function AvatarToggle(p: { name: string; label: string; input: "radio" | "checkbox"; field: string; value: string; checked: boolean; fixed?: boolean }) {
   // The input sits before its label, not in it, so CSS can count the chosen ones with ~.
   const id = `${p.field}-${p.value}`;
   return (
     <>
-      <input class="toggle-input" id={id} type={p.input} name={p.field} value={p.value} checked={p.checked} />
+      <input class="toggle-input" id={id} type={p.input} name={p.field} value={p.value} checked={p.checked} disabled={p.fixed} />
       <label class="avatar-toggle" for={id}>
         <span class="toggle-face">
           <span class={`toggle-shape ${shapeClass(avatarShape(p.name))}`} aria-hidden="true"></span>

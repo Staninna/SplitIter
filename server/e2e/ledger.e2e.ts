@@ -96,6 +96,18 @@ async function openDialog(p: Page, selector: string, dialog: string) {
 
 const confirmDialog = (p: Page) => click(p, ".dialog-actions button[type=submit]");
 
+/** Picks a currency as the app does: the pill opens the picker, a tap on the currency sets it. */
+async function pickCurrency(p: Page, code: string) {
+  await p.click(".currency-pill");
+  await eventually(async () => expect(await p.locator(".currency-dialog").count()).toBe(1));
+  expect(new URL(p.url()).searchParams.get("dialog")).toBe("currency");
+  await p.fill(".currency-search input[name=q]", code.toLowerCase());
+  await p.click(`.currency-option[data-pick="${code}"]`);
+  expect(await p.locator(".dialog-layer").count()).toBe(0);
+  expect(await p.inputValue('input[name="currency"]')).toBe(code);
+  expect(await text(p, ".currency-pill .currency-code")).toBe(code);
+}
+
 /** Taps the scrim beside the dialog, not under it: the dialog sits in the middle of the screen. */
 const tapScrim = (p: Page) => settle(p, () => p.locator(".dialog-layer .scrim").click({ position: { x: 8, y: 8 } }));
 
@@ -142,8 +154,10 @@ describe("new ledger", () => {
     await click(p, ".fab");
     expect(new URL(p.url()).pathname).toBe("/new");
     await p.fill('input[name="name"]', "Flat");
-    await p.selectOption('select[name="currency"]', "GBP");
-    await p.check(`input[name="users"][value="${w.bea.id}"]`);
+    await pickCurrency(p, "GBP");
+    // The picker opened over the form: what was typed is still there.
+    expect(await p.inputValue('input[name="name"]')).toBe("Flat");
+    await p.click(`label[for="users-${w.bea.id}"]`);
     await p.fill('textarea[name="guests"]', "Cleo\nDan");
     // Both names stay in sight, none scrolled away in a one-line field.
     expect(await p.locator('textarea[name="guests"]').evaluate((t) => t.scrollHeight <= t.clientHeight + 1)).toBe(true);
@@ -163,11 +177,13 @@ describe("new ledger", () => {
     s = await w.open(w.alex.id);
     const p = s.page;
     await p.goto("/new?kind=direct");
-    await p.selectOption('select[name="currency"]', "USD");
-    await click(p, ".create-btn");
+    await pickCurrency(p, "USD");
+    // Create waits for a person, as in the app; Enter in a field still sends the form.
+    expect(await p.locator(".create-btn").evaluate((b) => getComputedStyle(b).pointerEvents)).toBe("none");
+    await settle(p, () => p.press('input[name="guest"]', "Enter"));
     expect((await flash(p)).err).toBe(en("new.with.need"));
-    expect(await text(p, ".segmented .seg.active")).toBe(en("new.direct"));
-    expect(await p.inputValue('select[name="currency"]')).toBe("USD");
+    expect(await p.isChecked('input[name="kind"][value="direct"]')).toBe(true);
+    expect(await p.inputValue('input[name="currency"]')).toBe("USD");
   });
 });
 
@@ -352,7 +368,7 @@ describe("entries", () => {
     const p = s.page;
     await p.goto(`/l/${L.id}/add`);
     expect(await p.isVisible(".rate-field")).toBe(false);
-    await p.selectOption('select[name="currency"]', "USD");
+    await pickCurrency(p, "USD");
     await eventually(async () => expect(await p.isVisible(".rate-field")).toBe(true));
     await p.fill('input[name="amount"]', "10");
     await p.fill('input[name="title"]', "Taxi");
@@ -362,7 +378,7 @@ describe("entries", () => {
     const e = (await state(L.id)).entries[0];
     expect(e).toMatchObject({ currency: "USD", amount: 1000, rate: "0.9", converted: 900 });
     await p.goto(`/l/${L.id}/e/${e.id}/edit`);
-    expect(await p.inputValue('select[name="currency"]')).toBe("USD");
+    expect(await p.inputValue('input[name="currency"]')).toBe("USD");
     expect(await p.inputValue('input[name="rate"]')).toBe("0.9");
     expect(await p.isVisible(".rate-field")).toBe(true);
   });
@@ -372,17 +388,25 @@ describe("entries", () => {
     s = await w.open(w.alex.id);
     const p = s.page;
     await p.goto(`/l/${L.id}/add`);
-    expect(await p.isVisible(".new-category")).toBe(false);
-    await p.click('label.chip:has(input[name="category"][value="__new"])');
-    expect(await p.isVisible(".new-category")).toBe(true);
-    await p.fill('input[name="cat_emoji"]', "🐶");
-    await p.fill('input[name="cat_name"]', "Dog");
     await p.fill('input[name="amount"]', "12");
     await p.fill('input[name="title"]', "Food");
+    // The app's dialog: an emoji and a name, added to the ledger right away.
+    await p.click(".category-chips a.chip.new");
+    await eventually(async () => expect(await p.locator(".category-dialog").count()).toBe(1));
+    expect(new URL(p.url()).searchParams.get("dialog")).toBe("category");
+    await p.fill('.category-dialog input[name="emoji"]', "🐶");
+    await p.fill('.category-dialog input[name="name"]', "Dog");
+    await p.click(".category-dialog .dialog-actions button[type=submit]");
+    await eventually(async () => expect(await p.locator(".category-chips label", { hasText: "Dog" }).count()).toBe(1));
+    expect(await p.locator(".dialog-layer").count()).toBe(0);
+    const cat = (await state(L.id)).categories.find((c: any) => c.name === "Dog");
+    expect(cat).toMatchObject({ emoji: "🐶", builtin: false });
+    // The form kept what was typed; the new category is there to pick.
+    expect(await p.inputValue('input[name="amount"]')).toBe("12");
+    expect(await p.inputValue('input[name="title"]')).toBe("Food");
+    await p.click(`label.chip:has(input[name="category"][value="${cat.id}"])`);
     await save(p);
     const st = await state(L.id);
-    const cat = st.categories.find((c: any) => c.name === "Dog");
-    expect(cat).toMatchObject({ emoji: "🐶", builtin: false });
     expect(st.entries[0].category).toBe(cat.id);
     await p.goto(`/l/${L.id}/e/${st.entries[0].id}/edit`);
     expect(await p.isChecked(`input[name="category"][value="${cat.id}"]`)).toBe(true);
@@ -424,25 +448,6 @@ describe("entries", () => {
 });
 
 describe("repeating entries", () => {
-  test("an entry saved with a repeat makes a rule", async () => {
-    const L = await ledger("Rent");
-    s = await w.open(w.alex.id);
-    const p = s.page;
-    await p.goto(`/l/${L.id}/add`);
-    await p.fill('input[name="amount"]', "800");
-    await p.fill('input[name="title"]', "Rent");
-    await p.click("details.repeat > summary");
-    await p.selectOption('select[name="repeat"]', "month");
-    await p.check('input[name="repeat_mode"][value="confirm"]');
-    await save(p);
-    const st = await state(L.id);
-    expect(st.rules).toHaveLength(1);
-    expect(st.rules[0]).toMatchObject({ mode: "confirm", every: "month", interval: 1, stopped: false });
-    expect(st.entries[0]).toMatchObject({ rule: st.rules[0].id, occurrence: st.entries[0].date });
-    await p.goto(`/l/${L.id}?tab=recurring`);
-    expect(await text(p, `#rule-${st.rules[0].id} .li-title .name`)).toBe("Rent");
-  });
-
   test("a rule on its own, edited and stopped", async () => {
     const L = await ledger("Subscriptions");
     s = await w.open(w.alex.id);
@@ -452,26 +457,27 @@ describe("repeating entries", () => {
     await p.fill('input[name="amount"]', "15");
     await p.fill('input[name="title"]', "Music");
     await p.fill('input[name="repeat_interval"]', "2");
-    await p.selectOption('select[name="repeat"]', "week");
+    await p.click('label.seg:has(input[name="repeat"][value="week"])');
     await save(p);
     expect(new URL(p.url()).search).toBe("?tab=recurring");
     let st = await state(L.id);
-    expect(st.rules[0]).toMatchObject({ mode: "auto", every: "week", interval: 2 });
+    // Asks first unless told otherwise, as in the app.
+    expect(st.rules[0]).toMatchObject({ mode: "confirm", every: "week", interval: 2 });
     const rid = st.rules[0].id;
     // The rule's menu, as in the app: Edit and Stop.
     await openDialog(p, `#rule-${rid} a.rule-menu`, "rule");
     await click(p, `.dropdown a.dropdown-item[href="/l/${L.id}/rules/${rid}/edit"]`);
     // The form opens on the stored schedule.
     expect(await p.inputValue('input[name="repeat_interval"]')).toBe("2");
-    expect(await p.inputValue('select[name="repeat"]')).toBe("week");
-    expect(await p.isChecked('input[name="repeat_mode"][value="auto"]')).toBe(true);
-    await p.check('input[name="repeat_mode"][value="confirm"]');
+    expect(await p.isChecked('input[name="repeat"][value="week"]')).toBe(true);
+    expect(await p.isChecked('input[name="repeat_mode"][value="confirm"]')).toBe(true);
+    await p.click('label.seg:has(input[name="repeat_mode"][value="auto"])');
     await p.fill('input[name="amount"]', "17");
     await save(p);
     st = await state(L.id);
-    expect(st.rules[0]).toMatchObject({ id: rid, mode: "confirm", interval: 2, template: { amount: 1700 } });
+    expect(st.rules[0]).toMatchObject({ id: rid, mode: "auto", interval: 2, template: { amount: 1700 } });
     await p.goto(`/l/${L.id}/rules/${rid}/edit`);
-    expect(await p.isChecked('input[name="repeat_mode"][value="confirm"]')).toBe(true);
+    expect(await p.isChecked('input[name="repeat_mode"][value="auto"]')).toBe(true);
     expect(await p.inputValue('input[name="amount"]')).toBe("17.00");
     await p.goto(`/l/${L.id}?tab=recurring`);
     // Tapping the row edits it too.

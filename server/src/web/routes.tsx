@@ -13,7 +13,9 @@ import { format, isCurrency } from "../money";
 import { ledgerSummary, people, peopleTotals } from "../present";
 import { newId } from "../store";
 import { normAccent, pageTheme } from "../theme";
-import { Avatar, BalanceEnd, Empty, HeroCard, HeroChip, Icon, icons, moneyTone, Notice, Page, SectionHeader } from "./layout";
+import { Avatar, AvatarToggle, BalanceEnd, Empty, HeroCard, HeroChip, Icon, icons, moneyTone, Notice, Page, SectionHeader } from "./layout";
+import { CurrencyDialog, CurrencyPill } from "./dialogs";
+import { FormCard, IconBadge } from "./parts";
 import { adminRoutes } from "./admin";
 import { ledgerRoutes } from "./ledger";
 import { profilePage } from "./profile";
@@ -112,8 +114,6 @@ function signIn(c: WebCtx, token: string) {
   const secure = c.get("config").publicUrl.startsWith("https://");
   setCookie(c, COOKIE, token, { httpOnly: true, secure, sameSite: "Lax", path: "/", maxAge: 400 * 86400 });
 }
-
-export const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "RON", "ISK", "JPY", "CAD", "AUD", "NZD", "TRY", "THB", "IDR", "MXN", "BRL", "ZAR", "INR", "CNY", "KRW", "SGD"];
 
 /**
  * The welcome pages (the app's WelcomeScreen): its mark, the name in display type, a line of text
@@ -419,84 +419,88 @@ export function web() {
   /** The new-ledger page; `typed` is a refused one, shown with what was typed and why. */
   function newLedger(c: WebCtx, kind: "group" | "direct", typed?: { f: FormData; err: string }) {
     const t = tr(c);
+    const locale = c.get("locale");
     const store = c.get("store");
     const u = c.get("user");
     const others = store.pickable(u.id);
     const was = (k: string) => (typed ? String(typed.f.get(k) ?? "") : "");
     const picked = new Set(typed ? typed.f.getAll("users").map(String) : []);
-    const currency = (typed && was("currency")) || "EUR";
+    // The currency picker's choice comes back in the address.
+    const asked = typed ? undefined : c.req.query("currency");
+    const currency = (typed && was("currency")) || (isCurrency(asked) ? asked : "EUR");
+    const page = typed ? `/new?kind=${kind}` : c.req.url;
+    const help = (k: "group" | "direct") => (
+      <div class={`new-intro only-${k}`}>
+        <IconBadge icon={k === "group" ? icons.groups : icons.person} shape="cookie9Sided" tone="primary" size={64} />
+        <p class="t-body-m">{t(k === "group" ? "new.group.help" : "new.direct.help")}</p>
+      </div>
+    );
     return c.html(
       <Page {...base(c)} title={t("new.title")} nav={null} back="/">
         <Flash c={c} err={typed?.err} />
-        <form method="post" action="/new" class="new-form">
-          <input type="hidden" name="kind" value={kind} />
-          <nav class="segmented" aria-label={t("new.title")}>
-            <a class={kind === "group" ? "seg active" : "seg"} href="/new?kind=group" aria-current={kind === "group" ? "page" : undefined}>
-              <span>{t("new.group")}</span>
-            </a>
-            <a class={kind === "direct" ? "seg active" : "seg"} href="/new?kind=direct" aria-current={kind === "direct" ? "page" : undefined}>
-              <span>{t("new.direct")}</span>
-            </a>
-          </nav>
-          <p class="t-body-m muted">{kind === "group" ? t("new.group.help") : t("new.direct.help")}</p>
-          {kind === "group" && (
-            <label class="field new-name">
-              <span>{t("new.name")}</span>
-              <input name="name" required maxlength={100} value={was("name")} />
-            </label>
-          )}
-          <label class="field new-currency">
-            <span>{t("new.currency")}</span>
-            <select name="currency">
-              {CURRENCIES.map((x) => (
-                <option value={x} selected={x === currency}>
-                  {x}
-                </option>
-              ))}
-            </select>
-          </label>
-          {kind === "group" ? (
-            <>
-              <span class="field-label">{t("new.members")}</span>
-              <p class="t-body-m">{t("new.youarein", { name: u.name })}</p>
-              {others.length === 0 && <NobodyToPick t={t} />}
-              {others.map((o) => (
-                <label class="check-row">
-                  <input type="checkbox" name="users" value={o.id} checked={picked.has(o.id)} />
-                  <span>{o.name}</span>
-                </label>
-              ))}
-              <span class="field-label">{t("new.guests")}</span>
-              <p class="t-body-s muted">{t("new.guests.help")}</p>
-              <div class="guest-row">
-                <label class="field grow">
-                  <span>{t("new.name")}</span>
-                  <textarea name="guests" rows={1}>
-                    {was("guests")}
-                  </textarea>
-                </label>
-              </div>
-            </>
-          ) : (
-            <>
-              <span class="field-label">{t("new.with")}</span>
-              {others.length === 0 && <NobodyToPick t={t} />}
-              {others.map((o) => (
-                <label class="check-row">
-                  <input type="radio" name="with" value={o.id} checked={was("with") === o.id} />
-                  <span>{o.name}</span>
-                </label>
-              ))}
-              <label class="field">
-                <span>{t("new.with.guest")}</span>
-                <input name="guest" maxlength={60} value={was("guest")} />
+        <form method="post" action="/new" class="new-form" id="new-form">
+          {/* The kind switches in place, as the app's buttons do; the address names it too. */}
+          <fieldset class="segmented">
+            <legend class="sr-only">{t("new.title")}</legend>
+            {(["group", "direct"] as const).map((k) => (
+              <label class="seg">
+                <input type="radio" name="kind" value={k} checked={k === kind} />
+                <span>{t(k === "group" ? "new.group" : "new.direct")}</span>
               </label>
-            </>
-          )}
-          <button class="btn filled create-btn" type="submit">
-            {t("create")}
-          </button>
+            ))}
+          </fieldset>
+          <FormCard>
+            {help("group")}
+            {help("direct")}
+            <label class="field round new-name only-group">
+              <span>{t("new.name")}</span>
+              <input name="name" maxlength={100} value={was("name")} autocomplete="off" />
+            </label>
+            <div class="currency-row">
+              <span class="currency-label">{t("new.currency")}</span>
+              <input type="hidden" name="currency" value={currency} />
+              <CurrencyPill t={t} here={page} value={currency} />
+            </div>
+          </FormCard>
+          <FormCard title={t("new.members")} class="only-group">
+            <div class="toggles">
+              {/* You are always in it. */}
+              <AvatarToggle name={u.name} label={u.name} input="checkbox" field="me" value={u.id} checked fixed />
+              {others.map((o) => (
+                <AvatarToggle name={o.name} label={o.name} input="checkbox" field="users" value={o.id} checked={picked.has(o.id)} />
+              ))}
+            </div>
+            {others.length === 0 && <NobodyToPick t={t} />}
+          </FormCard>
+          <FormCard title={t("new.guests")} class="only-group">
+            <p class="t-body-s card-help">{t("new.guests.help")}</p>
+            <label class="field round guest-field">
+              <span>{t("new.name")}</span>
+              <textarea name="guests" rows={1}>
+                {was("guests")}
+              </textarea>
+            </label>
+          </FormCard>
+          <FormCard title={t("new.with")} class="only-direct">
+            {others.length === 0 && <NobodyToPick t={t} />}
+            <div class="toggles">
+              {others.map((o) => (
+                <AvatarToggle name={o.name} label={o.name} input="radio" field="with" value={o.id} checked={was("with") === o.id} />
+              ))}
+            </div>
+            <label class="field round">
+              <span>{t("new.with.guest")}</span>
+              <input name="guest" maxlength={60} value={was("guest")} autocomplete="off" />
+            </label>
+          </FormCard>
+          <div class="form-bar">
+            <button class="btn filled wide create-btn" type="submit">
+              <Icon d={icons.add} size={24} />
+              {t("create")}
+            </button>
+          </div>
         </form>
+        {!typed && c.req.query("dialog") === "currency" && <CurrencyDialog t={t} locale={locale} here={page} />}
       </Page>,
     );
   }
@@ -509,6 +513,7 @@ export function web() {
     const currency = String(f.get("currency") ?? "EUR");
     const refuse = (err: string) => refused(c, newLedger(c, kind, { f, err }));
     if (!isCurrency(currency)) return refuse(tr(c)("new.currency.invalid"));
+    if (kind === "group" && !String(f.get("name") ?? "").trim()) return refuse(tr(c)("new.name.need"));
     const members: { id: string; name: string; user: string | null }[] = [{ id: newId(), name: u.name, user: u.id }];
     if (kind === "group") {
       for (const id of f.getAll("users")) {

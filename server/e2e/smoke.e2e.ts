@@ -16,10 +16,13 @@ afterAll(async () => {
   await w?.stop();
 });
 
-/** Same-origin page links on the current page, without downloads, fragments or sign-out. */
+/**
+ * Same-origin page links on the current page, without downloads, fragments or sign-out. A currency
+ * picker's options are left out: each is the same form with another of some 300 currencies.
+ */
 async function links(p: Page, base: string): Promise<string[]> {
   const hrefs = await p.locator("a[href]").evaluateAll((as) =>
-    as.filter((a) => !a.hasAttribute("download") && a.getAttribute("target") !== "_blank").map((a) => (a as HTMLAnchorElement).href),
+    as.filter((a) => !a.hasAttribute("download") && a.getAttribute("target") !== "_blank" && !a.hasAttribute("data-pick")).map((a) => (a as HTMLAnchorElement).href),
   );
   return hrefs
     .filter((h) => h.startsWith(base) && !h.includes("/api/"))

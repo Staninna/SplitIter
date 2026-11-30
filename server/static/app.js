@@ -42,16 +42,6 @@ document.documentElement.classList.add("js");
     return Number(ip || "0") * 10 ** digits + Number((frac + "0".repeat(digits)).slice(0, digits) || "0");
   }
 
-  function allocate(total, weights) {
-    const sum = weights.reduce((a, b) => a + b, 0);
-    if (sum <= 0) return weights.map(() => 0);
-    const out = weights.map((w) => Math.floor((total * w) / sum));
-    let left = total - out.reduce((a, b) => a + b, 0);
-    const rem = weights.map((w, i) => ({ i, r: (total * w) % sum })).sort((a, b) => b.r - a.r || a.i - b.i);
-    for (let k = 0; left > 0; k++, left--) out[rem[k % rem.length].i]++;
-    return out;
-  }
-
   // ---- dialogs: Escape closes one, as Back does in the app ----------------------------------------
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") $(".dialog-layer .scrim")?.click();
@@ -98,104 +88,227 @@ document.documentElement.classList.add("js");
     // Rate: shown when the entry currency differs; pre-filled from the ECB, still editable.
     const rateField = $(".rate-field", form);
     const rateInput = form.elements.rate;
-    const rateNote = $(".rate-note", form);
-    const rateLabel = $(".rate-label", form);
     let rateAuto = !rateInput.value;
     rateInput.addEventListener("input", () => (rateAuto = false));
     async function updateRate() {
       const c = cur();
       const foreign = c !== ledgerCur;
       rateField.hidden = !foreign;
-      rateInput.required = foreign;
-      if (rateLabel) rateLabel.textContent = rateLabel.dataset.template.replace("{from}", c);
+      for (const el of $$("[data-template]", rateField)) el.textContent = el.dataset.template.replace("{from}", c);
       if (!foreign || !rateAuto) return;
       try {
         const r = await fetch(`/l/${ledger}/rate?from=${c}&date=${form.elements.date.value}`, { headers: { accept: "application/json" } });
-        if (r.ok) {
-          const j = await r.json();
-          rateInput.value = j.rate;
-          rateNote.textContent = form.dataset.rateEcb.replace("{date}", j.date);
-        } else {
-          rateInput.value = "";
-          rateNote.textContent = form.dataset.rateNone;
-        }
+        rateInput.value = r.ok ? (await r.json()).rate : "";
+        rateInput.dispatchEvent(new Event("input", { bubbles: true }));
+        rateAuto = true;
       } catch {}
-      preview();
     }
     form.elements.currency.addEventListener("change", updateRate);
     form.elements.date.addEventListener("change", () => cur() !== ledgerCur && rateAuto && updateRate());
     if (cur() !== ledgerCur && !rateInput.value) updateRate();
 
-    // Split preview: what each person's share is, and what is left for exact amounts.
-    function preview() {
+    // What is still to divide, as the app says it under the payers and under exact amounts.
+    function leftLine(el, amount, given, c) {
+      if (!el) return;
+      const rest = amount - given;
+      el.hidden = rest === 0;
+      el.textContent = (rest > 0 ? form.dataset.left : form.dataset.over).replace("{amount}", fmt(Math.abs(rest), c));
+    }
+    function update() {
       const c = cur();
       const d = digitsOf(c);
       const amount = parseAmount(form.elements.amount.value, d) || 0;
-      const mode = form.elements.split_mode?.value || "equal";
-      const rows = $$(".split-rows .member-row", form);
-      const weights = rows.map((row) => {
-        const on = $("input[type=checkbox]", row).checked;
-        if (!on) return 0;
-        if (mode === "shares") return Math.max(0, parseInt($(".split-shares", row).value || "0", 10) || 0);
-        if (mode === "exact") return parseAmount($(".split-exact", row).value || "0", d) || 0;
-        return 1;
-      });
-      const shares = mode === "exact" ? weights : allocate(amount, weights);
-      rows.forEach((row, i) => {
-        const out = $(".split-preview", row);
-        out.textContent = mode !== "exact" && weights[i] > 0 && amount > 0 ? fmt(shares[i], c) : "";
-      });
-      const left = $(".split-left", form);
-      if (left) {
-        const rest = amount - weights.reduce((a, b) => a + b, 0);
-        left.textContent = form.dataset.left.replace("{amount}", fmt(rest, c));
-        left.classList.toggle("neg", rest !== 0);
+      // Two or more payers: a field for each of them.
+      const payers = $$('input[name="payer"]', form).filter((i) => i.checked).map((i) => i.value);
+      let paid = 0;
+      for (const f of $$(".payer-multi [data-payer]", form)) {
+        f.hidden = !payers.includes(f.dataset.payer);
+        if (!f.hidden) paid += parseAmount($("input", f).value || "0", d) || 0;
       }
+      leftLine($(".payer-left", form), amount, payers.length > 1 ? paid : amount, c);
+      let split = 0;
+      for (const row of $$(".split-rows .member-row", form))
+        if ($("input[type=checkbox]", row).checked) split += parseAmount($(".split-exact", row).value || "0", d) || 0;
+      leftLine($(".split-left", form), amount, split, c);
     }
-    form.addEventListener("input", preview);
-    form.addEventListener("change", preview);
-    preview();
+    form.addEventListener("input", update);
+    form.addEventListener("change", update);
+    update();
+
+    // A chosen category chip lets go when tapped again, as in the app.
+    let was = null;
+    form.addEventListener("pointerdown", (e) => {
+      const chip = e.target.closest(".category-chips label");
+      was = chip && $("input", chip).checked ? $("input", chip) : null;
+    });
+    form.addEventListener("click", (e) => {
+      const input = e.target.closest('input[name="category"]');
+      if (input && input === was) {
+        input.checked = false;
+        was = null;
+      }
+    });
 
     // Photo: scaled to 1600 px and re-encoded as JPEG (which drops EXIF and GPS), then uploaded.
-    const photoInput = $(".photo-input", form);
     const photoField = form.elements.photo;
-    const photoPreview = $(".photo-preview", form);
-    const photoRemove = $(".photo-remove", form);
-    photoInput?.addEventListener("change", async () => {
-      const file = photoInput.files?.[0];
-      if (!file) return;
-      const save = form.querySelector("button[type=submit]");
-      save.disabled = true;
-      try {
-        const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-        const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.round(bmp.width * scale);
-        canvas.height = Math.round(bmp.height * scale);
-        canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
-        const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.8));
-        const id = crypto.randomUUID();
-        const res = await fetch(`/api/photos/${id}?ledger=${ledger}`, { method: "PUT", body: blob, headers: { "content-type": "image/jpeg" } });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || res.status);
-        photoField.value = id;
-        photoPreview.innerHTML = "";
+    const photoRow = $(".photo-row", form);
+    const photoButtons = $(".photo-buttons", form);
+    const showPhoto = (src) => {
+      $(".photo-preview", form).innerHTML = "";
+      if (src) {
         const img = document.createElement("img");
-        img.src = URL.createObjectURL(blob);
-        photoPreview.append(img);
-        photoRemove.hidden = false;
-      } catch (err) {
-        snack(String(err.message || err));
-      } finally {
-        save.disabled = false;
-        photoInput.value = "";
+        img.src = src;
+        $(".photo-preview", form).append(img);
       }
-    });
-    photoRemove?.addEventListener("click", () => {
+      if (photoRow) photoRow.hidden = !src;
+      if (photoButtons) photoButtons.hidden = !!src;
+    };
+    for (const photoInput of $$(".photo-input", form))
+      photoInput.addEventListener("change", async () => {
+        const file = photoInput.files?.[0];
+        if (!file) return;
+        const save = form.querySelector("button[type=submit]");
+        save.disabled = true;
+        try {
+          const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+          const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(bmp.width * scale);
+          canvas.height = Math.round(bmp.height * scale);
+          canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+          const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.8));
+          const id = crypto.randomUUID();
+          const res = await fetch(`/api/photos/${id}?ledger=${ledger}`, { method: "PUT", body: blob, headers: { "content-type": "image/jpeg" } });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || res.status);
+          photoField.value = id;
+          showPhoto(URL.createObjectURL(blob));
+        } catch (err) {
+          snack(String(err.message || err));
+        } finally {
+          save.disabled = false;
+          photoInput.value = "";
+        }
+      });
+    $(".photo-remove", form)?.addEventListener("click", () => {
       photoField.value = "";
-      photoPreview.innerHTML = "";
-      photoRemove.hidden = true;
+      showPhoto(null);
     });
   }
+
+  // ---- dialogs over a form being filled in -----------------------------------------------------------
+  // The entry form and the new-ledger page open their dialogs (the currency picker, a new category)
+  // in place, so nothing typed is lost: the dialog's page is fetched and its dialog shown here, and
+  // the address follows. Without script they are links and forms like any other dialog.
+  const formPage = () => $("#entry-form, #new-form");
+
+  function closeDialog(layer, to) {
+    const href = to ?? $(".scrim", layer)?.getAttribute("href");
+    layer.remove();
+    if (href) history.replaceState(history.state, "", href);
+  }
+
+  async function openDialog(href) {
+    const res = await fetch(href).catch(() => null);
+    if (!res?.ok) return (location.href = href);
+    const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+    const layer = doc.querySelector(".dialog-layer");
+    if (!layer) return;
+    $(".dialog-layer")?.remove();
+    document.body.append(document.importNode(layer, true));
+    history.replaceState(history.state, "", href);
+    focusDialog();
+  }
+
+  /** Sets the form's currency to `code`, as the app's picker does. */
+  function pickCurrency(form, code) {
+    form.elements.currency.value = code;
+    const pill = $(".currency-pill", form);
+    if (pill) {
+      $(".currency-code", pill).textContent = code;
+      pill.href = pill.href.replace(/([?&]currency=)[A-Z]{3}/, `$1${code}`);
+    }
+    form.elements.currency.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // Capturing, so a boosted link never sees these clicks.
+  document.addEventListener(
+    "click",
+    (e) => {
+      const form = formPage();
+      const a = e.target.closest("a[href]");
+      if (!form || !a || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const layer = a.closest(".dialog-layer");
+      const opens = !layer && form.contains(a) && new URL(a.href).searchParams.has("dialog");
+      if (!opens && !layer) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (opens) return openDialog(a.getAttribute("href"));
+      if (a.dataset.pick) pickCurrency(form, a.dataset.pick);
+      closeDialog(layer, a.dataset.pick ? a.getAttribute("href") : null);
+    },
+    true,
+  );
+
+  // A new category posts as the dialog's form says; the form here then takes the page's new chips.
+  document.addEventListener(
+    "submit",
+    async (e) => {
+      const form = formPage();
+      const dialogForm = e.target.closest(".dialog-layer form");
+      if (!form || !dialogForm || dialogForm.method !== "post") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const layer = dialogForm.closest(".dialog-layer");
+      const res = await fetch(dialogForm.action, { method: "POST", body: new FormData(dialogForm) }).catch(() => null);
+      const chips = res?.ok && new DOMParser().parseFromString(await res.text(), "text/html").querySelector(".category-chips");
+      const here = $(".category-chips", form);
+      if (chips && here) {
+        const chosen = $('input[name="category"]:checked', here)?.value;
+        here.replaceWith(document.importNode(chips, true));
+        const again = chosen && $(`.category-chips input[value="${CSS.escape(chosen)}"]`, form);
+        if (again) again.checked = true;
+      }
+      closeDialog(layer);
+    },
+    true,
+  );
+
+  // Pick currency's search filters the list as you type.
+  document.addEventListener("input", (e) => {
+    if (!e.target.matches(".currency-search input[name=q]")) return;
+    const q = e.target.value.trim().toLowerCase();
+    for (const o of $$(".currency-option")) o.hidden = !!q && !o.dataset.search.includes(q);
+  });
+  document.addEventListener("submit", (e) => {
+    if (e.target.matches(".currency-search")) e.preventDefault();
+  });
+
+  // The new-ledger page's kind switches in place; the address names it, as a link to it would.
+  document.addEventListener("change", (e) => {
+    if (!e.target.matches('#new-form input[name="kind"]')) return;
+    const u = new URL(location.href);
+    u.searchParams.set("kind", e.target.value);
+    history.replaceState(history.state, "", u.pathname + u.search);
+    const pill = $("#new-form .currency-pill");
+    if (pill) {
+      const p = new URL(pill.href);
+      p.searchParams.set("kind", e.target.value);
+      pill.href = p.pathname + p.search;
+    }
+  });
+
+  // The app's DateField writes the picked date as it writes dates elsewhere: "Nov 28, 2026".
+  document.addEventListener("change", (e) => {
+    const input = e.target.closest("label.date-field > input");
+    if (!input) return;
+    const label = input.parentElement;
+    const lang = document.documentElement.lang === "nl" ? "nl-NL" : "en-US";
+    const v = input.value;
+    label.classList.toggle("empty", !v);
+    $(".date-text", label).textContent = v
+      ? new Date(v + "T12:00:00").toLocaleDateString(lang, { day: "numeric", month: "short", year: "numeric" })
+      : "";
+  });
 
   // ---- notifications (Web Push) --------------------------------------------------------------------
   async function initPush() {
