@@ -3860,8 +3860,9 @@ label.field.long-label:has(> input:placeholder-shown:not(:focus)) > .supporting 
   background: var(--md-primary);
 }
 
+/* Outweighs the text fields' "outline: none", which a range input matches too. */
 .slider input[type="range"]:focus-visible {
-  outline: 3px solid var(--md-secondary);
+  outline: 3px solid var(--md-secondary) !important;
   outline-offset: 2px;
 }
 
@@ -4324,6 +4325,12 @@ main:has(.dialog-layer) {
 
 .currency-option:hover {
   background: color-mix(in srgb, var(--md-on-surface) var(--state-hover), transparent);
+}
+
+/* Inside the row, so the scrolling list doesn't cut it off. */
+.currency-option:focus-visible {
+  outline: 3px solid var(--md-secondary);
+  outline-offset: -3px;
 }
 
 .currency-option .badge {

@@ -63,6 +63,13 @@ document.documentElement.classList.add("js");
     (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
   });
 
+  // A ledger tab reached with the keyboard scrolls fully into view, focus ring and all; a tap
+  // leaves the row where it is, as in the app.
+  document.addEventListener("focusin", (e) => {
+    const tab = e.target.closest?.(".tabs .tab");
+    if (tab?.matches(":focus-visible")) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+
   // ---- copy buttons ------------------------------------------------------------------------------
   document.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-copy]");
