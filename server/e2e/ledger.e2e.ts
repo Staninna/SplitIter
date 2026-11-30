@@ -494,14 +494,16 @@ describe("repeating entries", () => {
     const p = s.page;
     await p.goto(`/l/${GROUP}`);
     expect(await text(p, ".due-card .due-title")).toBe(en("due.question", { title: "Cleaning" }));
-    await click(p, ".due-card a.btn");
-    expect(await p.inputValue('input[name="title"]')).toBe("Cleaning");
-    expect(await p.inputValue('input[name="amount"]')).toBe("80.00");
-    await save(p);
-    await nowAndAfterReload(p, async () => expect(await p.locator(".due-card").count()).toBe(0));
+    // As in the app, "Add it" adds the entry at once and stays on the ledger.
+    await click(p, ".due-card form.due-add button");
+    expect(new URL(p.url()).pathname).toBe(`/l/${GROUP}`);
+    await nowAndAfterReload(p, async () => {
+      expect(await p.locator(".due-card").count()).toBe(0);
+      expect(await p.locator("a.list-item.entry .li-title", { hasText: "Cleaning" }).count()).toBe(1);
+    });
     let st = await state(GROUP);
     expect(st.due).toEqual([]);
-    expect(st.entries.find((e: any) => e.title === "Cleaning")).toMatchObject({ rule: "pixel-rule-cleaning", occurrence: "2026-11-28" });
+    expect(st.entries.find((e: any) => e.title === "Cleaning")).toMatchObject({ amount: 8000, date: "2026-11-28", rule: "pixel-rule-cleaning", occurrence: "2026-11-28" });
 
     // A second rule that asks, due today, skipped.
     const L = await ledger("Skips");
@@ -520,7 +522,7 @@ describe("repeating entries", () => {
     });
     await p.goto(`/l/${L.id}`);
     expect(await p.locator(".due-card").count()).toBe(1);
-    await click(p, ".due-card form button");
+    await click(p, ".due-card form.due-skip button");
     await nowAndAfterReload(p, async () => expect(await p.locator(".due-card").count()).toBe(0));
     st = await state(L.id);
     expect(st.due).toEqual([]);
@@ -625,14 +627,15 @@ describe("tabs", () => {
       expect(await text(p, ".stat-amount")).toBe(eur(month.total));
     });
     await click(p, `.stats-range a[href="/l/${GROUP}?tab=stats&range=custom"]`);
-    await p.fill('.filters input[name="from"]', "2026-11-02");
-    await p.fill('.filters input[name="to"]', "2026-11-04");
-    await click(p, ".filters button[type=submit]");
+    // Picking a date applies it, as in the app: no Apply button.
+    await settle(p, () => p.fill('.filters input[name="from"]', "2026-11-02"));
+    await settle(p, () => p.fill('.filters input[name="to"]', "2026-11-04"));
     const range = await w.api(w.alex.token, "GET", `/api/ledgers/${GROUP}/stats?from=2026-11-02&to=2026-11-04`);
     await nowAndAfterReload(p, async () => {
       expect(await text(p, ".stats-range .seg.active")).toBe(en("stats.custom"));
       expect(await p.inputValue('.filters input[name="from"]')).toBe("2026-11-02");
       expect(await p.inputValue('.filters input[name="to"]')).toBe("2026-11-04");
+      expect(await text(p, '.filters input[name="from"] ~ .date-text')).toBe("Nov 2, 2026");
       expect(await text(p, ".stat-amount")).toBe(eur(range.total));
     });
   });

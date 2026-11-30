@@ -400,7 +400,7 @@ describe("website details", () => {
     cookie = saved;
   });
 
-  test("entries and settle cards say you, not your own name", async () => {
+  test("entries and settle cards name everyone, you too, as the app does", async () => {
     const stan = store.userByEmail("stan@example.org")!;
     store.updateUser(stan.id, { locale: null });
     const id = [...store.ledgers.keys()][0];
@@ -416,11 +416,12 @@ describe("website details", () => {
       stan.id,
     );
     const entries = await req("GET", `/l/${id}`);
-    expect(entries.text).toContain("You paid");
+    expect(entries.text).toContain(`${stan.name} paid<`);
+    expect(entries.text).not.toContain("You paid");
     expect(entries.text).toContain("🍽️");
     const balances = await req("GET", `/l/${id}?tab=balances`);
-    expect(balances.text).toContain("pays you");
-    expect(balances.text).not.toContain(`pays ${stan.name}<`);
+    expect(balances.text).toContain(`pays ${stan.name}<`);
+    expect(balances.text).not.toContain("pays you");
   });
 });
 

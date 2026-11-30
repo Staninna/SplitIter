@@ -149,8 +149,8 @@ Rules can be updated and stopped (both are events).
 ### Stats
 
 Per ledger, over an optional date range, counting `expense` entries in ledger currency: total, per
-category, per member (paid and share) and per month. The website draws them as server-side SVG;
-Android draws them in Compose.
+category, per member (paid and share) and per month. The website draws them on the server in HTML
+and CSS; Android draws them in Compose.
 
 ### Receipt photos
 
@@ -297,8 +297,10 @@ email, password, colour, language, notifications, devices, pair another device, 
 devices) and one group (`/admin/g/<id>`: name, people, delete).
 
 A ledger has the app's tabs: entries, balances (with settle up), stats (quick ranges and any date
-range), recurring, members and activity. The top bar's menu has the app's items: rename (groups
-only), categories, archive or unarchive, and the two exports.
+range, applied as soon as a date is picked), recurring, members and activity. The top bar's menu
+has the app's items: rename (groups only), categories, archive or unarchive, and the two exports.
+"Add it" on a due card adds the entry right away, as in the app. Rows and cards name every person,
+the reader too ("Chris paid Alex"), as the app does.
 
 The app's dialogs, bottom sheets and menus are on the website too, each with an address of its
 own: the page's address plus `dialog=` and what the dialog needs (`?tab=members&dialog=member&m=…`).

@@ -15,7 +15,7 @@ import {
   nextOccurrence,
   settle,
 } from "../domain";
-import { isDate, today } from "../dates";
+import { dateOf, isDate, today } from "../dates";
 import type { Env } from "../http";
 import { prettyIban } from "../http";
 import type { Locale, T } from "../i18n";
@@ -54,7 +54,7 @@ import {
 } from "./layout";
 import type { ShapeName } from "./shapes";
 import { back, base, CURRENCIES, errMsg, Flash, qrSvg, refused, tr, type WebCtx } from "./routes";
-import { Bar, MonthChart } from "./stats";
+import { MonthChart, StatBar } from "./stats";
 import { openHref } from "./dialogs";
 import { DeleteEntryDialog, LedgerDialog, pathOf, type Typed } from "./ledgerDialogs";
 import { ActionRow, IconBadge, Row, TagPill } from "./parts";
@@ -143,21 +143,6 @@ function EntryBadge({ state, entry, locale, size = 44, voided }: { state: Ledger
       {emoji}
     </Badge>
   );
-}
-
-/** An entry's title for the signed-in user: payments and transfers say "you" instead of their name. */
-function webEntryTitle(c: WebCtx, state: LedgerState, e: EntryState): string {
-  const v = current(e);
-  const store = c.get("store");
-  const locale = c.get("locale");
-  if (v.title || (v.kind !== "payment" && v.kind !== "transfer")) return entryTitle(store, state, e, locale);
-  const me = memberOfUser(state, c.get("user").id)?.id;
-  const from = v.payers[0]?.member;
-  const to = v.split.parts[0]?.member;
-  const t = tr(c);
-  if (from === me) return t(`${v.kind}.title.youfrom`, { to: memberName(store, state, to) });
-  if (to === me) return t(`${v.kind}.title.youto`, { from: memberName(store, state, from) });
-  return entryTitle(store, state, e, locale);
 }
 
 /** "Anna, Bram and Cleo" in the page's language. */
@@ -418,7 +403,7 @@ export function ledgerRoutes() {
       </>
     );
     return c.html(
-      <Page {...base(c)} title={webEntryTitle(c, state, e)} large nav="home" back={`/l/${state.id}`} ledger={state.id} actions={actions}>
+      <Page {...base(c)} title={entryTitle(store, state, e, locale)} large nav="home" back={`/l/${state.id}`} ledger={state.id} actions={actions}>
         <Flash c={c} />
         <HeroCard tone={e.voided ? "zero" : "tertiary"} class="entry-hero" deco="cookie9sided">
           <span class="entry-meta">
@@ -546,6 +531,18 @@ export function ledgerRoutes() {
       },
       ownPage(f, "back", state, `/l/${state.id}?tab=balances`),
     );
+  });
+
+  // "Add it" on a due card adds the rule's entry for that day at once, as the app does.
+  app.post("/:id/due/add", async (c) => {
+    const state = ledgerOr404(c);
+    if (!state) return notFound(c);
+    const f = await c.req.formData();
+    const to = ownPage(f, "back", state, `/l/${state.id}`);
+    const rule = state.rules.get(String(f.get("rule") ?? ""));
+    const occurrence = String(f.get("occurrence") ?? "");
+    if (!rule || !isDate(occurrence)) return back(c, to, { err: tr(c)("error.notfound") });
+    return act(c, state, "entry.created", { id: newId(), ...rule.template, date: occurrence, rule: rule.id, occurrence }, to);
   });
 
   app.post("/:id/due/skip", async (c) => {
@@ -747,24 +744,23 @@ interface TabCtx {
   ro: boolean;
 }
 
-/** What the line under an entry says: who paid, who received, or from whom to whom. */
+/** What the line under an entry says, as the app's payerLine: who paid, who received, or from whom to whom. */
 function payerLine(x: TabCtx, e: EntryState): string {
-  const { c, state, t, me } = x;
+  const { c, state, t } = x;
   const store = c.get("store");
   const v = current(e);
   if (e.voided) return t("entry.deleted");
   // An untitled payment or loan already reads "Anna to Bob"; say what kind it is instead.
   if (!v.title && (v.kind === "payment" || v.kind === "transfer")) return t("kind." + v.kind);
-  if (v.kind === "transfer" || v.kind === "payment")
-    return t("entry.fromto", { from: memberName(store, state, v.payers[0]?.member), to: memberName(store, state, v.split.parts[0]?.member) });
-  if (v.payers.length > 1) return t("entry.paidby.many", { n: v.payers.length });
-  const payer = v.payers[0].member;
-  if (v.kind === "income") return payer === me ? t("entry.youreceived") : t("entry.received", { name: memberName(store, state, payer) });
-  return payer === me ? t("entry.youpaid") : t("entry.paidby", { name: memberName(store, state, payer) });
+  const names = v.payers.map((p) => memberName(store, state, p.member)).join(", ");
+  if (v.kind === "transfer" || v.kind === "payment") return t("entry.fromto", { from: names, to: memberName(store, state, v.split.parts[0]?.member) });
+  if (v.kind === "income") return t("entry.received", { name: names });
+  return t("entry.paidby", { name: names });
 }
 
 function EntriesTab(x: TabCtx) {
   const { c, state, t, locale, me, ro } = x;
+  const store = c.get("store");
   const due = ro ? [] : dueList(state);
   const entries = sortedEntries(state);
   const days: { date: string; items: EntryState[] }[] = [];
@@ -790,7 +786,7 @@ function EntriesTab(x: TabCtx) {
                 <a class={e.voided ? "list-item entry voided" : "list-item entry"} href={`/l/${state.id}/e/${e.id}`}>
                   <EntryBadge state={state} entry={v} locale={locale} voided={e.voided} />
                   <span class="li-main">
-                    <span class="li-title">{webEntryTitle(c, state, e)}</span>
+                    <span class="li-title">{entryTitle(store, state, e, locale)}</span>
                     <span class="li-sub">{payerLine(x, e)}</span>
                   </span>
                   <span class="li-end">
@@ -858,12 +854,7 @@ async function BalancesTab(x: TabCtx) {
         <p class="settle-explain">{t("settle.help")}</p>
       )}
       {transfers.map((y, i) => {
-        const text =
-          y.from === me
-            ? t("settle.youpay", { to: memberName(store, state, y.to) })
-            : y.to === me
-              ? t("settle.paysyou", { from: memberName(store, state, y.from) })
-              : t("settle.pays", { from: memberName(store, state, y.from), to: memberName(store, state, y.to) });
+        const text = t("settle.pays", { from: memberName(store, state, y.from), to: memberName(store, state, y.to) });
         const iban = ibanOf(y.to);
         return (
           <section class="settle-card">
@@ -885,13 +876,12 @@ async function BalancesTab(x: TabCtx) {
               {iban && (
                 <button class="btn tonal" type="button" data-copy={iban} data-copied={t("copied")}>
                   <Icon d={icons.contentCopy} size={18} />
-                  {t("copy")} IBAN
+                  {t("settle.copyiban")}
                 </button>
               )}
               {qrs[i] && (
-                <a class="btn outlined payment-qr" href={openHref(c.req.url, "qr", { i: String(i) })}>
-                  <Icon d={icons.qrCode2} size={18} />
-                  {t("settle.qr")}
+                <a class="btn tonal icon-only payment-qr" href={openHref(c.req.url, "qr", { i: String(i) })} aria-label={t("settle.qr")} title={t("settle.qr")}>
+                  <Icon d={icons.qrCode2} />
                 </a>
               )}
             </div>
@@ -931,10 +921,14 @@ function StatsTab(x: TabCtx) {
   ];
   const fromNow = isDate(from) ? from : "";
   const toNow = isDate(to) ? to : "";
-  const custom = range === "custom" || (!!toNow || (!!fromNow && !ranges.some((r) => r.from === fromNow)));
+  const custom = range === "custom" || !!toNow || (!!fromNow && !ranges.some((r) => r.from === fromNow));
   const s = stats(store, state, locale, fromNow || undefined, toNow || undefined);
   const maxCat = Math.max(1, ...s.by_category.map((y) => y.amount));
   const maxMember = Math.max(1, ...s.by_member.map((y) => Math.max(y.paid, y.share)));
+  // The range on the total's chip, as the app labels it: "Nov 2, 2026 → …" for picked dates.
+  const rangeLabel = custom
+    ? `${fromNow ? mediumDate(fromNow, locale) : "…"} → ${toNow ? mediumDate(toNow, locale) : "…"}`
+    : t(ranges.find((r) => r.from === fromNow)!.label);
   return (
     <>
       <nav class="segmented stats-range" aria-label={t("tab.stats")}>
@@ -955,56 +949,100 @@ function StatsTab(x: TabCtx) {
         </a>
       </nav>
       {custom && (
-        <form method="get" action={`/l/${state.id}`} class="filters">
+        // The app's two date fields; picking a date applies it.
+        <form method="get" action={`/l/${state.id}`} class="filters" data-autosubmit>
           <input type="hidden" name="tab" value="stats" />
           <input type="hidden" name="range" value="custom" />
-          <label class="field">
-            <span>{t("stats.from")}</span>
-            <input type="date" name="from" value={fromNow} />
-          </label>
-          <label class="field">
-            <span>{t("stats.to")}</span>
-            <input type="date" name="to" value={toNow} />
-          </label>
-          <button class="btn tonal" type="submit">
+          <DateField name="from" label={t("stats.from")} value={fromNow} locale={locale} t={t} />
+          <DateField name="to" label={t("stats.to")} value={toNow} locale={locale} t={t} />
+          <button type="submit" hidden>
             {t("stats.apply")}
           </button>
         </form>
       )}
-      <section class="stat-total">
-        <span class="t-label-l">{t("stats.spent")}</span>
+      <HeroCard tone="tertiary" deco="cookie12sided" class="stats-total">
+        <span class="hero-label">{t("stats.spent")}</span>
         <span class="stat-amount">{format(s.total, s.currency, locale)}</span>
-      </section>
+        <span class="hero-chips">
+          <HeroChip icon={icons.dateRange}>{rangeLabel}</HeroChip>
+        </span>
+      </HeroCard>
       {s.total === 0 ? (
-        <Empty icon={icons.inbox} text={t("stats.empty")} />
+        <Empty icon={icons.barChart} text={t("stats.empty")} />
       ) : (
         <>
-          <h2 class="section-title">{t("stats.percategory")}</h2>
-          {s.by_category.map((y) => (
-            <Bar label={`${y.emoji} ${y.name}`} amount={format(y.amount, s.currency, locale)} fraction={y.amount / maxCat} tone="primary" />
-          ))}
-          <h2 class="section-title">{t("stats.perperson")}</h2>
-          <div class="legend">
-            <span class="key primary"></span>
-            {t("stats.key.paid")}
-            <span class="key tertiary"></span>
-            {t("stats.key.share")}
+          <SectionHeader>{t("stats.percategory")}</SectionHeader>
+          <div class="list">
+            {s.by_category.map((y) => (
+              <Row
+                class="stat-row"
+                lead={
+                  <Badge shape="cookie4Sided" tone="secondary" size={44}>
+                    {y.emoji || "🏷️"}
+                  </Badge>
+                }
+                title={y.name}
+                sub={<StatBar fraction={y.amount / maxCat} tone="primary" />}
+                end={<span class="stat-row-amount">{format(y.amount, s.currency, locale)}</span>}
+              />
+            ))}
           </div>
-          {s.by_member.map((y) => (
-            <>
-              <Bar label={memberName(store, state, y.member)} amount={t("stats.paid.amount", { amount: format(y.paid, s.currency, locale) })} fraction={y.paid / maxMember} tone="primary" />
-              <Bar label="" amount={t("stats.share.amount", { amount: format(y.share, s.currency, locale) })} fraction={y.share / maxMember} tone="tertiary" />
-            </>
-          ))}
+          <SectionHeader
+            end={
+              <span class="legend">
+                <span class="key primary"></span>
+                {t("stats.key.paid")}
+                <span class="key tertiary"></span>
+                {t("stats.key.share")}
+              </span>
+            }
+          >
+            {t("stats.perperson")}
+          </SectionHeader>
+          <div class="list">
+            {s.by_member.map((y) => {
+              const name = memberName(store, state, y.member);
+              return (
+                <Row
+                  class="stat-row person"
+                  lead={<Avatar name={name} size={44} />}
+                  title={name}
+                  sub={
+                    <>
+                      <StatBar fraction={y.paid / maxMember} tone="primary" label={t("stats.paid.amount", { amount: format(y.paid, s.currency, locale) })} />
+                      <StatBar fraction={y.share / maxMember} tone="tertiary" label={t("stats.share.amount", { amount: format(y.share, s.currency, locale) })} />
+                    </>
+                  }
+                />
+              );
+            })}
+          </div>
           {s.by_month.length > 1 && (
             <>
-              <h2 class="section-title">{t("stats.permonth")}</h2>
+              <SectionHeader>{t("stats.permonth")}</SectionHeader>
               <MonthChart rows={s.by_month} currency={s.currency} locale={locale} t={t} />
             </>
           )}
         </>
       )}
     </>
+  );
+}
+
+/**
+ * The app's DateField: an outlined field that shows the date as the app writes it, with a
+ * calendar icon at its end. The browser's own date input lies over it, so a tap opens its picker.
+ */
+function DateField({ name, label, value, locale, t }: { name: string; label: string; value: string; locale: Locale; t: T }) {
+  return (
+    <label class={value ? "field date-field" : "field date-field empty"}>
+      <span>{label}</span>
+      <input type="date" name={name} value={value} aria-label={label} title={t("pick.date")} />
+      <span class="date-text" aria-hidden="true">
+        {value ? mediumDate(value, locale) : ""}
+      </span>
+      <Icon d={icons.calendarMonth} />
+    </label>
   );
 }
 
@@ -1022,10 +1060,15 @@ function DueCard({ x, d }: { x: TabCtx; d: ReturnType<typeof dueList>[number] })
           {format(d.amount, d.currency, locale)} · {mediumDate(d.occurrence, locale)}
         </span>
         <div class="due-actions">
-          <a class="btn filled" href={`/l/${state.id}/add?rule=${d.rule}&occurrence=${d.occurrence}`}>
-            {t("due.add")}
-          </a>
-          <form method="post" action={`/l/${state.id}/due/skip`}>
+          <form method="post" action={`/l/${state.id}/due/add`} class="due-add">
+            <input type="hidden" name="back" value={pathOf(x.c.req.url)} />
+            <input type="hidden" name="rule" value={d.rule} />
+            <input type="hidden" name="occurrence" value={d.occurrence} />
+            <button class="btn filled" type="submit">
+              {t("due.add")}
+            </button>
+          </form>
+          <form method="post" action={`/l/${state.id}/due/skip`} class="due-skip">
             <input type="hidden" name="back" value={pathOf(x.c.req.url)} />
             <input type="hidden" name="rule" value={d.rule} />
             <input type="hidden" name="occurrence" value={d.occurrence} />
@@ -1133,7 +1176,7 @@ function MembersTab(x: TabCtx) {
           return (
             <Row
               id={`member-${m.id}`}
-              class={m.left ? "member-row left" : "member-row"}
+              class={m.left ? "members-row left" : "members-row"}
               lead={<Avatar name={mname} size={44} tone={m.left ? "zero" : undefined} />}
               title={
                 <span class="title-pills">
@@ -1168,26 +1211,41 @@ function MembersTab(x: TabCtx) {
   );
 }
 
+/** Who did what, newest first, one group per day with the time on each row (the app's ActivityTab). */
 function ActivityTab(x: TabCtx) {
   const { c, state, t, locale } = x;
   const store = c.get("store");
   const evs = store.recentEvents(state.id, 200);
   if (evs.length === 0) return <Empty icon={icons.history} text={t("activity.none")} />;
+  const days: { date: string; items: typeof evs }[] = [];
+  for (const ev of evs) {
+    const d = dateOf(ev.at);
+    if (days.at(-1)?.date !== d) days.push({ date: d, items: [] });
+    days.at(-1)!.items.push(ev);
+  }
+  const time = (iso: string) => new Date(iso).toLocaleTimeString(locale === "nl" ? "nl-NL" : "en-US", { hour: "numeric", minute: "2-digit" });
   return (
-    <ol class="list activity">
-      {evs.map((ev) => {
-        const author = ev.user === "system" ? "SplitIter" : (store.user(ev.user)?.name ?? "?");
-        return (
-          <li class="list-item">
-            <Avatar name={author} size={40} />
-            <span class="li-main">
-              <span class="li-title plain wrap">{describe(store, state, ev, locale)}</span>
-              <span class="li-sub">{mediumDateTime(ev.at, locale)}</span>
-            </span>
-          </li>
-        );
-      })}
-    </ol>
+    <>
+      {days.map((day) => (
+        <section class="day">
+          <h3 class="date-head">{dateLabel(day.date, locale, t)}</h3>
+          <ol class="list activity">
+            {day.items.map((ev) => {
+              const author = ev.user === "system" ? "SplitIter" : (store.user(ev.user)?.name ?? "?");
+              return (
+                <li class="list-item">
+                  <Avatar name={author} size={40} />
+                  <span class="li-main">
+                    <span class="li-title plain wrap">{describe(store, state, ev, locale)}</span>
+                    <span class="li-sub">{time(ev.at)}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      ))}
+    </>
   );
 }
 

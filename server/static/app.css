@@ -722,11 +722,13 @@ details.list-item > summary:focus-visible {
   text-align: right;
 }
 
+/* A list item's trailing text: title medium emphasized, in the trailing content colour. */
 .li-amount {
   font-size: 16px;
   line-height: 24px;
   letter-spacing: 0.15px;
-  font-weight: 700;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
 }
 
 .lead-icon {
@@ -1048,6 +1050,11 @@ a.plain-item:hover {
   font-weight: 500;
 }
 
+/* "You're settled up" on a ledger draws as regular weight in the app. */
+.ledger-hero .hero-headline {
+  font-weight: 400;
+}
+
 .hero-headline.large {
   font-size: 32px;
   line-height: 40px;
@@ -1199,6 +1206,12 @@ a.plain-item:hover {
 .due-actions .btn,
 .settle-actions .btn {
   padding: 0 16px;
+}
+
+/* The app's FilledTonalIconButton: a 40 px circle with the icon. */
+.settle-actions .btn.icon-only {
+  width: 40px;
+  padding: 0;
 }
 
 .btn:focus-visible,
@@ -1561,6 +1574,11 @@ a.plain-item:hover {
 
 .due-actions form {
   display: contents;
+}
+
+/* The app's OutlinedButton keeps its own text colour on the tertiary card. */
+.due-actions .btn.outlined {
+  color: var(--md-on-surface-variant);
 }
 
 .due-card .btn.filled {
@@ -2665,69 +2683,129 @@ fieldset.form-card > .segmented {
 
 /* ---- stats (StatsTab.kt) ---------------------------------------------------------------------------- */
 
-/* 16 px round, and the group's 48 px touch height around its 40 px buttons. */
+/* The range buttons: 16 px round and 8 px above and below, plus the 48 px touch height around
+   their 40 px faces; 8 px inside each button, as the app's ConnectedChoice. */
 .stats-range.segmented {
-  margin: 20px 16px;
+  margin: 12px 16px;
 }
 
-.stat-total {
+.stats-range .seg {
+  padding: 0 8px;
+}
+
+/* The two date fields of "Pick dates", side by side. */
+.filters {
   display: flex;
-  flex-direction: column;
-  margin: 0 16px;
-  padding: 20px;
-  border-radius: var(--shape-xl);
-  background: var(--md-primary-container);
-  color: var(--md-on-primary-container);
+  gap: 8px;
+  margin: 4px 16px;
 }
 
-.stat-amount {
+.filters .field {
+  flex: 1;
+}
+
+/* The app's DateField: the date as the app writes it and a calendar icon, over the browser's date
+   input, whose own text and picker button stay invisible but take the taps. */
+label.date-field > input {
+  position: relative;
+  z-index: 1;
+  color: transparent;
+  cursor: pointer;
+}
+
+label.date-field > input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  opacity: 0;
+  cursor: pointer;
+}
+
+label.date-field > input::-webkit-datetime-edit {
+  opacity: 0;
+}
+
+.date-text {
+  position: absolute;
+  top: 24px;
+  left: 16px;
+  right: 52px;
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0.5px;
+  color: var(--md-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+label.date-field > .icon {
+  position: absolute;
+  top: 24px;
+  right: 12px;
+  color: var(--md-on-surface-variant);
+  pointer-events: none;
+}
+
+label.date-field.empty > span:first-child {
+  top: 24px;
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0.5px;
+  background: transparent;
+}
+
+/* The total: a tertiary hero, the amount in display small, the range on a chip. */
+.stats-total .stat-amount {
   font-size: 36px;
   line-height: 44.19px;
   letter-spacing: 0;
-  font-weight: 600;
+  font-weight: 400;
 }
 
-/* Sizes rounded to whole device pixels as Android lays them out: 6, 4 and 8 px become 6.1, 4.19 and 8. */
-.bar-row {
+.stats-total .hero-chips {
+  margin-top: 12px;
+}
+
+/* A category or a person: the bar under the name, the amount at the end. */
+.stat-row .li-sub {
   display: flex;
   flex-direction: column;
-  padding: 6.1px 16px;
+  align-items: stretch;
+  gap: 6px;
+  padding-top: 8px;
 }
 
-.bar-head {
+.stat-row.person .li-sub {
+  padding-top: 6px;
+}
+
+.stat-row-amount {
+  flex: none;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: 0.15px;
+  color: var(--md-on-surface-variant);
+}
+
+.stat-bar {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.bar-label {
-  flex: 1;
-  min-width: 0;
-  font-size: 14px;
-  line-height: 20.19px;
-  letter-spacing: 0.25px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.bar-amount {
-  font-size: 14px;
-  line-height: 20.19px;
-  letter-spacing: 0.1px;
-  font-weight: 500;
-  white-space: nowrap;
+  align-items: center;
 }
 
 .bar-track {
-  height: 8px;
-  margin-top: 4.19px;
+  flex: 1;
+  height: 10px;
   border-radius: var(--shape-full);
   background: var(--md-surface-container-highest);
   overflow: hidden;
 }
 
 .bar {
+  display: block;
   height: 100%;
   border-radius: var(--shape-full);
   transform-origin: left;
@@ -2744,62 +2822,107 @@ fieldset.form-card > .segmented {
   background: var(--md-tertiary);
 }
 
-.legend {
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
+.bar-label {
+  flex: none;
+  width: 112px;
+  margin-left: 12px;
+  text-align: right;
   font-size: 12px;
   line-height: 16px;
   letter-spacing: 0.5px;
   font-weight: 500;
+  color: var(--md-on-surface);
+  white-space: nowrap;
+}
+
+/* The legend at the end of "Per person". */
+.legend {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.5px;
+  font-weight: 500;
+  color: var(--md-on-surface-variant);
 }
 
 .key {
   width: 10px;
   height: 10px;
-  margin-right: 6px;
+  margin: 0 6px 0 12px;
   border-radius: 50%;
 }
 
-.key ~ .key {
-  margin-left: 16px;
-}
-
+/* Per month: a card with the highest month, the columns on their tracks, the months under them. */
 .month-chart {
-  padding: 0 16px;
+  margin: 0 16px;
+  padding: 20px;
+  border-radius: var(--shape-xl);
+  background: var(--md-surface-container);
 }
 
-.month-chart svg {
-  display: block;
-  width: 100%;
+.month-max {
+  margin-bottom: 16px;
+  font-size: 14px;
+  line-height: 20.19px;
+  letter-spacing: 0.1px;
+  font-weight: 500;
+  color: var(--md-on-surface-variant);
+}
+
+.month-cols {
+  display: flex;
   height: 160px;
 }
 
-.month-chart .col {
-  fill: var(--md-primary);
+.month-slot {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  --col-w: min(62%, 36px);
+}
+
+.month-track {
+  position: relative;
+  width: var(--col-w);
+  height: 100%;
+  border-radius: var(--shape-full);
+  background: var(--md-surface-container-highest);
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+/* A column is never shorter than it is wide, so its top stays round. */
+.month-col {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  min-height: 100cqw;
+  border-radius: var(--shape-full);
+  background: var(--md-primary);
+}
+
+.month-col.top {
+  background: var(--md-tertiary);
 }
 
 .month-labels {
   display: flex;
+  margin-top: 8px;
   font-size: 11px;
   line-height: 16px;
   letter-spacing: 0.5px;
   font-weight: 500;
+  color: var(--md-on-surface-variant);
 }
 
 .month-labels > * {
   flex: 1;
   min-width: 0;
+  text-align: center;
   overflow: hidden;
   white-space: nowrap;
-}
-
-.month-max {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 16px;
-  letter-spacing: 0.4px;
-  color: var(--md-on-surface-variant);
 }
 
 @keyframes grow {
@@ -2951,10 +3074,6 @@ details.menu-row .li-title {
 
 .menu-item:hover {
   background: color-mix(in srgb, var(--md-on-surface) var(--state-hover), transparent);
-}
-
-.list.activity {
-  margin-top: 8px;
 }
 
 /* ---- the entry page (EntryHistoryScreen.kt) -------------------------------------------------------- */
@@ -3853,6 +3972,10 @@ main:has(.dialog-layer) {
   margin-bottom: 8px;
 }
 
+.action-row > .list-item {
+  min-height: 64px;
+}
+
 .action-row .li-title {
   font-weight: 600;
 }
@@ -3877,17 +4000,38 @@ main:has(.dialog-layer) {
 .tag-pill.tone-neg { background: var(--md-error-container); color: var(--md-on-error-container); }
 .tag-pill.tone-zero { background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
 
+/* A row's end: a pill or an amount, then the ⋮ button, whose 40 px face ends at the row's
+   padding while its 48 px touch target reaches 4 px past it on either side. */
 .row-end {
   display: flex;
   align-items: center;
   flex: none;
-  gap: 4px;
-  margin-right: -8px;
+  margin-right: -4px;
 }
 
-.li-sub .sub-line,
-.li-sub .rule-when {
-  display: block;
+.row-end > .icon-btn {
+  margin-left: -4px;
+}
+
+/* A rule's three lines: the schedule, then when it comes next; the end sits at the top. */
+.rule-row .li-sub {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.rule-row > .row-end {
+  align-self: flex-start;
+  margin-top: -4px;
+}
+
+.rule-row.stopped > .row-end {
+  margin-top: 0;
+}
+
+/* The recurring tab's action row has no gap under it, the members tab's has. */
+#new-rule {
+  margin-bottom: 0;
 }
 
 .rule-when.next {
@@ -3899,7 +4043,7 @@ main:has(.dialog-layer) {
 }
 
 .rule-row.stopped .li-title,
-.member-row.left .li-title {
+.members-row.left .li-title {
   color: var(--md-on-surface-variant);
 }
 
@@ -3907,6 +4051,7 @@ main:has(.dialog-layer) {
   font-size: 16px;
   line-height: 24px;
   font-weight: 600;
+  color: var(--md-on-surface-variant);
   letter-spacing: 0.15px;
 }
 
