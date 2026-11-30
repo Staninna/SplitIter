@@ -47,6 +47,22 @@ document.documentElement.classList.add("js");
     if (e.key === "Escape") $(".dialog-layer .scrim")?.click();
   });
 
+  // An open dialog, sheet or menu keeps the keyboard: Tab goes round its own controls and never to
+  // the page under the scrim, as a dialog window does in the app.
+  document.addEventListener("keydown", (e) => {
+    const layer = e.key === "Tab" && $(".dialog-layer");
+    if (!layer) return;
+    const stops = $$("a[href],button,input:not([type=hidden]),select,textarea", layer).filter(
+      (el) => !el.disabled && el.tabIndex >= 0 && el.checkVisibility() && !(el.type === "radio" && !el.checked && $$(`input[type=radio][name="${el.name}"]`, layer).some((r) => r.checked)),
+    );
+    if (!stops.length) return;
+    const at = document.activeElement;
+    const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+    if (layer.contains(at) && at !== edge) return;
+    e.preventDefault();
+    (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+  });
+
   // ---- copy buttons ------------------------------------------------------------------------------
   document.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-copy]");
