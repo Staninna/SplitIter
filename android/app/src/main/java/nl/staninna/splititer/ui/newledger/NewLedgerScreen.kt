@@ -184,7 +184,8 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
                 }
             }
 
-            usersError?.let { Notice(Icons.Outlined.CloudOff, stringResource(R.string.users_offline)) }
+            // Offline with people saved from before: they can be picked, so there is nothing to say.
+            if (usersError != null && others.isEmpty()) Notice(Icons.Outlined.CloudOff, stringResource(R.string.users_offline))
 
             if (kind == "group") {
                 FormCard(title = stringResource(R.string.members)) {
