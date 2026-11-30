@@ -5,36 +5,45 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.NorthEast
+import androidx.compose.material.icons.outlined.SouthWest
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumExtendedFloatingActionButton
+import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,13 +52,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,13 +80,22 @@ import nl.staninna.splititer.data.LedgerSummary
 import nl.staninna.splititer.data.Person
 import nl.staninna.splititer.data.QueuedEvent
 import nl.staninna.splititer.data.Session
+import nl.staninna.splititer.data.Total
 import nl.staninna.splititer.domain.Money
+import nl.staninna.splititer.ui.components.BalanceBadge
 import nl.staninna.splititer.ui.components.EmptyState
+import nl.staninna.splititer.ui.components.HeroCard
+import nl.staninna.splititer.ui.components.HeroChip
 import nl.staninna.splititer.ui.components.Notice
-import nl.staninna.splititer.ui.components.SectionTitle
-import nl.staninna.splititer.ui.components.balancePhrase
+import nl.staninna.splititer.ui.components.RefreshBox
+import nl.staninna.splititer.ui.components.SectionHeader
+import nl.staninna.splititer.ui.components.SegmentedRow
+import nl.staninna.splititer.ui.components.ShapedAvatar
+import nl.staninna.splititer.ui.components.Tone
 import nl.staninna.splititer.ui.components.moneyColor
+import nl.staninna.splititer.ui.components.rememberFabExpansion
 import nl.staninna.splititer.ui.components.userMessage
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -117,10 +140,11 @@ fun HomeScreen(
     }
 
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val fab = rememberFabExpansion()
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection).nestedScroll(fab.connection),
         topBar = {
-            LargeFlexibleTopAppBar(
+            MediumFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.app_name)) },
                 subtitle = { Text(session.name) },
                 actions = {
@@ -130,53 +154,140 @@ fun HomeScreen(
                             Icon(Icons.Outlined.AdminPanelSettings, stringResource(R.string.admin_title))
                         }
                     }
-                    IconButton(onClick = onProfile, modifier = Modifier.testTag("profile")) {
-                        Icon(Icons.Outlined.AccountCircle, stringResource(R.string.profile))
+                    val profile = stringResource(R.string.profile)
+                    IconButton(
+                        onClick = onProfile,
+                        modifier = Modifier.padding(end = 4.dp).semantics { contentDescription = profile }.testTag("profile"),
+                    ) {
+                        ShapedAvatar(session.name, size = 36.dp)
                     }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer),
                 scrollBehavior = scroll,
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            MediumExtendedFloatingActionButton(
                 onClick = onNewLedger,
+                expanded = fab.expanded,
                 icon = { Icon(Icons.Outlined.Add, null) },
                 text = { Text(stringResource(R.string.new_ledger)) },
                 modifier = Modifier.testTag("new_ledger"),
             )
         },
     ) { padding ->
-        PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.padding(padding).fillMaxSize()) {
+        RefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.padding(padding).fillMaxSize()) {
             val all = ledgers.orEmpty()
             val active = all.filter { !it.archived }
             val archived = all.filter { it.archived }
             val known = all.map { it.id }.toSet()
             val pendingLedgers = queue.filter { it.type == Events.LEDGER_CREATED && it.ledgerId !in known }
-            LazyColumn(Modifier.fillMaxSize()) {
+            val owing = people.orEmpty()
+            LazyColumn(Modifier.fillMaxSize().testTag("home_list")) {
                 item { SyncNotice(queue) }
                 error?.let { item { Notice(Icons.Outlined.CloudOff, it, action = stringResource(R.string.retry), onAction = ::refresh) } }
-                val owing = people.orEmpty()
+                item(key = "hero") { HomeHero(people, Modifier.padding(top = 4.dp, bottom = 8.dp)) }
                 if (owing.isNotEmpty()) {
-                    item { SectionTitle(stringResource(R.string.people)) }
-                    items(owing, key = { "p:" + it.key }) { PersonRow(it) }
-                }
-                item { SectionTitle(stringResource(R.string.ledgers)) }
-                if (active.isEmpty() && pendingLedgers.isEmpty() && ledgers != null) {
-                    item { EmptyState(stringResource(R.string.no_ledgers)) }
-                }
-                items(pendingLedgers, key = { "q:" + it.seq }) { PendingLedgerRow(it, onOpen = { onOpenLedger(it.ledgerId) }) }
-                items(active, key = { it.id }) { LedgerRow(it, onClick = { onOpenLedger(it.id) }) }
-                if (archived.isNotEmpty()) {
-                    item {
-                        ListItem(
-                            headlineContent = { Text(stringResource(R.string.archived_count, archived.size)) },
-                            trailingContent = { Icon(if (showArchived) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null) },
-                            modifier = Modifier.clickable { showArchived = !showArchived }.testTag("archived_toggle"),
-                        )
+                    item(key = "people_title") { SectionHeader(stringResource(R.string.people)) }
+                    item(key = "people") {
+                        LazyRow(
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(owing, key = { "p:" + it.key }) { PersonCard(it) }
+                        }
                     }
-                    if (showArchived) items(archived, key = { it.id }) { LedgerRow(it, onClick = { onOpenLedger(it.id) }) }
                 }
-                item { Column(Modifier.padding(bottom = 96.dp)) {} }
+                item(key = "ledgers_title") { SectionHeader(stringResource(R.string.ledgers)) }
+                val count = pendingLedgers.size + active.size
+                if (ledgers == null && refreshing) {
+                    item { Row(Modifier.fillMaxWidth().padding(32.dp), horizontalArrangement = Arrangement.Center) { LoadingIndicator() } }
+                } else if (count == 0) {
+                    item { EmptyState(stringResource(R.string.no_ledgers), icon = Icons.Outlined.Groups) }
+                }
+                itemsIndexed(pendingLedgers, key = { _, it -> "q:" + it.seq }) { i, it ->
+                    PendingLedgerRow(it, i, count, onOpen = { onOpenLedger(it.ledgerId) })
+                }
+                itemsIndexed(active, key = { _, it -> it.id }) { i, it ->
+                    LedgerRow(it, pendingLedgers.size + i, count, onClick = { onOpenLedger(it.id) })
+                }
+                if (archived.isNotEmpty()) {
+                    val shown = if (showArchived) archived.size else 0
+                    item(key = "archived_toggle") {
+                        val turn by animateFloatAsState(if (showArchived) 180f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "chevron")
+                        SegmentedRow(
+                            index = 0,
+                            count = 1 + shown,
+                            onClick = { showArchived = !showArchived },
+                            leading = { Icon(Icons.Outlined.Inventory2, null) },
+                            trailing = { Icon(Icons.Outlined.ExpandMore, null, Modifier.rotate(turn)) },
+                            modifier = Modifier.padding(top = 16.dp).testTag("archived_toggle"),
+                        ) { Text(stringResource(R.string.archived_count, archived.size)) }
+                    }
+                    if (showArchived) {
+                        itemsIndexed(archived, key = { _, it -> it.id }) { i, it -> LedgerRow(it, 1 + i, 1 + shown, onClick = { onOpenLedger(it.id) }) }
+                    }
+                }
+                item { Spacer(Modifier.height(136.dp)) }
+            }
+        }
+    }
+}
+
+/**
+ * Your net balance over everyone, per currency, in display type. The per-person totals come from
+ * the server; this only adds them up per currency.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun HomeHero(people: List<Person>?, modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme
+    val nets = remember(people) {
+        people.orEmpty().flatMap { it.totals }.groupBy { it.currency }
+            .map { (currency, totals) -> Total(currency, totals.sumOf { it.amount }) }
+            .filter { it.amount != 0L }
+            .sortedByDescending { abs(it.amount) }
+    }
+    val owedBy = people.orEmpty().count { p -> p.totals.any { it.amount > 0 } }
+    val owedTo = people.orEmpty().count { p -> p.totals.any { it.amount < 0 } }
+    HeroCard(Tone(c.primaryContainer, c.onPrimaryContainer), modifier.testTag("home_hero")) {
+        val main = nets.firstOrNull()
+        if (people == null) {
+            LoadingIndicator(Modifier.padding(vertical = 24.dp))
+            return@HeroCard
+        }
+        Text(
+            stringResource(
+                when {
+                    main == null -> R.string.hero_all_settled
+                    main.amount > 0 -> R.string.hero_get_back
+                    else -> R.string.hero_owe
+                },
+            ),
+            style = if (main == null) MaterialTheme.typography.headlineLargeEmphasized else MaterialTheme.typography.titleMedium,
+        )
+        if (main != null) {
+            Text(
+                Money.format(abs(main.amount), main.currency),
+                style = MaterialTheme.typography.displayMediumEmphasized,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            nets.drop(1).forEach { other ->
+                Text(
+                    (if (other.amount > 0) "+" else "-") + Money.format(abs(other.amount), other.currency),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+        }
+        if (owedBy + owedTo > 0) {
+            FlowRow(
+                Modifier.padding(top = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (owedBy > 0) HeroChip(pluralStringResource(R.plurals.hero_owe_you, owedBy, owedBy), icon = Icons.Outlined.SouthWest)
+                if (owedTo > 0) HeroChip(pluralStringResource(R.plurals.hero_you_owe, owedTo, owedTo), icon = Icons.Outlined.NorthEast)
             }
         }
     }
@@ -194,55 +305,91 @@ private fun SyncNotice(queue: List<QueuedEvent>) {
     }
 }
 
+/** One person you settle with: their avatar, name and what is open between you, per currency. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PersonRow(person: Person) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-        person.totals.forEach { total ->
-            val amount = Money.format(kotlin.math.abs(total.amount), total.currency)
+private fun PersonCard(person: Person) {
+    val first = person.totals.firstOrNull()?.amount ?: 0L
+    val oneSign = person.totals.all { (it.amount > 0) == (first > 0) }
+    // Read out as sentences ("Bea owes you €12.00"), not as the card's separate pieces.
+    val spoken = person.totals.map { total ->
+        val amount = Money.format(abs(total.amount), total.currency)
+        if (total.amount > 0) stringResource(R.string.person_owes_you, person.name, amount)
+        else stringResource(R.string.you_owe_person, person.name, amount)
+    }.joinToString(". ")
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.width(148.dp).clearAndSetSemantics { contentDescription = spoken }.testTag("person_${person.key}"),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            ShapedAvatar(person.name, size = 56.dp)
             Text(
-                if (total.amount > 0) stringResource(R.string.person_owes_you, person.name, amount)
-                else stringResource(R.string.you_owe_person, person.name, amount),
-                style = MaterialTheme.typography.bodyLarge,
-                color = moneyColor(total.amount),
+                person.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 12.dp),
             )
+            person.totals.forEach { total ->
+                Text(
+                    Money.format(abs(total.amount), total.currency),
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    color = moneyColor(total.amount),
+                    maxLines = 1,
+                )
+            }
+            if (oneSign && first != 0L) {
+                Text(
+                    stringResource(if (first > 0) R.string.person_caption_owes_you else R.string.person_caption_you_owe),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun LedgerRow(ledger: LedgerSummary, onClick: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(ledger.name, fontWeight = FontWeight.Medium) },
-        supportingContent = {
+private fun LedgerRow(ledger: LedgerSummary, index: Int, count: Int, onClick: () -> Unit) {
+    val direct = ledger.kind == "direct"
+    SegmentedRow(
+        index = index,
+        count = count,
+        onClick = onClick,
+        leading = { ShapedAvatar(ledger.name, key = if (direct) ledger.name else ledger.id, letters = if (direct) 1 else 2) },
+        supporting = {
             Text(
-                if (ledger.kind == "direct") stringResource(R.string.direct_ledger)
+                if (direct) stringResource(R.string.direct_ledger)
                 else pluralStringResource(R.plurals.members_count, ledger.members, ledger.members),
             )
         },
-        leadingContent = { Icon(if (ledger.kind == "direct") Icons.Outlined.Person else Icons.Outlined.Groups, null) },
-        trailingContent = {
-            Text(balancePhrase(ledger.balance, ledger.currency), color = moneyColor(ledger.balance), style = MaterialTheme.typography.labelLarge)
-        },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.clickable(onClick = onClick).testTag("ledger_${ledger.id}"),
-    )
+        trailing = { BalanceBadge(ledger.balance, ledger.currency) },
+        modifier = Modifier.testTag("ledger_${ledger.id}"),
+    ) {
+        Text(ledger.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable
-private fun PendingLedgerRow(event: QueuedEvent, onOpen: () -> Unit) {
+private fun PendingLedgerRow(event: QueuedEvent, index: Int, count: Int, onOpen: () -> Unit) {
     val data = remember(event.data) { runCatching { ApiJson.parseToJsonElement(event.data).jsonObject }.getOrNull() }
     val direct = data?.get("kind")?.jsonPrimitive?.contentOrNull == "direct"
     val name = data?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: stringResource(R.string.direct_ledger)
-    ListItem(
-        headlineContent = { Text(name, fontWeight = FontWeight.Medium) },
-        supportingContent = {
+    SegmentedRow(
+        index = index,
+        count = count,
+        onClick = onOpen,
+        leading = { ShapedAvatar(name, key = event.ledgerId, letters = if (direct) 1 else 2) },
+        supporting = {
             Text(
                 if (event.failed) event.error ?: stringResource(R.string.sync_failed) else stringResource(R.string.not_synced),
                 color = if (event.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
-        leadingContent = { Icon(if (direct) Icons.Outlined.Person else Icons.Outlined.Groups, null) },
-        trailingContent = { Icon(Icons.Outlined.CloudUpload, stringResource(R.string.not_synced)) },
-        modifier = Modifier.clickable(onClick = onOpen),
-    )
+        trailing = { Icon(Icons.Outlined.CloudUpload, stringResource(R.string.not_synced)) },
+    ) {
+        Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }

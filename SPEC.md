@@ -124,7 +124,8 @@ EUR. Marking one as paid appends a `payment` entry.
 
 The home screen shows, per person, "you owe Bob €12" or "Bob owes you €12" per currency: the sum of
 the suggested settle payments between you and them across all your ledgers. It's for information
-only; each ledger settles on its own.
+only; each ledger settles on its own. The Android home screen leads with these totals added up per
+currency as your net balance; that plain sum is the only adding up a client does.
 
 ### Categories
 

@@ -66,6 +66,9 @@
     <string name="archive_text">An archived ledger is read-only and moves to the bottom of the list. You can unarchive it any time.</string>
     <string name="archive_title">Archive this ledger?</string>
     <string name="back">Back</string>
+    <string name="balance_caption_get">you get</string>
+    <string name="balance_caption_owe">you owe</string>
+    <string name="balance_caption_settled">settled up</string>
     <string name="balance_get_back">You get back %1$s</string>
     <string name="balance_owe">You owe %1$s</string>
     <string name="balances">Balances</string>
@@ -124,6 +127,8 @@
     <string name="created_by">Added by %1$s on %2$s</string>
     <string name="currency">Currency</string>
     <string name="date">Date</string>
+    <string name="date_today">Today</string>
+    <string name="date_yesterday">Yesterday</string>
     <string name="delete">Delete</string>
     <string name="delete_entry_text">Everyone\'s balance goes back to how it was without it. You can bring it back later.</string>
     <string name="delete_entry_title">Delete this entry?</string>
@@ -171,6 +176,10 @@
     <string name="guest_name">Name</string>
     <string name="guests">Guests</string>
     <string name="guests_explain">Guests have no account. Others add their expenses, and you can link them to an account later.</string>
+    <string name="hero_all_settled">All settled</string>
+    <string name="hero_get_back">You get back</string>
+    <string name="hero_owe">You owe</string>
+    <string name="hero_settled">You\'re settled up</string>
     <string name="history">History</string>
     <string name="iban">IBAN</string>
     <string name="iban_copied">IBAN copied</string>
@@ -190,6 +199,7 @@
     <string name="leave_title">Leave this group, %1$s?</string>
     <string name="ledger_missing">This ledger is not on this phone yet.</string>
     <string name="ledger_name">Name</string>
+    <string name="ledger_spent">%1$s spent</string>
     <string name="ledgers">Ledgers</string>
     <string name="link_account">Link to an account</string>
     <string name="link_copied">Link copied</string>
@@ -260,6 +270,8 @@
     <string name="payment_qr">Payment QR</string>
     <string name="payment_qr_explain">Scan with a banking app to pay %1$s %2$s.</string>
     <string name="people">People</string>
+    <string name="person_caption_owes_you">owes you</string>
+    <string name="person_caption_you_owe">you owe</string>
     <string name="person_owes_you">%1$s owes you %2$s</string>
     <string name="photo">Receipt</string>
     <string name="photo_failed">That photo could not be read.</string>
@@ -333,6 +345,7 @@
     <string name="saved">Saved</string>
     <string name="search">Search</string>
     <string name="server">Server</string>
+    <string name="settle_explain">The fewest payments that settle everyone. Pay outside the app, then mark it here.</string>
     <string name="settle_line">%1$s pays %2$s</string>
     <string name="settle_up">Settle up</string>
     <string name="share">Share</string>
@@ -407,6 +420,14 @@
     <plurals name="every_year">
         <item quantity="one">Every year</item>
         <item quantity="other">Every %d years</item>
+    </plurals>
+    <plurals name="hero_owe_you">
+        <item quantity="one">%d person owes you</item>
+        <item quantity="other">%d people owe you</item>
+    </plurals>
+    <plurals name="hero_you_owe">
+        <item quantity="one">You owe %d person</item>
+        <item quantity="other">You owe %d people</item>
     </plurals>
     <plurals name="members_count">
         <item quantity="one">%d member</item>

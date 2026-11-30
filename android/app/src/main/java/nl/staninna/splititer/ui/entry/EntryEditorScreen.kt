@@ -6,19 +6,22 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,7 +31,6 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -54,13 +56,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
@@ -74,13 +81,19 @@ import nl.staninna.splititer.domain.EntryForm
 import nl.staninna.splititer.domain.FormError
 import nl.staninna.splititer.domain.Money
 import nl.staninna.splititer.ui.EditorMode
+import nl.staninna.splititer.ui.components.AvatarToggle
+import nl.staninna.splititer.ui.components.BottomActionBar
 import nl.staninna.splititer.ui.components.ConnectedChoice
-import nl.staninna.splititer.ui.components.CurrencyField
+import nl.staninna.splititer.ui.components.CurrencyPill
 import nl.staninna.splititer.ui.components.DateField
 import nl.staninna.splititer.ui.components.FieldLabel
+import nl.staninna.splititer.ui.components.FormCard
+import nl.staninna.splititer.ui.components.LoadingState
 import nl.staninna.splititer.ui.components.ReceiptPhoto
+import nl.staninna.splititer.ui.components.ShapedAvatar
 import nl.staninna.splititer.ui.kindLabel
 import java.io.File
+import java.text.DecimalFormatSymbols
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -114,24 +127,26 @@ fun EntryEditorScreen(
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.Outlined.Close, stringResource(R.string.cancel)) } },
-                actions = {
-                    Button(
-                        onClick = { if (vm.save()) onDone() },
-                        enabled = ledger != null,
-                        modifier = Modifier.padding(end = 8.dp).testTag("save_entry"),
-                    ) { Text(stringResource(R.string.save)) }
-                },
+            )
+        },
+        bottomBar = {
+            BottomActionBar(
+                text = stringResource(R.string.save),
+                onClick = { if (vm.save()) onDone() },
+                enabled = ledger != null,
+                modifier = Modifier.testTag("save_entry"),
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         val state = ledger
         if (state == null) {
-            Column(Modifier.padding(padding).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) { LoadingIndicator() }
+            LoadingState(Modifier.padding(padding))
             return@Scaffold
         }
         Column(
-            Modifier.padding(padding).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             EditorFields(container, vm, state, form, errors, snackbar)
         }
@@ -168,215 +183,284 @@ private fun EditorFields(
         options = kinds.map { it to stringResource(kindLabel(it)) },
         selected = form.kind,
         onSelect = vm::setKind,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         tagPrefix = "kind",
     )
 
-    OutlinedTextField(
-        value = form.title,
-        onValueChange = { t -> vm.edit { it.copy(title = t.take(200)) } },
-        label = { Text(stringResource(if (form.isTransfer) R.string.entry_title_optional else R.string.entry_title)) },
-        isError = FormError.TITLE in errors,
-        supportingText = if (FormError.TITLE in errors) ({ Text(stringResource(R.string.error_title)) }) else null,
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        modifier = Modifier.fillMaxWidth().testTag("entry_title"),
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = form.amount,
-            onValueChange = { a -> vm.edit { it.copy(amount = a.take(20)) } },
-            label = { Text(stringResource(R.string.amount)) },
-            isError = FormError.AMOUNT in errors,
-            supportingText = if (FormError.AMOUNT in errors) ({ Text(stringResource(R.string.error_amount)) }) else null,
-            singleLine = true,
-            keyboardOptions = decimal,
-            modifier = Modifier.weight(1f).testTag("entry_amount"),
-        )
-        CurrencyField(form.currency, { c -> vm.edit { it.copy(currency = c) } }, Modifier.width(120.dp))
-    }
-    if (form.currency != state.currency) {
-        OutlinedTextField(
-            value = form.rate,
-            onValueChange = vm::typeRate,
-            label = { Text(stringResource(R.string.rate_label, form.currency, state.currency)) },
-            isError = FormError.RATE in errors,
-            supportingText = {
-                Text(
-                    if (FormError.RATE in errors) stringResource(R.string.error_rate)
-                    else stringResource(R.string.rate_hint, state.currency, form.currency),
-                )
-            },
-            trailingIcon = if (rateLoading) ({ LoadingIndicator(Modifier.size(24.dp)) }) else null,
-            singleLine = true,
-            keyboardOptions = decimal,
-            modifier = Modifier.fillMaxWidth().testTag("entry_rate"),
-        )
-    }
-    DateField(
-        value = form.date,
-        onChange = { d -> if (d != null) vm.edit { it.copy(date = d) } },
-        label = stringResource(if (rule) R.string.rule_start else R.string.date),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-    )
-
-    if (form.isTransfer) {
-        FieldLabel(stringResource(R.string.transfer_from))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            members.forEach { m ->
-                FilterChip(selected = form.from == m.id, onClick = { vm.edit { it.copy(from = m.id) } }, label = { Text(m.name) })
-            }
-        }
-        FieldLabel(stringResource(R.string.transfer_to))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            members.forEach { m ->
-                FilterChip(selected = form.to == m.id, onClick = { vm.edit { it.copy(to = m.id) } }, label = { Text(m.name) })
-            }
-        }
-        if (FormError.FROM_TO in errors) ErrorLine(stringResource(R.string.error_from_to))
-        if (FormError.SAME_FROM_TO in errors) ErrorLine(stringResource(R.string.error_same_from_to))
-    } else {
-        FieldLabel(stringResource(if (form.kind == "income") R.string.received_by else R.string.paid_by))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            members.forEach { m ->
-                val on = m.id in form.payers
-                FilterChip(
-                    selected = on,
-                    onClick = {
-                        vm.edit { f ->
-                            val next = if (on) f.payers - m.id else members.map { it.id }.filter { it in f.payers || it == m.id }
-                            f.copy(payers = next)
-                        }
-                    },
-                    label = { Text(m.name) },
-                    modifier = Modifier.testTag("payer_${m.id}"),
-                )
-            }
-        }
-        if (form.payers.size > 1) {
-            form.payers.forEach { id ->
-                OutlinedTextField(
-                    value = form.payerAmounts[id].orEmpty(),
-                    onValueChange = { a -> vm.edit { it.copy(payerAmounts = it.payerAmounts + (id to a.take(20))) } },
-                    label = { Text(stringResource(R.string.amount_of, state.memberName(id))) },
-                    singleLine = true,
-                    keyboardOptions = decimal,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            form.payerRemaining()?.let { left ->
-                if (left != 0L) RemainingLine(left, form.currency)
-            }
-        }
-        if (FormError.PAYERS in errors) ErrorLine(stringResource(R.string.error_payers))
-        if (FormError.PAYER_AMOUNTS in errors || FormError.PAYER_SUM in errors) ErrorLine(stringResource(R.string.error_payer_sum))
-
-        FieldLabel(stringResource(R.string.split))
-        ConnectedChoice(
-            options = listOf(
-                "equal" to stringResource(R.string.split_equal),
-                "shares" to stringResource(R.string.split_shares),
-                "exact" to stringResource(R.string.split_exact),
-            ),
-            selected = form.splitMode,
-            onSelect = { mode -> vm.edit { it.copy(splitMode = mode) } },
-            modifier = Modifier.fillMaxWidth(),
-            tagPrefix = "split",
-        )
-        members.forEach { m ->
-            val on = m.id in form.participants
-            Row(
-                Modifier.fillMaxWidth().height(64.dp).toggleable(on, role = Role.Checkbox) { checked ->
-                    vm.edit { f ->
-                        f.copy(participants = members.map { it.id }.filter { if (it == m.id) checked else it in f.participants })
-                    }
-                }.testTag("participant_${m.id}"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(on, onCheckedChange = null, modifier = Modifier.padding(end = 12.dp))
-                Text(m.name, Modifier.weight(1f))
-                if (on && form.splitMode == "shares") {
-                    OutlinedTextField(
-                        value = form.shares[m.id] ?: "1",
-                        onValueChange = { v -> vm.edit { it.copy(shares = it.shares + (m.id to v.filter(Char::isDigit).take(7))) } },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.width(88.dp).testTag("share_${m.id}"),
-                    )
-                }
-                if (on && form.splitMode == "exact") {
-                    OutlinedTextField(
-                        value = form.exact[m.id].orEmpty(),
-                        onValueChange = { v -> vm.edit { it.copy(exact = it.exact + (m.id to v.take(20))) } },
-                        singleLine = true,
-                        keyboardOptions = decimal,
-                        modifier = Modifier.width(120.dp).testTag("exact_${m.id}"),
-                    )
-                }
-            }
-        }
-        if (form.splitMode == "exact") form.exactRemaining()?.let { left -> if (left != 0L) RemainingLine(left, form.currency) }
-        if (FormError.PARTICIPANTS in errors) ErrorLine(stringResource(R.string.error_participants))
-        if (FormError.SHARES in errors) ErrorLine(stringResource(R.string.error_shares))
-        if (FormError.EXACT_AMOUNTS in errors || FormError.EXACT_SUM in errors) ErrorLine(stringResource(R.string.error_exact_sum))
-
-        CategoryPicker(state, extra, form.category, onPick = { c -> vm.edit { it.copy(category = c) } }, onAdd = vm::addCategory)
-    }
-
-    OutlinedTextField(
-        value = form.note,
-        onValueChange = { n -> vm.edit { it.copy(note = n.take(2000)) } },
-        label = { Text(stringResource(R.string.note)) },
-        minLines = 2,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-    )
-
-    if (!rule) {
-        PhotoSection(container, form.photo, onPicked = { uri ->
-            vm.importPhoto(uri) { scope.launch { snackbar.showSnackbar(resources.getString(R.string.photo_failed)) } }
-        }, onRemove = vm::removePhoto, onNoCamera = {
-            scope.launch { snackbar.showSnackbar(resources.getString(R.string.no_camera)) }
-        })
-    } else {
-        FieldLabel(stringResource(R.string.rule_mode))
-        ConnectedChoice(
-            options = listOf("confirm" to stringResource(R.string.rule_mode_confirm), "auto" to stringResource(R.string.rule_mode_auto)),
-            selected = schedule.mode,
-            onSelect = { m -> vm.setSchedule { it.copy(mode = m) } },
-            modifier = Modifier.fillMaxWidth(),
-            tagPrefix = "rule_mode",
-        )
-        FieldLabel(stringResource(R.string.rule_every))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    AmountCard(
+        amount = form.amount,
+        onAmount = { a -> vm.edit { it.copy(amount = a.take(20)) } },
+        currency = form.currency,
+        onCurrency = { c -> vm.edit { it.copy(currency = c) } },
+        error = FormError.AMOUNT in errors,
+    ) {
+        if (form.currency != state.currency) {
             OutlinedTextField(
-                value = schedule.interval,
-                onValueChange = { v -> vm.setSchedule { it.copy(interval = v.filter(Char::isDigit).take(3)) } },
+                value = form.rate,
+                onValueChange = vm::typeRate,
+                label = { Text(stringResource(R.string.rate_label, form.currency, state.currency)) },
+                isError = FormError.RATE in errors,
+                supportingText = {
+                    Text(
+                        if (FormError.RATE in errors) stringResource(R.string.error_rate)
+                        else stringResource(R.string.rate_hint, state.currency, form.currency),
+                    )
+                },
+                trailingIcon = if (rateLoading) ({ LoadingIndicator(Modifier.size(24.dp)) }) else null,
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.width(80.dp),
-            )
-            ConnectedChoice(
-                options = listOf(
-                    "week" to stringResource(R.string.unit_weeks),
-                    "month" to stringResource(R.string.unit_months),
-                    "year" to stringResource(R.string.unit_years),
-                ),
-                selected = schedule.every,
-                onSelect = { e -> vm.setSchedule { it.copy(every = e) } },
-                modifier = Modifier.weight(1f),
-                tagPrefix = "rule_every",
+                keyboardOptions = decimal,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("entry_rate"),
             )
         }
+    }
+
+    FormCard {
+        OutlinedTextField(
+            value = form.title,
+            onValueChange = { t -> vm.edit { it.copy(title = t.take(200)) } },
+            label = { Text(stringResource(if (form.isTransfer) R.string.entry_title_optional else R.string.entry_title)) },
+            isError = FormError.TITLE in errors,
+            supportingText = if (FormError.TITLE in errors) ({ Text(stringResource(R.string.error_title)) }) else null,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            modifier = Modifier.fillMaxWidth().testTag("entry_title"),
+        )
         DateField(
-            value = schedule.end,
-            onChange = { d -> vm.setSchedule { it.copy(end = d) } },
-            label = stringResource(R.string.rule_end),
-            clearable = true,
+            value = form.date,
+            onChange = { d -> if (d != null) vm.edit { it.copy(date = d) } },
+            label = stringResource(if (rule) R.string.rule_start else R.string.date),
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
     }
-    Column(Modifier.height(48.dp)) {}
+
+    if (form.isTransfer) {
+        FormCard(title = stringResource(R.string.transfer_from)) {
+            MemberPicker(members.map { it.id to it.name }, selected = { it == form.from }, single = true, tagPrefix = "from") { id ->
+                vm.edit { it.copy(from = id) }
+            }
+        }
+        FormCard(title = stringResource(R.string.transfer_to)) {
+            MemberPicker(members.map { it.id to it.name }, selected = { it == form.to }, single = true, tagPrefix = "to") { id ->
+                vm.edit { it.copy(to = id) }
+            }
+            if (FormError.FROM_TO in errors) ErrorLine(stringResource(R.string.error_from_to))
+            if (FormError.SAME_FROM_TO in errors) ErrorLine(stringResource(R.string.error_same_from_to))
+        }
+    } else {
+        FormCard(title = stringResource(if (form.kind == "income") R.string.received_by else R.string.paid_by)) {
+            MemberPicker(members.map { it.id to it.name }, selected = { it in form.payers }, single = false, tagPrefix = "payer") { id ->
+                vm.edit { f ->
+                    val on = id in f.payers
+                    val next = if (on) f.payers - id else members.map { it.id }.filter { it in f.payers || it == id }
+                    f.copy(payers = next)
+                }
+            }
+            if (form.payers.size > 1) {
+                form.payers.forEach { id ->
+                    OutlinedTextField(
+                        value = form.payerAmounts[id].orEmpty(),
+                        onValueChange = { a -> vm.edit { it.copy(payerAmounts = it.payerAmounts + (id to a.take(20))) } },
+                        label = { Text(stringResource(R.string.amount_of, state.memberName(id))) },
+                        singleLine = true,
+                        keyboardOptions = decimal,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                form.payerRemaining()?.let { left ->
+                    if (left != 0L) RemainingLine(left, form.currency)
+                }
+            }
+            if (FormError.PAYERS in errors) ErrorLine(stringResource(R.string.error_payers))
+            if (FormError.PAYER_AMOUNTS in errors || FormError.PAYER_SUM in errors) ErrorLine(stringResource(R.string.error_payer_sum))
+        }
+
+        FormCard(title = stringResource(R.string.split)) {
+            ConnectedChoice(
+                options = listOf(
+                    "equal" to stringResource(R.string.split_equal),
+                    "shares" to stringResource(R.string.split_shares),
+                    "exact" to stringResource(R.string.split_exact),
+                ),
+                selected = form.splitMode,
+                onSelect = { mode -> vm.edit { it.copy(splitMode = mode) } },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                tagPrefix = "split",
+            )
+            members.forEach { m ->
+                val on = m.id in form.participants
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(MaterialTheme.shapes.large).toggleable(on, role = Role.Checkbox) { checked ->
+                        vm.edit { f ->
+                            f.copy(participants = members.map { it.id }.filter { if (it == m.id) checked else it in f.participants })
+                        }
+                    }.padding(horizontal = 4.dp).testTag("participant_${m.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ShapedAvatar(m.name, size = 40.dp)
+                    Text(m.name, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyLarge)
+                    if (on && form.splitMode == "shares") {
+                        OutlinedTextField(
+                            value = form.shares[m.id] ?: "1",
+                            onValueChange = { v -> vm.edit { it.copy(shares = it.shares + (m.id to v.filter(Char::isDigit).take(7))) } },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(80.dp).testTag("share_${m.id}"),
+                        )
+                    }
+                    if (on && form.splitMode == "exact") {
+                        OutlinedTextField(
+                            value = form.exact[m.id].orEmpty(),
+                            onValueChange = { v -> vm.edit { it.copy(exact = it.exact + (m.id to v.take(20))) } },
+                            singleLine = true,
+                            keyboardOptions = decimal,
+                            modifier = Modifier.width(112.dp).testTag("exact_${m.id}"),
+                        )
+                    }
+                    Checkbox(on, onCheckedChange = null, modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+            if (form.splitMode == "exact") form.exactRemaining()?.let { left -> if (left != 0L) RemainingLine(left, form.currency) }
+            if (FormError.PARTICIPANTS in errors) ErrorLine(stringResource(R.string.error_participants))
+            if (FormError.SHARES in errors) ErrorLine(stringResource(R.string.error_shares))
+            if (FormError.EXACT_AMOUNTS in errors || FormError.EXACT_SUM in errors) ErrorLine(stringResource(R.string.error_exact_sum))
+        }
+
+        FormCard {
+            CategoryPicker(state, extra, form.category, onPick = { c -> vm.edit { it.copy(category = c) } }, onAdd = vm::addCategory)
+        }
+    }
+
+    FormCard {
+        OutlinedTextField(
+            value = form.note,
+            onValueChange = { n -> vm.edit { it.copy(note = n.take(2000)) } },
+            label = { Text(stringResource(R.string.note)) },
+            minLines = 2,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (!rule) {
+            PhotoSection(container, form.photo, onPicked = { uri ->
+                vm.importPhoto(uri) { scope.launch { snackbar.showSnackbar(resources.getString(R.string.photo_failed)) } }
+            }, onRemove = vm::removePhoto, onNoCamera = {
+                scope.launch { snackbar.showSnackbar(resources.getString(R.string.no_camera)) }
+            })
+        } else {
+            FieldLabel(stringResource(R.string.rule_mode))
+            ConnectedChoice(
+                options = listOf("confirm" to stringResource(R.string.rule_mode_confirm), "auto" to stringResource(R.string.rule_mode_auto)),
+                selected = schedule.mode,
+                onSelect = { m -> vm.setSchedule { it.copy(mode = m) } },
+                modifier = Modifier.fillMaxWidth(),
+                tagPrefix = "rule_mode",
+            )
+            FieldLabel(stringResource(R.string.rule_every))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = schedule.interval,
+                    onValueChange = { v -> vm.setSchedule { it.copy(interval = v.filter(Char::isDigit).take(3)) } },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.width(80.dp),
+                )
+                ConnectedChoice(
+                    options = listOf(
+                        "week" to stringResource(R.string.unit_weeks),
+                        "month" to stringResource(R.string.unit_months),
+                        "year" to stringResource(R.string.unit_years),
+                    ),
+                    selected = schedule.every,
+                    onSelect = { e -> vm.setSchedule { it.copy(every = e) } },
+                    modifier = Modifier.weight(1f),
+                    tagPrefix = "rule_every",
+                )
+            }
+            DateField(
+                value = schedule.end,
+                onChange = { d -> vm.setSchedule { it.copy(end = d) } },
+                label = stringResource(R.string.rule_end),
+                clearable = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+        }
+    }
+    Spacer(Modifier.height(24.dp))
+}
+
+/** The amount as the big number on the screen, the currency as a pill under it. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AmountCard(
+    amount: String,
+    onAmount: (String) -> Unit,
+    currency: String,
+    onCurrency: (String) -> Unit,
+    error: Boolean,
+    extra: @Composable () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    val label = stringResource(R.string.amount)
+    val placeholder = remember { "0" + DecimalFormatSymbols.getInstance().decimalSeparator + "00" }
+    val style = MaterialTheme.typography.displayLargeEmphasized.copy(textAlign = TextAlign.Center, color = if (error) c.error else c.onSurface)
+    FormCard {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = c.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        BasicTextField(
+            value = amount,
+            onValueChange = onAmount,
+            textStyle = style,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            cursorBrush = SolidColor(c.primary),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { contentDescription = label }.testTag("entry_amount"),
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (amount.isEmpty()) Text(placeholder, style = style.copy(color = c.onSurfaceVariant.copy(alpha = 0.45f)))
+                    inner()
+                }
+            },
+        )
+        CurrencyPill(currency, onCurrency, Modifier.align(Alignment.CenterHorizontally))
+        if (error) {
+            Text(
+                stringResource(R.string.error_amount),
+                color = c.error,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+        }
+        extra()
+    }
+}
+
+/** Members as avatars to tap; one at a time for a giver or receiver, several for payers. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MemberPicker(
+    members: List<Pair<String, String>>,
+    selected: (String) -> Boolean,
+    single: Boolean,
+    tagPrefix: String,
+    onToggle: (String) -> Unit,
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        members.forEach { (id, name) ->
+            AvatarToggle(
+                name = name,
+                selected = selected(id),
+                onClick = { onToggle(id) },
+                role = if (single) Role.RadioButton else Role.Checkbox,
+                modifier = Modifier.testTag("${tagPrefix}_$id"),
+            )
+        }
+    }
 }
 
 @Composable

@@ -1,6 +1,11 @@
 package nl.staninna.splititer.ui
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -8,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -73,7 +79,17 @@ fun SplitIterNavHost(
         )
     }
 
-    NavHost(nav, startDestination = "home") {
+    // Shared-axis motion on the theme's expressive springs: forward slides in from the right.
+    val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    NavHost(
+        nav,
+        startDestination = "home",
+        enterTransition = { slideInHorizontally(slide) { it / 4 } + fadeIn(fade) },
+        exitTransition = { slideOutHorizontally(slide) { -it / 8 } + fadeOut(fade) },
+        popEnterTransition = { slideInHorizontally(slide) { -it / 8 } + fadeIn(fade) },
+        popExitTransition = { slideOutHorizontally(slide) { it / 4 } + fadeOut(fade) },
+    ) {
         composable("home") {
             HomeScreen(
                 container = container,

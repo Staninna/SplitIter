@@ -65,6 +65,9 @@
     <string name="archive_text">Een gearchiveerd potje kun je alleen bekijken, en het zakt naar onderen in de lijst. Je kunt het altijd terughalen.</string>
     <string name="archive_title">Dit potje archiveren?</string>
     <string name="back">Terug</string>
+    <string name="balance_caption_get">je krijgt</string>
+    <string name="balance_caption_owe">je betaalt</string>
+    <string name="balance_caption_settled">quitte</string>
     <string name="balance_get_back">Je krijgt %1$s terug</string>
     <string name="balance_owe">Je moet %1$s betalen</string>
     <string name="balances">Saldi</string>
@@ -123,6 +126,8 @@
     <string name="created_by">Toegevoegd door %1$s op %2$s</string>
     <string name="currency">Valuta</string>
     <string name="date">Datum</string>
+    <string name="date_today">Vandaag</string>
+    <string name="date_yesterday">Gisteren</string>
     <string name="delete">Verwijderen</string>
     <string name="delete_entry_text">Ieders saldo wordt weer zoals het zonder deze post was. Je kunt hem later terugzetten.</string>
     <string name="delete_entry_title">Deze post verwijderen?</string>
@@ -170,6 +175,10 @@
     <string name="guest_name">Naam</string>
     <string name="guests">Gasten</string>
     <string name="guests_explain">Gasten hebben geen account. Anderen voeren hun uitgaven in, en later kun je ze aan een account koppelen.</string>
+    <string name="hero_all_settled">Alles is quitte</string>
+    <string name="hero_get_back">Je krijgt terug</string>
+    <string name="hero_owe">Je moet nog betalen</string>
+    <string name="hero_settled">Je staat quitte</string>
     <string name="history">Geschiedenis</string>
     <string name="iban">IBAN</string>
     <string name="iban_copied">IBAN gekopieerd</string>
@@ -189,6 +198,7 @@
     <string name="leave_title">Deze groep verlaten, %1$s?</string>
     <string name="ledger_missing">Dit potje staat nog niet op deze telefoon.</string>
     <string name="ledger_name">Naam</string>
+    <string name="ledger_spent">%1$s uitgegeven</string>
     <string name="ledgers">Potjes</string>
     <string name="link_account">Aan een account koppelen</string>
     <string name="link_copied">Link gekopieerd</string>
@@ -259,6 +269,8 @@
     <string name="payment_qr">Betaal-QR</string>
     <string name="payment_qr_explain">Scan met een bank-app om %1$s %2$s te betalen.</string>
     <string name="people">Mensen</string>
+    <string name="person_caption_owes_you">moet jou betalen</string>
+    <string name="person_caption_you_owe">jij moet betalen</string>
     <string name="person_owes_you">%1$s moet jou %2$s betalen</string>
     <string name="photo">Bonnetje</string>
     <string name="photo_failed">Die foto kon niet gelezen worden.</string>
@@ -332,6 +344,7 @@
     <string name="saved">Bewaard</string>
     <string name="search">Zoeken</string>
     <string name="server">Server</string>
+    <string name="settle_explain">Zo min mogelijk betalingen om iedereen quitte te zetten. Betaal buiten de app en markeer het hier.</string>
     <string name="settle_line">%1$s betaalt %2$s</string>
     <string name="settle_up">Verrekenen</string>
     <string name="share">Delen</string>
@@ -406,6 +419,14 @@
     <plurals name="every_year">
         <item quantity="one">Elk jaar</item>
         <item quantity="other">Elke %d jaar</item>
+    </plurals>
+    <plurals name="hero_owe_you">
+        <item quantity="one">%d persoon moet jou betalen</item>
+        <item quantity="other">%d mensen moeten jou betalen</item>
+    </plurals>
+    <plurals name="hero_you_owe">
+        <item quantity="one">Jij moet %d persoon betalen</item>
+        <item quantity="other">Jij moet %d mensen betalen</item>
     </plurals>
     <plurals name="members_count">
         <item quantity="one">%d lid</item>
