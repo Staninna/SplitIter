@@ -245,11 +245,8 @@ main {
 }
 
 .top-big {
-  opacity: calc(1 - var(--fold, 0));
-}
-
-.top-big {
   padding: 0 16px 12px;
+  opacity: calc(1 - var(--fold, 0));
 }
 
 .top-big:has(.top-big-sub) {
@@ -1323,7 +1320,7 @@ a.plain-item:hover {
   display: flex;
   gap: 2px;
   min-width: 0;
-  margin: 0;
+  margin: 4px 0;
   padding: 0;
   border: 0;
 }
@@ -1356,10 +1353,6 @@ a.plain-item:hover {
   content: "";
   position: absolute;
   inset: -4px 0;
-}
-
-.segmented {
-  margin: 4px 0;
 }
 
 .seg:first-child {
@@ -1537,25 +1530,6 @@ a.plain-item:hover {
 
 .due-card .btn.outlined {
   color: var(--md-on-tertiary-container);
-}
-
-.entry-hero .hero-amount.voided {
-  text-decoration: line-through;
-}
-
-.entry-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.entry-meta-text {
-  display: flex;
-  flex-direction: column;
-}
-
-.entry-hero .hero-amount {
-  margin-top: 16px;
 }
 
 .note {
@@ -1935,21 +1909,6 @@ input[type="date"] {
   color-scheme: inherit;
 }
 
-input.num {
-  width: 88px !important;
-  min-height: 40px !important;
-  padding: 8px 12px !important;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  border-radius: var(--shape-s) !important;
-}
-
-.emoji-input {
-  flex: none;
-  width: 64px !important;
-  text-align: center;
-}
-
 input[type="checkbox"],
 input[type="radio"] {
   flex: none;
@@ -2326,7 +2285,11 @@ fieldset.form-card > legend.card-title {
 input.num {
   flex: none;
   width: 80px !important;
+  min-height: 40px !important;
   padding: 16px !important;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--shape-s) !important;
 }
 
 input.num.split-exact {
@@ -2335,61 +2298,6 @@ input.num.split-exact {
 
 .split-left.neg {
   color: var(--md-error);
-}
-
-.check {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  min-height: 48px;
-  cursor: pointer;
-}
-
-input[type="checkbox"],
-input[type="radio"] {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--md-primary);
-  cursor: pointer;
-}
-
-/* The M3 check box: a 2 px outline with 2 px corners, filled with the primary colour and a check. */
-input[type="checkbox"]:not(.switch) {
-  appearance: none;
-  border: 2px solid var(--md-on-surface-variant);
-  border-radius: 2px;
-  background: transparent center / 14px no-repeat;
-  transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease);
-}
-
-input[type="checkbox"]:not(.switch):checked {
-  border-color: var(--md-primary);
-  background-color: var(--md-primary);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fff'%3E%3Cpath d='M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'/%3E%3C/svg%3E");
-}
-
-@media (prefers-color-scheme: dark) {
-  input[type="checkbox"]:not(.switch):checked {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23102a20'%3E%3Cpath d='M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'/%3E%3C/svg%3E");
-  }
-}
-
-input[type="checkbox"]:not(.switch):disabled {
-  opacity: 0.38;
-}
-
-input[type="checkbox"]:not(.switch):focus-visible {
-  outline: 3px solid var(--md-secondary);
-  outline-offset: 2px;
-}
-
-/* A form that can't be sent yet shows its button as the app's disabled one. */
-.new-form:invalid .create-btn {
-  pointer-events: none;
-  background: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
-  color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
 }
 
 .emoji-input {
@@ -2503,6 +2411,7 @@ fieldset.form-card > .segmented {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   align-items: center;
+  margin: 0 16px 16px;
 }
 
 .filters .btn {
@@ -2530,8 +2439,8 @@ fieldset.form-card > .segmented {
   margin: 4px 0;
 }
 
-/* Swatches: 44 px circles 12 px apart; the chosen one gets a 3 px ring in the text colour and a check. */
-/* 12 px apart; the app's row is 379.4 px wide and wraps after six, so a hair more here does too. */
+/* Swatches: 44 px circles 12 px apart; the chosen one gets a 3 px ring in the text colour and a
+   check. The app's row is 379.4 px wide and wraps after six, so the gap here is a hair more too. */
 .swatches {
   display: flex;
   flex-wrap: wrap;
@@ -2696,10 +2605,6 @@ fieldset.form-card > .segmented {
 /* 16 px round, and the group's 48 px touch height around its 40 px buttons. */
 .stats-range.segmented {
   margin: 20px 16px;
-}
-
-.filters {
-  margin: 0 16px 16px;
 }
 
 .stat-total {
@@ -3027,12 +2932,6 @@ details.menu-row .li-title {
 
 .entry-chips {
   margin-top: 14px;
-}
-
-.form-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .form-card .note {
