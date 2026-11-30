@@ -1,3 +1,5 @@
+import { palette, roles, SEED } from "../../server/src/theme";
+
 // The fixed data both sides show. Accounts come from the CLI (before the server starts), the rest
 // through the API with fixed IDs, names, amounts and dates, so every run renders the same pixels.
 
@@ -5,6 +7,8 @@ export const GROUP = "pixel-ski-trip";
 export const DIRECT = "pixel-direct";
 /** The entry the detail screen opens: the newest one, with a photo and two versions. */
 export const PHOTO_ENTRY = "pixel-e-dinner";
+/** The group's own category, for the screens that change or remove one. */
+export const CATEGORY = "pixel-cat-gear";
 
 const M = { alex: "m-alex", bea: "m-bea", chris: "m-chris", dana: "m-dana" };
 const ALL = [M.alex, M.bea, M.chris, M.dana];
@@ -20,6 +24,9 @@ export interface Seeded {
   /** The API devices the seed paired: Alex (admin) and Bea, with their account IDs. */
   alex: { token: string; id: string };
   bea: { token: string; id: string };
+  /** Chris and Dana are in the group with them; each joined on one device. */
+  chris: { token: string; id: string };
+  dana: { token: string; id: string };
   /** Cleo has no device and no password yet. */
   cleo: { id: string };
   /** The group with Alex and Bea in it, when the seed made one. */
@@ -60,13 +67,15 @@ function cli(serverDir: string, env: Record<string, string>, clock: string, args
 }
 
 /**
- * Makes the three accounts. Run before the server starts, so only one process writes the database.
+ * Makes the five accounts. Run before the server starts, so only one process writes the database.
  * Cleo comes last and stays new: no email, no device, no password.
  */
 export function createAccounts(serverDir: string, env: Record<string, string>, clock: string) {
   return {
     alex: cli(serverDir, env, clock, ["create-admin", "Alex", "--email", "alex@example.org"]),
     bea: cli(serverDir, env, clock, ["create-user", "Bea", "--email", "bea@example.org"]),
+    chris: cli(serverDir, env, clock, ["create-user", "Chris", "--email", "chris@example.org"]),
+    dana: cli(serverDir, env, clock, ["create-user", "Dana", "--email", "dana@example.org"]),
     cleo: cli(serverDir, env, clock, ["create-user", "Cleo"]),
   };
 }
@@ -74,13 +83,19 @@ export function createAccounts(serverDir: string, env: Record<string, string>, c
 /** The password Alex and Bea chose when they finished setup. */
 export const PASSWORD = "fixture-password";
 
-/** `group` adds an admin group with both accounts in it, for the admin screens. */
+/**
+ * `group` adds an admin group with Alex and Bea in it, for the admin screens. `deleting` has Bea
+ * ask to delete the one-on-one ledger, for the screens of an open request. `phoneColours` stores
+ * phone colours for Alex and Bea and keeps the default theme in use, so the app's own upload on
+ * start (which takes over only for an account with no colour yet) leaves every screen on the
+ * default theme.
+ */
 export async function seed(
   base: string,
-  links: { alex: string; bea: string; cleo: string },
+  links: { alex: string; bea: string; chris: string; dana: string; cleo: string },
   locale: "en" | "nl",
   receipt: Uint8Array,
-  opts: { group?: boolean } = {},
+  opts: { group?: boolean; deleting?: boolean; phoneColours?: boolean } = {},
 ): Promise<Seeded> {
   const call = async (token: string | null, method: string, path: string, body?: unknown, type = "application/json") => {
     const headers: Record<string, string> = { "content-type": type };
@@ -99,11 +114,20 @@ export async function seed(
 
   const alex = await pair(links.alex, "Laptop");
   const bea = await pair(links.bea, "Pixel 8a");
-  // Both keep the email the admin gave them and choose a password, as every new account must.
-  for (const who of [alex, bea]) await call(who.token, "POST", "/api/me/setup", { password: PASSWORD });
+  const chris = await pair(links.chris, "Phone");
+  const dana = await pair(links.dana, "Phone");
+  // They keep the email the admin gave them and choose a password, as every new account must.
+  for (const who of [alex, bea, chris, dana]) await call(who.token, "POST", "/api/me/setup", { password: PASSWORD });
   const cleo = ((await call(alex.token, "GET", "/api/admin/users")) as { id: string; name: string }[]).find((u) => u.name === "Cleo")!.id;
   await call(alex.token, "PATCH", "/api/me", { iban: "NL91ABNA0417164300", locale });
   await call(bea.token, "PATCH", "/api/me", { iban: "NL44RABO0123456789", locale });
+  if (opts.phoneColours) {
+    const roleMap = (dark: boolean) => Object.fromEntries(Object.keys(roles).map((k) => [k, palette(SEED, dark)[k]]));
+    for (const who of [alex, bea]) {
+      await call(who.token, "PUT", "/api/me/accent/system", { light: roleMap(false), dark: roleMap(true), select: false });
+      await call(who.token, "PUT", "/api/me/accent", { accent: null });
+    }
+  }
   let group: string | null = null;
   if (opts.group) {
     group = ((await call(alex.token, "POST", "/api/admin/groups", { name: "Friends" })) as { id: string }).id;
@@ -114,7 +138,7 @@ export async function seed(
   const post = (token: string, ledger: string, type: string, data: object) =>
     call(token, "POST", `/api/ledgers/${ledger}/events`, { id: `pixel-ev-${String(++n).padStart(3, "0")}`, type, data });
 
-  // The group: two accounts and two guests.
+  // The group: four accounts. Chris and Dana use only their phones.
   await post(alex.token, GROUP, "ledger.created", {
     kind: "group",
     name: "Ski trip",
@@ -122,10 +146,11 @@ export async function seed(
     members: [
       { id: M.alex, name: "Alex", user: alex.user.id },
       { id: M.bea, name: "Bea", user: bea.user.id },
-      { id: M.chris, name: "Chris", user: null },
-      { id: M.dana, name: "Dana", user: null },
+      { id: M.chris, name: "Chris", user: chris.user.id },
+      { id: M.dana, name: "Dana", user: dana.user.id },
     ],
   });
+  await post(bea.token, GROUP, "category.added", { id: CATEGORY, name: "Ski gear", emoji: "🎿" });
   await call(alex.token, "PUT", `/api/photos/${PHOTO}?ledger=${GROUP}`, receipt, "image/jpeg");
 
   const e = (token: string, id: string, data: object) => post(token, GROUP, "entry.created", { id, ...data });
@@ -169,6 +194,7 @@ export async function seed(
   const d = (token: string, id: string, data: object) => post(token, DIRECT, "entry.created", { id, ...data });
   await d(alex.token, "pixel-d-concert", entry("transfer", "Concert tickets", "2026-11-16", 4500, [["d-alex", 4500]], to("d-bea", 4500), null));
   await d(bea.token, "pixel-d-back", entry("payment", "", "2026-11-18", 4500, [["d-bea", 4500]], to("d-alex", 4500), null));
+  if (opts.deleting) await post(bea.token, DIRECT, "ledger.delete_requested", { id: "pixel-delete" });
 
   return {
     invite: async () => ((await call(alex.token, "POST", "/api/me/invite")) as { url: string }).url,
@@ -176,6 +202,8 @@ export async function seed(
     inviteCleo: async () => ((await call(alex.token, "POST", `/api/admin/users/${cleo}/invite`)) as { invite_url: string }).invite_url,
     alex: { token: alex.token, id: alex.user.id },
     bea: { token: bea.token, id: bea.user.id },
+    chris: { token: chris.token, id: chris.user.id },
+    dana: { token: dana.token, id: dana.user.id },
     cleo: { id: cleo },
     group,
   };

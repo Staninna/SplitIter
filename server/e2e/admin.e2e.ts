@@ -226,6 +226,36 @@ describe("accounts", () => {
     expect((await user(id)).alias).toBeNull();
   });
 
+  test("someone with a password keeps an email or a username", async () => {
+    // Chris joined with an email and a password, and has no username.
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await openAccount(p, w.chris.id);
+    await p.fill(field("email", "email"), "");
+    await click(p, save("email"));
+    expect((await flash(p)).err).toBe(en("admin.signin.keep"));
+    expect(await p.inputValue(field("email", "email"))).toBe("");
+    expect((await user(w.chris.id)).email).toBe("chris@example.org");
+    await p.reload();
+    expect(await p.inputValue(field("email", "email"))).toBe("chris@example.org");
+    // With a username, the email may go; then the username has to stay.
+    await p.fill(field("alias", "alias"), "chris");
+    await click(p, save("alias"));
+    await p.fill(field("email", "email"), "");
+    await click(p, save("email"));
+    expect((await flash(p)).ok).toBe(en("me.saved"));
+    expect((await user(w.chris.id)).email).toBeNull();
+    await p.fill(field("alias", "alias"), "");
+    await click(p, save("alias"));
+    expect((await flash(p)).err).toBe(en("admin.signin.keep"));
+    // The refused form keeps what was typed; the page from the server has the username.
+    expect(await p.inputValue(field("alias", "alias"))).toBe("");
+    await p.reload();
+    expect(await p.inputValue(field("alias", "alias"))).toBe("chris");
+    expect((await user(w.chris.id)).alias).toBe("chris");
+    await w.api(w.alex.token, "POST", `/api/admin/users/${w.chris.id}`, { email: "chris@example.org", alias: null });
+  });
+
   test("a name typed but not saved is gone after leaving and coming Back", async () => {
     const made = await w.api(w.alex.token, "POST", "/api/admin/users", { name: "Ines" });
     const id = made.user.id;

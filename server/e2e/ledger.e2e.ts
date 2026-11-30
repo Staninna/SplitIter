@@ -35,13 +35,14 @@ async function nowAndAfterReload(p: Page, check: () => Promise<void>) {
   await check();
 }
 
-/** Makes a group ledger through the API, for tests that need a clean one. */
-async function ledger(name: string, guests: string[] = ["Cleo", "Dan"], withBea = true) {
+/** Makes a group ledger through the API, for tests that need a clean one: Alex, Bea, Chris and Dana. */
+async function ledger(name: string, others: ("chris" | "dana")[] = ["chris", "dana"], withBea = true) {
   const id = `e2e-${crypto.randomUUID()}`;
+  const names = { chris: "Chris", dana: "Dana" };
   const members = [
     { id: `${id}-alex`, name: "Alex", user: w.alex.id },
     ...(withBea ? [{ id: `${id}-bea`, name: "Bea", user: w.bea.id }] : []),
-    ...guests.map((g, i) => ({ id: `${id}-g${i}`, name: g, user: null })),
+    ...others.map((o, i) => ({ id: `${id}-g${i}`, name: names[o], user: w[o].id })),
   ];
   await w.api(w.alex.token, "POST", `/api/ledgers/${id}/events`, {
     id: crypto.randomUUID(),
@@ -147,7 +148,7 @@ describe("home", () => {
 });
 
 describe("new ledger", () => {
-  test("a group with an account and guests", async () => {
+  test("a group with accounts, and no guests any more", async () => {
     s = await w.open(w.alex.id);
     const p = s.page;
     await p.goto("/");
@@ -158,17 +159,17 @@ describe("new ledger", () => {
     // The picker opened over the form: what was typed is still there.
     expect(await p.inputValue('input[name="name"]')).toBe("Flat");
     await p.click(`label[for="users-${w.bea.id}"]`);
-    await p.fill('textarea[name="guests"]', "Cleo\nDan");
-    // Both names stay in sight, none scrolled away in a one-line field.
-    expect(await p.locator('textarea[name="guests"]').evaluate((t) => t.scrollHeight <= t.clientHeight + 1)).toBe(true);
+    await p.click(`label[for="users-${w.chris.id}"]`);
+    // Everyone is an account: there is no field for a guest's name.
+    expect(await p.locator('textarea[name="guests"], input[name="guest"]').count()).toBe(0);
     await click(p, ".create-btn");
     const id = new URL(p.url()).pathname.split("/").pop()!;
     expect(new URL(p.url()).pathname).toBe(`/l/${id}`);
     await nowAndAfterReload(p, async () => expect(await text(p, ".top-title")).toBe("Flat"));
     const st = await state(id);
     expect(st.currency).toBe("GBP");
-    expect(st.members.map((m: any) => m.name)).toEqual(["Alex", "Bea", "Cleo", "Dan"]);
-    expect(st.members.map((m: any) => m.user)).toEqual([w.alex.id, w.bea.id, null, null]);
+    expect(st.members.map((m: any) => m.name)).toEqual(["Alex", "Bea", "Chris"]);
+    expect(st.members.map((m: any) => m.user)).toEqual([w.alex.id, w.bea.id, w.chris.id]);
     await p.goto("/");
     expect(await p.locator(`main a.list-item[href="/l/${id}"]`).count()).toBe(1);
   });
@@ -178,9 +179,10 @@ describe("new ledger", () => {
     const p = s.page;
     await p.goto("/new?kind=direct");
     await pickCurrency(p, "USD");
-    // Create waits for a person, as in the app; Enter in a field still sends the form.
+    // Create waits for a person, as in the app. Sent anyway, the server says why.
     expect(await p.locator(".create-btn").evaluate((b) => getComputedStyle(b).pointerEvents)).toBe("none");
-    await settle(p, () => p.press('input[name="guest"]', "Enter"));
+    expect(await p.locator('input[name="guest"]').count()).toBe(0);
+    await settle(p, () => p.evaluate(() => (document.getElementById("new-form") as HTMLFormElement).requestSubmit()));
     expect((await flash(p)).err).toBe(en("new.with.need"));
     expect(await p.isChecked('input[name="kind"][value="direct"]')).toBe(true);
     expect(await p.inputValue('input[name="currency"]')).toBe("USD");
@@ -584,6 +586,8 @@ describe("members", () => {
     const p = s.page;
     await p.goto(`/l/${L.id}?tab=members`);
     await openDialog(p, "#add-member a", "add");
+    // Accounts only: no field for a guest's name.
+    expect(await p.locator('.sheet input[name="guest"]').count()).toBe(0);
     await click(p, `.sheet form:has(input[name="user"][value="${w.bea.id}"]) button`);
     let st = await state(L.id);
     const bea = st.members.find((m: any) => m.user === w.bea.id);
@@ -672,6 +676,7 @@ describe("ledger settings", () => {
       en("more.archive"),
       en("more.export.csv"),
       en("more.export.json"),
+      en("more.delete"),
     ]);
     // The page under it stays the tab it was opened on; the scrim closes it.
     expect(await text(p, ".tabs .tab.active")).toBe(en("tab.balances"));
@@ -730,6 +735,53 @@ describe("ledger settings", () => {
     expect(await p.locator(".category-chips label", { hasText: "Music" }).count()).toBe(1);
   });
 
+  test("a category of the ledger's own: change it, then remove it; its entries keep it", async () => {
+    const L = await ledger("Own cats");
+    await w.api(w.alex.token, "POST", `/api/ledgers/${L.id}/events`, { id: crypto.randomUUID(), type: "category.added", data: { id: "cat-music", name: "Music", emoji: "🎸" } });
+    const old = await entry(L.id, { title: "Concert", amount: 4000, category: "cat-music", payers: [{ member: L.m[0], amount: 4000 }], split: { mode: "equal", parts: L.m.map((member) => ({ member, value: 1 })) } });
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}?dialog=categories`);
+    // Built-in ones don't open; the ledger's own one does.
+    expect(await p.locator(".sheet a.cat-chip").count()).toBe(1);
+    await openDialog(p, '.sheet a.cat-chip[data-category="cat-music"]', "category-edit");
+    expect(await p.inputValue('.dialog input[name="name"]')).toBe("Music");
+    expect(await p.inputValue('.dialog input[name="emoji"]')).toBe("🎸");
+    await p.fill('.dialog input[name="name"]', "Gigs");
+    await p.fill('.dialog input[name="emoji"]', "🎤");
+    await confirmDialog(p);
+    // Back in the sheet, with the new name and emoji.
+    await nowAndAfterReload(p, async () => {
+      expect(new URL(p.url()).searchParams.get("dialog")).toBe("categories");
+      expect(await text(p, '.sheet a.cat-chip[data-category="cat-music"]')).toBe("🎤 Gigs");
+    });
+    expect((await state(L.id)).categories.find((c: any) => c.id === "cat-music")).toMatchObject({ name: "Gigs", emoji: "🎤", removed: false });
+    // The entry shows the new name at once.
+    await p.goto(`/l/${L.id}/e/${old}`);
+    expect(await p.locator("main", { hasText: "Gigs" }).count()).toBe(1);
+
+    // Remove asks first, from the edit dialog.
+    await p.goto(`/l/${L.id}?dialog=category-edit&cat=cat-music`);
+    await openDialog(p, ".dialog a.category-remove", "category-remove");
+    expect(await text(p, ".dialog-title")).toBe(en("category.remove.title", { name: "🎤 Gigs" }));
+    await confirmDialog(p);
+    await nowAndAfterReload(p, async () => {
+      expect(new URL(p.url()).searchParams.get("dialog")).toBe("categories");
+      expect(await p.locator(".sheet .cat-chip", { hasText: "Gigs" }).count()).toBe(0);
+    });
+    const st = await state(L.id);
+    expect(st.categories.find((c: any) => c.id === "cat-music").removed).toBe(true);
+    expect(st.entries.find((e: any) => e.id === old).category).toBe("cat-music");
+    // A new entry can't pick it; the old one keeps it when edited.
+    await p.goto(`/l/${L.id}/add`);
+    expect(await p.locator(".category-chips label", { hasText: "Gigs" }).count()).toBe(0);
+    await p.goto(`/l/${L.id}/e/${old}/edit`);
+    expect(await p.locator(".category-chips label", { hasText: "Gigs" }).count()).toBe(1);
+    await p.fill('input[name="title"]', "Concert tickets");
+    await save(p);
+    expect((await state(L.id)).entries.find((e: any) => e.id === old)).toMatchObject({ title: "Concert tickets", category: "cat-music" });
+  });
+
   test("archive asks first; unarchive from the notice and from the menu", async () => {
     const L = await ledger("Archive me");
     s = await w.open(w.alex.id);
@@ -785,6 +837,105 @@ describe("ledger settings", () => {
     const p = s.page;
     await p.goto(`/l/${GROUP}?tab=more`);
     expect(await text(p, ".tabs .tab.active")).toBe(en("tab.entries"));
+  });
+});
+
+describe("deleting a ledger", () => {
+  const post = (token: string, id: string, type: string, data: object) => w.api(token, "POST", `/api/ledgers/${id}/events`, { id: crypto.randomUUID(), type, data });
+
+  test("ask from the menu, see the open balances, then one 'keep it' ends it", async () => {
+    const L = await ledger("Maybe delete");
+    await entry(L.id, { title: "Pizza", amount: 4000, payers: [{ member: L.m[0], amount: 4000 }], split: { mode: "equal", parts: L.m.map((member) => ({ member, value: 1 })) } });
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}?tab=stats`);
+    await openDialog(p, ".top-actions a.icon-btn", "menu");
+    await openDialog(p, `.dropdown a.dropdown-item[href*="dialog=delete"]`, "delete");
+    expect(await text(p, ".dialog-title")).toBe(en("delete.ask.title"));
+    // Open balances show as a warning, with every name.
+    expect(await text(p, ".delete-open-title")).toBe(en("delete.open"));
+    expect(await p.locator(".delete-open li").allInnerTexts()).toEqual([
+      en("delete.getsback", { name: "Alex", amount: eur(3000) }),
+      en("delete.owes", { name: "Bea", amount: eur(1000) }),
+      en("delete.owes", { name: "Chris", amount: eur(1000) }),
+      en("delete.owes", { name: "Dana", amount: eur(1000) }),
+    ]);
+    await confirmDialog(p);
+    // Back on the tab it was asked from, with the card on it.
+    expect(new URL(p.url()).search).toBe("?tab=stats");
+    await nowAndAfterReload(p, async () => {
+      expect(await text(p, "#delete-request .delete-card-title")).toBe(en("delete.banner.you"));
+      expect(await text(p, "#delete-request .delete-card-sub")).toBe(en("delete.banner.count", { n: 1, total: 4, names: "Bea, Chris and Dana" }));
+      expect(await p.locator('#delete-request [data-delete="cancel"]').count()).toBe(1);
+    });
+    const st = await state(L.id);
+    expect(st.delete_request).toMatchObject({ by: L.m[0], agreed: [L.m[0]], waiting: [L.m[1], L.m[2], L.m[3]] });
+    // No second request from the menu while this one is open.
+    await openDialog(p, ".top-actions a.icon-btn", "menu");
+    expect(await p.locator(`.dropdown a[href*="dialog=delete"]`).count()).toBe(0);
+
+    // Bea sees who asked, and keeps it.
+    const bea = await w.open(w.bea.id);
+    const b = bea.page;
+    await b.goto(`/l/${L.id}?tab=members`);
+    expect(await text(b, "#delete-request .delete-card-title")).toBe(en("delete.banner.other", { name: "Alex" }));
+    expect(await b.locator('#delete-request [data-delete="agree"]').count()).toBe(1);
+    await click(b, '#delete-request button[data-delete="keep"]');
+    expect(new URL(b.url()).search).toBe("?tab=members");
+    await nowAndAfterReload(b, async () => expect(await b.locator("#delete-request").count()).toBe(0));
+    expect((await state(L.id)).delete_request).toBeNull();
+    expect(bea.errors).toEqual([]);
+    await bea.context.close();
+    // Alex's open page follows.
+    await p.reload();
+    expect(await p.locator("#delete-request").count()).toBe(0);
+  });
+
+  test("the asker cancels; then everyone agrees, the last one in the browser, and it is gone", async () => {
+    const L = await ledger("Gone soon");
+    await post(w.bea.token, L.id, "ledger.delete_requested", { id: "req-1" });
+    s = await w.open(w.bea.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}`);
+    await click(p, '#delete-request button[data-delete="cancel"]');
+    await nowAndAfterReload(p, async () => expect(await p.locator("#delete-request").count()).toBe(0));
+    expect((await state(L.id)).delete_request).toBeNull();
+
+    // Asked again by Bea; Chris and Dana agree on their phones, Alex last, here.
+    await post(w.bea.token, L.id, "ledger.delete_requested", { id: "req-2" });
+    for (const who of [w.chris, w.dana]) await post(who.token, L.id, "ledger.delete_confirmed", { id: "req-2" });
+    // Bea keeps the ledger open in her browser meanwhile.
+    const bea = s;
+    await p.reload();
+    expect(await text(p, "#delete-request .delete-card-title")).toBe(en("delete.banner.you"));
+    s = await w.open(w.alex.id);
+    const a = s.page;
+    await a.goto(`/l/${L.id}`);
+    expect(await text(a, "#delete-request .delete-card-sub")).toBe(en("delete.banner.count", { n: 3, total: 4, names: "Alex" }));
+    await openDialog(a, '#delete-request a[data-delete="agree"]', "delete-agree");
+    expect(await text(a, ".dialog-title")).toBe(en("delete.agree.title"));
+    expect(await a.locator(".delete-open").count()).toBe(0);
+    await confirmDialog(a);
+    // Home, with what happened; the ledger is nowhere.
+    expect(new URL(a.url()).pathname).toBe("/");
+    expect((await flash(a)).ok).toBe(en("delete.done"));
+    await nowAndAfterReload(a, async () => expect(await a.locator(`a[href="/l/${L.id}"]`).count()).toBe(0));
+    await a.goto(`/l/${L.id}`);
+    expect(await text(a, "main")).toContain(en("error.notfound"));
+    // Only that visit failed: the agreement itself led home without a 404.
+    expect(s.errors.splice(0).filter((e) => !e.endsWith(`/l/${L.id}`))).toEqual([]);
+    // Bea's open page went home on its own.
+    await eventually(async () => expect(new URL(p.url()).pathname).toBe("/"));
+    expect(await p.locator(`a[href="/l/${L.id}"]`).count()).toBe(0);
+    expect(bea.errors).toEqual([]);
+    await bea.context.close();
+    for (const who of [w.alex, w.bea, w.chris, w.dana]) {
+      expect(((await w.api(who.token, "GET", "/api/ledgers")) as any[]).some((l) => l.id === L.id)).toBe(false);
+      await expect(w.api(who.token, "GET", `/api/ledgers/${L.id}`)).rejects.toThrow("404");
+    }
+    // The log keeps it, ending in the server's own ledger.deleted.
+    const last = w.db.query("SELECT type, user FROM events WHERE ledger = ? ORDER BY seq DESC LIMIT 1").get(L.id) as any;
+    expect(last).toEqual({ type: "ledger.deleted", user: "system" });
   });
 });
 

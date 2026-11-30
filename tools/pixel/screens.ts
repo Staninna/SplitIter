@@ -23,7 +23,7 @@
 // The website opens a dialog, sheet or menu through the URL (`dialog=`), which is also where its
 // links lead, so each state has an address of its own.
 
-import { DIRECT, GROUP, PHOTO_ENTRY } from "./seed";
+import { CATEGORY, DIRECT, GROUP, PHOTO_ENTRY } from "./seed";
 
 export interface Screen {
   name: string;
@@ -59,6 +59,13 @@ export const SCREENS: Screen[] = [
   { name: "ledger-rename", web: `${L}?dialog=rename`, app: [...menu, "text:Rename|Naam wijzigen"] },
   { name: "ledger-categories", web: `${L}?dialog=categories`, app: [...menu, "text:Categories|Categorieën"] },
   { name: "ledger-archive", web: `${L}?dialog=archive`, app: [...menu, "text:Archive|Archiveren"] },
+  { name: "ledger-delete", web: `${L}?dialog=delete`, app: [...menu, "text:Delete ledger|Potje verwijderen"] },
+  { name: "category-edit", web: `${L}?dialog=category-edit&cat=${CATEGORY}`, app: [...menu, "text:Categories|Categorieën", "text:Ski gear"] },
+  {
+    name: "category-remove",
+    web: `${L}?dialog=category-remove&cat=${CATEGORY}`,
+    app: [...menu, "text:Categories|Categorieën", "text:Ski gear", "text:Remove category|Categorie verwijderen"],
+  },
   { name: "balances", web: `${L}?tab=balances`, app: [ledger, "tab_balances"] },
   { name: "mark-paid", web: `${L}?tab=balances&dialog=paid`, app: [ledger, "tab_balances", "mark_paid"], webScroll: 300 },
   { name: "payment-qr", web: `${L}?tab=balances&dialog=qr`, app: [ledger, "tab_balances", "epc_qr"], webScroll: 300 },
@@ -97,6 +104,7 @@ export const SCREENS: Screen[] = [
   { name: "direct-recurring", web: `/l/${DIRECT}?tab=recurring`, app: [`ledger_${DIRECT}`, "tab_recurring"] },
   { name: "direct-members", web: `/l/${DIRECT}?tab=members`, app: [`ledger_${DIRECT}`, "tab_members"] },
   { name: "direct-menu", web: `/l/${DIRECT}?dialog=menu`, app: [`ledger_${DIRECT}`, "ledger_menu"] },
+  { name: "direct-delete-agree", web: `/l/${DIRECT}?dialog=delete-agree`, app: [`ledger_${DIRECT}`, "delete_agree"] },
 
   { name: "new-ledger", web: "/new", app: ["new_ledger"] },
   { name: "new-ledger-direct", web: "/new?kind=direct", app: ["new_ledger", "ledger_kind_direct"] },
@@ -109,6 +117,7 @@ export const SCREENS: Screen[] = [
   { name: "me-password", web: "/me?dialog=password", app: ["profile", "profile_password"] },
   { name: "me-colour", web: "/me?dialog=colour", app: ["profile", "accent_custom"], webScroll: 300 },
   { name: "me-signout", web: "/me?dialog=signout", app: ["profile", "text:Sign out|Afmelden"], webScroll: 900 },
+  { name: "me-device", web: "/me?dialog=device&d={alexDevice}", app: ["profile", "text:Laptop"], webScroll: 600 },
   { name: "me-revoke", web: "/me?dialog=revoke&d={alexDevice}", app: ["profile", "text:Revoke|Intrekken"], webScroll: 600 },
   { name: "me-pair", web: "/me?link={alexLink}", app: ["profile", "pair_other"], webScroll: 900 },
 

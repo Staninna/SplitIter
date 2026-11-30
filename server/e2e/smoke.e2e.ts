@@ -252,14 +252,16 @@ describe("long names", () => {
     const unbroken = "Wolfeschlegelsteinhausenbergerdorffvoralternwarengewissenhaf";
     const split = { mode: "equal", parts: ["x-alex", "x-long", "x-unbroken"].map((member) => ({ member, value: 1 })) };
     const post = (type: string, data: object) => w.api(w.alex.token, "POST", "/api/ledgers/smoke-long/events", { id: crypto.randomUUID(), type, data });
+    let longId = "";
+    const account = async (name: string) => (await w.api(w.alex.token, "POST", "/api/admin/users", { name })).user.id as string;
     await post("ledger.created", {
       kind: "group",
       name: "Our summer holiday in the Ardennes with the whole family",
       currency: "EUR",
       members: [
         { id: "x-alex", name: "Alex", user: w.alex.id },
-        { id: "x-long", name: long, user: null },
-        { id: "x-unbroken", name: unbroken, user: null },
+        { id: "x-long", name: long, user: (longId = await account(long)) },
+        { id: "x-unbroken", name: unbroken, user: await account(unbroken) },
       ],
     });
     const entry = (id: string, title: string, payer: string, amount: number) =>
@@ -267,8 +269,12 @@ describe("long names", () => {
     await entry("smoke-long-1", "Everything we bought at the supermarket on the way to the cabin", "x-long", 123456789);
     await entry("smoke-long-2", "Fuel", "x-unbroken", 99999999);
     const group = (await w.api(w.alex.token, "POST", "/api/admin/groups", { name: "Friends from the climbing club in Utrecht" })).id;
+    // The long names ask to delete it, so the request's card shows on the ledger's pages.
+    const asker = await w.device(longId);
+    await w.api(asker, "POST", "/api/me/setup", { alias: "maxi.long", password: "long-names-password" });
+    await w.api(asker, "POST", "/api/ledgers/smoke-long/events", { id: crypto.randomUUID(), type: "ledger.delete_requested", data: { id: "smoke-long-ask" } });
     const L = "/l/smoke-long";
-    const pages = ["/", "/admin", `/admin/g/${group}`, L, `${L}?tab=balances`, `${L}?tab=members`, `${L}?tab=activity`, `${L}?tab=balances&dialog=paid&i=0`, `${L}?tab=members&dialog=link&m=x-long`, `${L}/e/smoke-long-1`, `${L}/e/smoke-long-2`, `${L}/add`];
+    const pages = ["/", "/admin", `/admin/g/${group}`, L, `${L}?tab=balances`, `${L}?tab=members`, `${L}?tab=activity`, `${L}?tab=balances&dialog=paid&i=0`, `${L}?tab=members&dialog=member&m=x-long`, `${L}?dialog=delete-agree`, `${L}/e/smoke-long-1`, `${L}/e/smoke-long-2`, `${L}/add`];
     const found: string[] = [];
     for (const desktop of [false, true]) {
       const s = await w.open(w.alex.id, { desktop });

@@ -84,7 +84,10 @@ for (const who of ["a normal user", "an admin"] as const) {
       const p = s.page;
       await p.goto("/me");
       await profileIn(p, "en", "en");
+      // Following the browser is "Automatic", as in the app.
+      expect(await text(p, '.language-list button[value=""] .li-title')).toBe("Automatic");
       await pick(p, a, "nl", "nl");
+      expect(await text(p, '.language-list button[value=""] .li-title')).toBe("Automatisch");
       await pick(p, a, "en", "en");
       await pick(p, a, "", "en");
     });

@@ -100,7 +100,7 @@ try {
   const profile = join(OUT, "chrome-profile");
   rmSync(profile, { recursive: true, force: true });
   chrome = await Chrome.launch(profile, phoneFonts(join(OUT, "fonts"), SERIAL), locale === "nl" ? "nl-NL" : "en-US");
-  const fixture = await seed(base, links, locale, await receiptJpeg(chrome), { group: true });
+  const fixture = await seed(base, links, locale, await receiptJpeg(chrome), { group: true, deleting: true, phoneColours: true });
   // The device the seed paired first for each account ("Laptop", "Pixel 8a"): the one the app's
   // first Revoke button names.
   const firstDevice = async (token: string) =>

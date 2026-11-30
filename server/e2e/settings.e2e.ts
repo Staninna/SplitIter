@@ -261,23 +261,51 @@ for (const who of ["a normal user", "an admin"] as const) {
       expect(await colour()).toMatchObject({ mode: "default" });
     });
 
-    test("system colours from a phone show as such, and a preset ends them", async () => {
+    test("phone colours: none yet, then a phone's, switched away from and back to", async () => {
       const pick = (pal: Record<string, string>) => Object.fromEntries(Object.keys(roles).map((k) => [k, pal[k]]));
-      // The seeded device stands in for the phone that read its wallpaper.
-      await w.api(acc().token, "PUT", "/api/me/accent/system", { light: pick(palette("#00838f", false)), dark: pick(palette("#00838f", true)) });
-      const device = (await w.api<any[]>(acc().token, "GET", "/api/me/devices")).find((d) => d.current)!.name;
+      const teal = { light: pick(palette("#00838f", false)), dark: pick(palette("#00838f", true)) };
+      // No phone sent any yet: the swatch can't be picked, and the line under it says why.
       const p = await open();
-      expect(await checked(p)).toEqual([]);
-      expect(await p.locator(".swatch.system.chosen").count()).toBe(1);
-      expect(await text(p, "#system-colours")).toBe(en("me.colour.system.from", { device }));
+      expect(await p.locator('.swatch.system.none input[value="system"]:disabled').count()).toBe(1);
+      expect(await text(p, "#system-colours")).toBe(en("me.colour.phone.none"));
+      expect((await colour()).phone).toBeNull();
+
+      // The seeded device stands in for the phone. The account has no colour of its own yet, so
+      // the first phone colours show.
+      await w.api(acc().token, "PUT", "/api/me/accent/system", { ...teal, select: false });
+      const device = (await w.api<any[]>(acc().token, "GET", "/api/me/devices")).find((d) => d.current)!.name;
+      await p.reload();
+      expect(await checked(p)).toEqual(["system"]);
+      expect(await text(p, "#system-colours")).toBe(en("me.colour.phone.from", { device }));
       expect((await sheet(p))[0]).toStartWith("/theme/system.css?v=");
+      expect(await p.locator(".swatch.system").evaluate((e) => getComputedStyle(e).getPropertyValue("--sw").trim())).toBe(teal.light.primary);
+
+      // A preset switches away; the phone colours stay on offer.
       await settle(p, () => p.locator(swatch("7e57c2")).check({ force: true }));
       await nowAndAfterReload(async () => {
         expect(await checked(p)).toEqual(["7e57c2"]);
-        expect(await p.locator(".swatch.system.chosen").count()).toBe(0);
-        expect(await p.locator("#system-colours").count()).toBe(0);
+        expect(await sheet(p)).toEqual(["/theme/7e57c2.css"]);
+        expect(await p.locator('.swatch.system input[value="system"]:disabled').count()).toBe(0);
+        expect(await text(p, "#system-colours")).toBe(en("me.colour.phone.from", { device }));
       });
-      expect(await colour()).toMatchObject({ mode: "seed", accent: "7e57c2" });
+      expect(await colour()).toMatchObject({ mode: "seed", accent: "7e57c2", phone: { name: device, primary: teal.light.primary } });
+
+      // A new wallpaper on the phone is stored, but doesn't take over.
+      const purple = { light: pick(palette("#6a1b9a", false)), dark: pick(palette("#6a1b9a", true)) };
+      await w.api(acc().token, "PUT", "/api/me/accent/system", { ...purple, select: false });
+      await p.reload();
+      expect(await checked(p)).toEqual(["7e57c2"]);
+      expect(await colour()).toMatchObject({ mode: "seed", phone: { primary: purple.light.primary } });
+
+      // And back to the phone colours from the website.
+      await settle(p, () => p.locator(swatch("system")).check({ force: true }));
+      await nowAndAfterReload(async () => {
+        expect(await checked(p)).toEqual(["system"]);
+        expect((await sheet(p))[0]).toStartWith("/theme/system.css?v=");
+      });
+      const back = await colour();
+      expect(back).toMatchObject({ mode: "system", seed: "7e57c2", device: { name: device } });
+      expect(back.light.primary).toBe(purple.light.primary);
       await w.api(acc().token, "PUT", "/api/me/accent", { accent: null });
     });
   });
@@ -376,6 +404,26 @@ for (const who of ["a normal user", "an admin"] as const) {
       await confirmDialog(p);
       await nowAndAfterReload(async () => expect(await p.locator(revoke).count()).toBe(0));
       expect((await devices()).find((d) => d.id === paired.id)?.revoked_at ?? "gone").not.toBeNull();
+    });
+
+    test("a device's row opens a dialog that renames it", async () => {
+      const p = await open();
+      // This browser's own device.
+      const devices = async () => (await w.api(s.token, "GET", "/api/me/devices")) as any[];
+      const mine = (await devices()).find((d) => d.current)!;
+      await openDialog(p, `.devices-list a.row-link[href*="d=${mine.id}"]`, "device");
+      expect(await text(p, ".dialog-title")).toBe(en("me.device.rename"));
+      expect(await p.inputValue('.dialog input[name="name"]')).toBe(mine.name);
+      // Empty is refused in the dialog, and nothing is stored.
+      await p.fill('.dialog input[name="name"]', " ");
+      await confirmDialog(p);
+      expect(await text(p, ".dialog .supporting")).toBe(en("me.device.name.invalid"));
+      expect((await devices()).find((d) => d.id === mine.id)!.name).toBe(mine.name);
+      await p.fill('.dialog input[name="name"]', "Kitchen tablet");
+      await confirmDialog(p);
+      expect(await p.locator(".dialog-layer").count()).toBe(0);
+      await nowAndAfterReload(async () => expect(await text(p, ".devices-list")).toContain(en("me.device.thisname", { name: "Kitchen tablet" })));
+      expect((await devices()).find((d) => d.id === mine.id)!.name).toBe("Kitchen tablet");
     });
 
     test("the server address shows", async () => {

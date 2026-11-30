@@ -42,6 +42,9 @@ export interface World {
   browser: Browser;
   alex: Account;
   bea: Account;
+  /** Chris and Dana are in the seeded group too, each with one phone. */
+  chris: Account;
+  dana: Account;
   /** The server's database, read-only, for what the API doesn't show (push subscriptions). */
   db: Database;
   /** A JSON API call as `token`; throws on a non-2xx answer. */
@@ -169,6 +172,8 @@ export async function startWorld(): Promise<World> {
     browser,
     alex: seeded.alex,
     bea: seeded.bea,
+    chris: seeded.chris,
+    dana: seeded.dana,
     db,
     api,
     device,
@@ -273,9 +278,12 @@ export async function eventually<T>(fn: () => Promise<T>, ms = 60_000): Promise<
   }
 }
 
-/** The visible text of the first match, whitespace collapsed. */
+/**
+ * The visible text of the first match, whitespace collapsed. A no-break space stays one: amounts
+ * keep the one between the currency and the number, as format() writes it.
+ */
 export async function text(page: Page, selector: string): Promise<string> {
-  return ((await page.locator(selector).first().innerText()) ?? "").replace(/\s+/g, " ").trim();
+  return ((await page.locator(selector).first().innerText()) ?? "").replace(/[^\S\u00a0]+/g, " ").trim();
 }
 
 // Words that only show when a text of the other language slipped through. "Accounts", "Browser"
