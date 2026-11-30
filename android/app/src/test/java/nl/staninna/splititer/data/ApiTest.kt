@@ -219,6 +219,63 @@ class ApiTest {
     }
 
     @Test
+    fun readsWhoseLinkItIsWithoutUsingIt() = runTest {
+        server.enqueue(MockResponse.Builder().code(200).body("""{"name": "Anna", "invited_by": "Stan", "joined": false}""").build())
+        server.enqueue(MockResponse.Builder().code(200).body("""{"name": "Anna", "invited_by": null, "joined": true}""").build())
+        server.enqueue(MockResponse.Builder().code(404).body("""{"error": "invalid_invite", "message": "this pairing link was used or has expired"}""").build())
+        val anonymous = Api(server.url("/").toString(), null, OkHttpClient())
+
+        assertEquals(InviteInfo("Anna", "Stan", joined = false), anonymous.inviteInfo("tok-1"))
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/invite/tok-1", request.url.encodedPath)
+        assertNull(request.headers["Authorization"])
+
+        // A device link: nobody invited them, they joined already.
+        val device = anonymous.inviteInfo("tok-2")
+        assertTrue(device.joined)
+        assertNull(device.invitedBy)
+        server.takeRequest()
+
+        try {
+            anonymous.inviteInfo("gone")
+            fail()
+        } catch (e: HttpError) {
+            assertEquals(404, e.status)
+            assertEquals("invalid_invite", e.code)
+        }
+    }
+
+    @Test
+    fun cancelsAnInvite() = runTest {
+        server.enqueue(MockResponse.Builder().code(200).body("""{"ok": true}""").build())
+        api.cancelUserInvite("u9")
+        val request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/api/admin/users/u9/invite", request.url.encodedPath)
+        assertEquals("Bearer device-token", request.headers["Authorization"])
+    }
+
+    @Test
+    fun readsEachAccountsStatusAndPendingInvite() {
+        val json = """[
+            {"id": "u2", "name": "Anna", "has_password": false, "disabled": false, "status": "invited", "last_seen_at": null,
+             "invite": {"url": "https://s.test/invite/abc", "created_at": "2026-11-28T09:00:00.000Z", "invited_by": "Stan"}, "devices": [], "groups": []},
+            {"id": "u3", "name": "Cleo", "has_password": false, "status": "invited", "invite": {"url": "https://s.test/invite/cli", "created_at": "2026-11-20T09:00:00.000Z", "invited_by": null}},
+            {"id": "u1", "name": "Stan", "has_password": true, "status": "joined", "last_seen_at": "2026-11-29T10:00:00.000Z", "invite": null},
+            {"id": "u4", "name": "Old", "status": "disabled", "disabled": true}
+        ]"""
+        val users = ApiJson.decodeFromString(ListSerializer(AdminUser.serializer()), json)
+        assertEquals(listOf("invited", "invited", "joined", "disabled"), users.map { it.status })
+        assertEquals(PendingInvite("https://s.test/invite/abc", "2026-11-28T09:00:00.000Z", "Stan"), users[0].invite)
+        assertNull(users[1].invite?.invitedBy)
+        assertNull(users[0].lastSeenAt)
+        assertEquals("2026-11-29T10:00:00.000Z", users[2].lastSeenAt)
+        assertNull(users[2].invite)
+        assertTrue(users[3].disabled)
+    }
+
+    @Test
     fun readsTheAdminUserList() {
         val json = """[{"id": "u1", "name": "Stan", "email": "s@x.nl", "admin": true, "disabled": false,
             "devices": [{"id": "d1", "user_id": "u1", "name": "Pixel", "created_at": "2026-11-01T10:00:00Z", "accent": "1e88e5"}],

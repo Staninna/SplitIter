@@ -35,6 +35,7 @@ import nl.staninna.splititer.data.ChangesWorker
 import nl.staninna.splititer.data.EntryHistory
 import nl.staninna.splititer.data.Events
 import nl.staninna.splititer.data.HttpError
+import nl.staninna.splititer.data.InviteInfo
 import nl.staninna.splititer.data.LedgerState
 import nl.staninna.splititer.data.LedgerSummary
 import nl.staninna.splititer.data.Me
@@ -300,6 +301,9 @@ class AppContainer(val context: Context) {
     }
 
     // Pairing
+
+    /** Whose pairing link this is, from the link's own server; uses nothing. */
+    suspend fun inviteInfo(invite: Invite): InviteInfo = Api(invite.baseUrl, null, http).inviteInfo(invite.token)
 
     suspend fun pair(invite: Invite, deviceName: String) {
         start(invite.baseUrl, Api(invite.baseUrl, null, http).pair(invite.token, deviceName))

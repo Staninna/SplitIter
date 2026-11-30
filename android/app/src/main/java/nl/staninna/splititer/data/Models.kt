@@ -79,8 +79,34 @@ data class AdminUser(
     @SerialName("has_password") val hasPassword: Boolean = false,
     val admin: Boolean = false,
     val disabled: Boolean = false,
+    /** "invited" (no password yet), "joined" or "disabled"; the list comes in that order. */
+    val status: String = "joined",
+    /** The newest use of any of their devices, or null. */
+    @SerialName("last_seen_at") val lastSeenAt: String? = null,
+    /** The invite they can still use, shown again to admins; null once they joined or it ended. */
+    val invite: PendingInvite? = null,
     val devices: List<Device> = emptyList(),
     val groups: List<GroupRef> = emptyList(),
+)
+
+/** An invite that is still open: the same link as when it was made, and who made it when. */
+@Serializable
+data class PendingInvite(
+    val url: String,
+    @SerialName("created_at") val createdAt: String? = null,
+    /** The admin's name; null when it came from the command line. */
+    @SerialName("invited_by") val invitedBy: String? = null,
+)
+
+/**
+ * What a pairing link is, before it is used: whose account, the admin who invited them, and
+ * whether they joined already, which makes it a link for one more device.
+ */
+@Serializable
+data class InviteInfo(
+    val name: String = "",
+    @SerialName("invited_by") val invitedBy: String? = null,
+    val joined: Boolean = false,
 )
 
 @Serializable

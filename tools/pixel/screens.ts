@@ -12,6 +12,9 @@
 // paired for each (the one the app's first Revoke button names); {base} the server's address,
 // URL-encoded.
 //
+// `join` screens are signed out too: both sides open a pairing link, Cleo's invite or one of Bea's
+// device links, and show its join page without pairing.
+//
 // `webClick` lists CSS selectors the website clicks after loading, for states the page switches
 // in place (a split mode) and has no address for. `webScroll` scrolls the
 // website that far down before the shot, where the app had to drag the content to reach a button
@@ -29,6 +32,7 @@ export interface Screen {
   scroll?: number;
   signedOut?: boolean;
   as?: "bea" | "cleo";
+  join?: "cleo" | "bea";
   webClick?: string[];
   webScroll?: number;
 }
@@ -43,6 +47,8 @@ const ruleMore = "rule_pixel-rule-cleaning>desc:More|Meer";
 export const SCREENS: Screen[] = [
   { name: "welcome", web: "/login", app: [], signedOut: true },
   { name: "welcome-email", web: "/login?mode=email", app: ["welcome_mode_email"], signedOut: true },
+  { name: "join", web: "", app: [], signedOut: true, join: "cleo" },
+  { name: "join-device", web: "", app: [], signedOut: true, join: "bea" },
 
   { name: "home", web: "/", app: [] },
   { name: "home-scrolled", web: "/", app: [], scroll: 240 },
@@ -114,6 +120,10 @@ export const SCREENS: Screen[] = [
   { name: "admin-user-reset", web: "/admin/u/{bea}?link={base}%2Freset%2Fpixel&kind=reset&for=Bea", app: ["admin", "admin_user_Bea", "admin_reset_link"], webScroll: 300 },
   { name: "admin-user-revoke", web: "/admin/u/{bea}?dialog=revoke&d={beaDevice}", app: ["admin", "admin_user_Bea", "text:Revoke|Intrekken"], webScroll: 400 },
   { name: "admin-user-self", web: "/admin/u/{alex}", app: ["admin", "admin_user_Alex"] },
+  { name: "admin-invited", web: "/admin/u/{cleo}", app: ["admin", "admin_user_Cleo"] },
+  { name: "admin-invite", web: "/admin/u/{cleo}?dialog=invite", app: ["admin", "admin_user_Cleo", "admin_invite_show"] },
+  { name: "admin-invite-send", web: "/admin/u/{cleo}?dialog=send", app: ["admin", "admin_user_Cleo", "admin_invite_send"] },
+  { name: "admin-invite-cancel", web: "/admin/u/{cleo}?dialog=cancel", app: ["admin", "admin_user_Cleo", "admin_invite_cancel"] },
   { name: "admin-user-disable", web: "/admin/u/{bea}?dialog=disable", app: ["admin", "admin_user_Bea", "admin_toggle_disabled"] },
   { name: "admin-group", web: "/admin/g/{group}", app: ["admin", "admin_group_Friends"] },
   { name: "admin-group-delete", web: "/admin/g/{group}?dialog=delete", app: ["admin", "admin_group_Friends", "group_delete"] },

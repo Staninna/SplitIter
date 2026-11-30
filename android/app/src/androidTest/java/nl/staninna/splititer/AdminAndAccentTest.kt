@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityService
 import android.os.Build
 import android.util.Log
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -58,7 +59,18 @@ class AdminAndAccentTest {
     /** What reached the fake, as "METHOD path body". */
     private val calls = CopyOnWriteArrayList<String>()
 
-    private data class FakeUser(val id: String, var name: String, var email: String?, var admin: Boolean, var disabled: Boolean, val devices: MutableList<String>)
+    /** [joined] false is an account with no password yet; [invite] is its open invite's link, if any. */
+    private data class FakeUser(
+        val id: String,
+        var name: String,
+        var email: String?,
+        var admin: Boolean,
+        var disabled: Boolean,
+        val devices: MutableList<String>,
+        var joined: Boolean = true,
+        var invite: String? = null,
+        var invitedBy: String? = null,
+    )
     private data class FakeGroup(val id: String, var name: String, val users: MutableList<String>)
 
     private val users = mutableListOf(
@@ -86,9 +98,14 @@ class AdminAndAccentTest {
 
     private fun groupsOf(u: FakeUser) = groups.filter { u.id in it.users }
 
+    private fun status(u: FakeUser) = if (u.disabled) "disabled" else if (u.joined) "joined" else "invited"
+
     private fun adminJson(u: FakeUser) =
-        """{"id": "${u.id}", "name": "${u.name}", "email": ${str(u.email)}, "has_password": false, "admin": ${u.admin},
-            "disabled": ${u.disabled}, "devices": [${u.devices.joinToString { device(it, u.id, false) }}],
+        """{"id": "${u.id}", "name": "${u.name}", "email": ${str(u.email)}, "has_password": ${u.joined}, "admin": ${u.admin},
+            "disabled": ${u.disabled}, "status": "${status(u)}",
+            "last_seen_at": ${if (u.devices.isEmpty()) "null" else "\"2026-11-29T10:00:00Z\""},
+            "invite": ${u.invite?.takeIf { status(u) == "invited" }?.let { """{"url": "$it", "created_at": "2026-11-28T09:00:00Z", "invited_by": ${str(u.invitedBy)}}""" } ?: "null"},
+            "devices": [${u.devices.joinToString { device(it, u.id, false) }}],
             "groups": [${groupsOf(u).joinToString { """{"id": "${it.id}", "name": "${it.name}"}""" }}]}"""
 
     private fun groupJson(g: FakeGroup) =
@@ -135,7 +152,11 @@ class AdminAndAccentTest {
                 path == "/api/users" -> json("[" + pickable(me).joinToString { """{"id": "${it.id}", "name": "${it.name}"}""" } + "]")
                 path == "/api/people" || path == "/api/people/totals" || path == "/api/ledgers" -> json("[]")
                 path == "/api/changes" -> json("""{"seq": 0, "items": []}""")
-                path == "/api/admin/users" && request.method == "GET" -> json("[" + users.joinToString { adminJson(it) } + "]")
+                // Like the server: invited first, then joined, then disabled, by name inside each.
+                path == "/api/admin/users" && request.method == "GET" -> {
+                    val order = listOf("invited", "joined", "disabled")
+                    json("[" + users.sortedWith(compareBy({ order.indexOf(status(it)) }, { it.name })).joinToString { adminJson(it) } + "]")
+                }
                 path == "/api/admin/users" && request.method == "POST" -> {
                     val b = ApiJson.parseToJsonElement(body).jsonObject
                     val u = FakeUser(
@@ -145,12 +166,32 @@ class AdminAndAccentTest {
                         admin = b["admin"]?.jsonPrimitive?.booleanOrNull == true,
                         disabled = false,
                         devices = mutableListOf(),
+                        joined = false,
+                        invite = server.url("/invite/pair-u${users.size + 1}").toString(),
+                        invitedBy = me.name,
                     )
                     users += u
-                    json("""{"user": ${meJson(u)}, "invite_url": "${server.url("/invite/pair-${u.id}")}"}""", 201)
+                    json("""{"user": ${meJson(u)}, "invite_url": "${u.invite}"}""", 201)
                 }
-                path.matches(Regex("/api/admin/users/[^/]+/invite")) ->
-                    json("""{"invite_url": "${server.url("/invite/again-" + path.split("/")[4])}"}""")
+                path.matches(Regex("/api/admin/users/[^/]+/invite")) && request.method == "DELETE" -> {
+                    val u = users.first { it.id == path.split("/")[4] }
+                    if (u.invite == null || u.joined) {
+                        json("""{"error": "not_found", "message": "no pending invite"}""", 404)
+                    } else {
+                        u.invite = null
+                        json("""{"ok": true}""")
+                    }
+                }
+                // A new invite for someone who has not joined, a device link for someone who has.
+                path.matches(Regex("/api/admin/users/[^/]+/invite")) -> {
+                    val u = users.first { it.id == path.split("/")[4] }
+                    val url = server.url("/invite/again-${u.id}").toString()
+                    if (!u.joined) {
+                        u.invite = url
+                        u.invitedBy = me.name
+                    }
+                    json("""{"invite_url": "$url", "expires_at": ${if (u.joined) "\"2026-12-01T10:00:00Z\"" else "null"}}""")
+                }
                 path.matches(Regex("/api/admin/users/[^/]+/reset")) ->
                     json("""{"reset_url": "${server.url("/reset/reset-" + path.split("/")[4])}"}""")
                 path.matches(Regex("/api/admin/users/[^/]+")) && request.method == "POST" -> {
@@ -282,12 +323,16 @@ class AdminAndAccentTest {
         val created = calls.first { it.startsWith("POST /api/admin/users ") }
         assertTrue(created, created.contains("\"email\":\"dana@example.org\""))
 
-        // Her own page: a new pairing link and a password reset link.
+        // Her own page: she hasn't joined, so it opens with her invite, the same link again, and
+        // has no link for another device. A password reset link still works.
         tap("admin_user_Dana")
-        tap("admin_pair_link")
-        compose.waitUntilExactlyOneExists(hasText(server.url("/invite/again-u3").toString()), 10_000)
+        compose.waitUntilExactlyOneExists(hasTestTag("admin_invite_card"), 10_000)
+        assertTrue(compose.onAllNodes(hasTestTag("admin_pair_link")).fetchSemanticsNodes().isEmpty())
+        tap("admin_invite_show")
+        compose.waitUntilExactlyOneExists(hasText(server.url("/invite/pair-u3").toString()), 10_000)
         pause(1_500)
         tap("link_close")
+        assertTrue(calls.none { it.startsWith("POST /api/admin/users/u3/invite") })
         tap("admin_reset_link")
         compose.waitUntilExactlyOneExists(hasText(server.url("/reset/reset-u3").toString()), 10_000)
         pause(1_500)
@@ -302,9 +347,15 @@ class AdminAndAccentTest {
         compose.waitUntil(10_000) { synchronized(users) { users.first { it.id == "u3" }.disabled } }
         pause(1_500)
 
-        // Bob: revoke one of his devices.
+        // Bob joined: a link for one more device of his, and revoke one of his devices.
         back()
         tap("admin_user_Bob")
+        assertTrue(compose.onAllNodes(hasTestTag("admin_invite_card")).fetchSemanticsNodes().isEmpty())
+        tap("admin_pair_link")
+        compose.waitUntilExactlyOneExists(hasText(server.url("/invite/again-u2").toString()), 10_000)
+        compose.waitUntilExactlyOneExists(hasText("Pairing link for Bob"), 5_000)
+        assertTrue(compose.onAllNodes(hasTestTag("link_send")).fetchSemanticsNodes().isEmpty())
+        tap("link_close")
         compose.onNodeWithTag("admin_revoke_d2").performScrollTo()
         tap("admin_revoke_d2")
         tap("confirm_ok")
@@ -469,6 +520,112 @@ class AdminAndAccentTest {
         assertTrue("the activity was recreated", compose.activity === before)
         pause(1_000)
         tap("language_")
+    }
+
+    /** Anna, invited by Stan and not joined yet; returns her invite's link. */
+    private fun addAnna(): String {
+        val url = server.url("/invite/anna-invite").toString()
+        synchronized(users) {
+            users += FakeUser("u3", "Anna", null, admin = false, disabled = false, devices = mutableListOf(), joined = false, invite = url, invitedBy = "Stan")
+        }
+        return url
+    }
+
+    /** A tagged node inside a list row, which merges its children for accessibility. */
+    private fun waitForInner(tag: String) =
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+
+    private fun top(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top
+
+    @Test
+    fun theListShowsEachPersonsStatusInvitedFirst() {
+        addAnna()
+        synchronized(users) {
+            users += FakeUser("u4", "Old", null, admin = false, disabled = true, devices = mutableListOf())
+            users += FakeUser("u5", "Cleo", null, admin = false, disabled = false, devices = mutableListOf())
+        }
+        pair()
+        tap("admin", wait = 15_000)
+        for (name in listOf("Anna", "Bob", "Cleo", "Stan", "Old")) waitForInner("admin_status_$name")
+
+        fun chip(name: String, text: String, substring: Boolean = false) = assertEquals(
+            name,
+            1,
+            compose.onAllNodes(hasText(text, substring = substring) and hasAnyAncestor(hasTestTag("admin_status_$name")), useUnmergedTree = true)
+                .fetchSemanticsNodes().size,
+        )
+        chip("Anna", "Invited, not joined yet")
+        chip("Bob", "Joined · last seen ", substring = true)
+        chip("Cleo", "Joined")
+        chip("Stan", "Joined · last seen ", substring = true)
+        chip("Old", "Disabled")
+
+        // In the order the server sends: invited, joined, disabled.
+        val order = listOf("Anna", "Bob", "Cleo", "Stan", "Old").map { top("admin_user_$it") }
+        assertEquals(order.sorted(), order)
+        pause(1_500)
+    }
+
+    @Test
+    fun anInvitedPersonsPageShowsTheSameLinkAndCancelsIt() {
+        val url = addAnna()
+        pair()
+        tap("admin", wait = 15_000)
+        tap("admin_user_Anna")
+        compose.waitUntilExactlyOneExists(hasTestTag("admin_invite_card"), 10_000)
+        compose.waitUntilExactlyOneExists(hasText("by Stan", substring = true), 5_000)
+        assertTrue(compose.onAllNodes(hasTestTag("admin_pair_link")).fetchSemanticsNodes().isEmpty())
+        pause()
+
+        // Show invite: the same link and code as when it was made, without asking for a new one.
+        tap("admin_invite_show")
+        compose.waitUntilExactlyOneExists(hasText("Invite for Anna"), 10_000)
+        compose.waitUntilExactlyOneExists(hasText(url), 5_000)
+        pause(1_500)
+        tap("link_close")
+        assertTrue(calls.none { it.startsWith("POST /api/admin/users/u3/invite") })
+
+        // Cancel invite asks first, then the link ends and the page offers a new one.
+        tap("admin_invite_cancel")
+        compose.waitUntilExactlyOneExists(hasText("Cancel the invite for Anna?"), 5_000)
+        compose.waitUntilExactlyOneExists(hasText("Keep it"), 5_000)
+        tap("confirm_ok")
+        waitForCall("DELETE /api/admin/users/u3/invite")
+        compose.waitUntilAtLeastOneExists(hasText("Invite cancelled"), 10_000)
+        tap("admin_invite_make")
+        waitForCall("POST /api/admin/users/u3/invite")
+        compose.waitUntilExactlyOneExists(hasText(server.url("/invite/again-u3").toString()), 10_000)
+        compose.waitUntilExactlyOneExists(hasTestTag("link_send"), 5_000)
+        pause(1_500)
+    }
+
+    @Test
+    fun theSendDialogWritesTheMessageInThePickedLanguage() {
+        assumeTrue(java.util.Locale.getDefault().language == "en")
+        val url = addAnna()
+        pair()
+        tap("admin", wait = 15_000)
+        tap("admin_user_Anna")
+
+        tap("admin_invite_send")
+        compose.waitUntilExactlyOneExists(hasTestTag("invite_send_dialog"), 10_000)
+        compose.waitUntilExactlyOneExists(hasText("Hi Anna, Stan invited you to SplitIter to share expenses. Tap to join: $url"), 5_000)
+        pause(1_500)
+        tap("invite_send_lang_nl")
+        compose.waitUntilExactlyOneExists(hasText("Hoi Anna, Stan nodigt je uit voor SplitIter om samen kosten te delen. Tik om mee te doen: $url"), 5_000)
+        // Only the message changes language; the app stays in English.
+        compose.waitUntilExactlyOneExists(hasText("Language of the message"), 5_000)
+        pause(1_500)
+        tap("invite_send_lang_en")
+        compose.waitUntilExactlyOneExists(hasText("Hi Anna, Stan invited you to SplitIter to share expenses. Tap to join: $url"), 5_000)
+        compose.onNode(hasText("Close")).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("invite_send_dialog")).fetchSemanticsNodes().isEmpty() }
+
+        // Show invite offers Send invite too.
+        tap("admin_invite_show")
+        tap("link_send")
+        compose.waitUntilExactlyOneExists(hasTestTag("invite_send_dialog"), 10_000)
+        pause(1_500)
     }
 
     @Test

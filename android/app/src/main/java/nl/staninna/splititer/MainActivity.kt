@@ -10,6 +10,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -17,9 +20,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import nl.staninna.splititer.data.AppLocale
+import nl.staninna.splititer.domain.parseInvite
 import nl.staninna.splititer.ui.SplitIterNavHost
 import nl.staninna.splititer.ui.theme.SplitIterTheme
 import nl.staninna.splititer.ui.theme.wallpaperColours
+import nl.staninna.splititer.ui.welcome.JoinScreen
 import nl.staninna.splititer.ui.welcome.SetupScreen
 import nl.staninna.splititer.ui.welcome.WelcomeScreen
 
@@ -48,7 +53,24 @@ class MainActivity : ComponentActivity() {
                     val invite by inviteLink.collectAsStateWithLifecycle()
                     when (val p = pairing) {
                         Pairing.Loading -> Unit
-                        Pairing.None -> WelcomeScreen(container, invite, onInviteUsed = { inviteLink.value = null })
+                        Pairing.None -> {
+                            // An opened invite or device link shows who it is from first; reset
+                            // links and anything else go to the welcome screen as they are.
+                            var joining by rememberSaveable { mutableStateOf<String?>(null) }
+                            val opened = invite?.takeIf { parseInvite(it)?.reset == false }
+                            LaunchedEffect(opened) {
+                                if (opened != null) {
+                                    joining = opened
+                                    inviteLink.value = null
+                                }
+                            }
+                            val join = (opened ?: joining)?.let(::parseInvite)
+                            if (join != null) {
+                                JoinScreen(container, join, onBack = { joining = null })
+                            } else {
+                                WelcomeScreen(container, invite, onInviteUsed = { inviteLink.value = null })
+                            }
+                        }
                         is Pairing.Paired -> {
                             // An account without a password sets up first. Asking on every start
                             // catches accounts from before 0.5; a 403 from any call does too.

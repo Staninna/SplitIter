@@ -60,6 +60,9 @@ class Api(baseUrl: String, private val token: String?, private val http: OkHttpC
     private fun <T> body(serializer: KSerializer<T>, value: T): RequestBody =
         ApiJson.encodeToString(serializer, value).toRequestBody(JSON)
 
+    /** What the pairing link [token] is, without using it. 404 `invalid_invite` when it can't be used. */
+    suspend fun inviteInfo(token: String): InviteInfo = get(url("invite", token), InviteInfo.serializer())
+
     suspend fun pair(token: String, deviceName: String): PairResponse {
         val bytes = send(Request.Builder().url(url("pair")).post(body(PairRequest.serializer(), PairRequest(token, deviceName))))
         return ApiJson.decodeFromString(PairResponse.serializer(), bytes.decodeToString())
@@ -183,10 +186,18 @@ class Api(baseUrl: String, private val token: String?, private val http: OkHttpC
         send(Request.Builder().url(url("admin", "users", id)).post(body(JsonObject.serializer(), patch)))
     }
 
-    /** A new single-use pairing link for [id], valid for 7 days. */
+    /**
+     * A new pairing link for [id]: an invite that ends the old one for someone who has not joined,
+     * or a single-use device link, valid for a day, for someone who has.
+     */
     suspend fun userInvite(id: String): String {
         val bytes = send(Request.Builder().url(url("admin", "users", id, "invite")).post(ByteArray(0).toRequestBody(JSON)))
         return ApiJson.decodeFromString(AdminLink.serializer(), bytes.decodeToString()).inviteUrl.orEmpty()
+    }
+
+    /** Ends [id]'s pending invite, so its link stops working. 404 when there is none. */
+    suspend fun cancelUserInvite(id: String) {
+        send(Request.Builder().url(url("admin", "users", id, "invite")).delete())
     }
 
     /** A new single-use password reset link for [id], valid for 48 hours. */

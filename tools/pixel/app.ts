@@ -196,8 +196,14 @@ try {
     rmSync(join(job.out, `${s.name}.app.png`), { force: true });
     try {
       adb("shell", "am", "force-stop", job.pkg);
-      adb("shell", "am", "start", "-W", "-n", activity);
-      await waitFor("pair_link");
+      if (s.join) {
+        // The link opened from a chat: the join page, nothing paired yet.
+        adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", s.join === "cleo" ? job.inviteCleo : job.inviteBea, "-n", activity);
+        await waitFor("join_screen");
+      } else {
+        adb("shell", "am", "start", "-W", "-n", activity);
+        await waitFor("pair_link");
+      }
       for (const step of s.app) {
         await tap(step, ins);
         await sleep(500);
@@ -220,7 +226,8 @@ try {
     adb("shell", "am", "force-stop", job.pkg);
     adb("shell", "pm", "grant", job.pkg, "android.permission.POST_NOTIFICATIONS");
     adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", g.invite, "-n", activity);
-    await tap((await waitFor("pair_button")).id, ins);
+    // An opened link shows the join page first; its button pairs.
+    await tap((await waitFor("join_button")).id, ins);
     await waitFor(g.ready);
     await sleep(1500);
 

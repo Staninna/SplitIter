@@ -110,6 +110,7 @@ try {
     path
       .replaceAll("{bea}", fixture.bea.id)
       .replaceAll("{alex}", fixture.alex.id)
+      .replaceAll("{cleo}", fixture.cleo.id)
       .replaceAll("{group}", fixture.group ?? "")
       .replaceAll("{alexDevice}", devices.alex)
       .replaceAll("{beaDevice}", devices.bea)
@@ -162,7 +163,9 @@ try {
       await chrome.click("form[action^='/invite/'] button");
       signedInAs = who;
     }
-    await chrome.go(base + (await fill(s.web)));
+    // A join page is the link itself, opened signed out.
+    if (s.join) await chrome.go(s.join === "cleo" ? await fixture.inviteCleo() : await fixture.inviteBea());
+    else await chrome.go(base + (await fill(s.web)));
     for (const sel of s.webClick ?? []) await chrome.press(sel);
     if (s.scroll ?? s.webScroll) await chrome.scroll((s.scroll ?? s.webScroll)!);
     const shot = read(await chrome.shot());

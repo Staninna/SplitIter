@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Block
@@ -26,8 +27,10 @@ import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -101,22 +104,61 @@ import nl.staninna.splititer.ui.components.ShapedAvatar
 import nl.staninna.splititer.ui.components.TagPill
 import nl.staninna.splititer.ui.components.TextInputDialog
 import nl.staninna.splititer.ui.components.Tone
+import nl.staninna.splititer.ui.components.formatDate
 import nl.staninna.splititer.ui.components.formatDateTime
+import nl.staninna.splititer.ui.components.parseInstant
 import nl.staninna.splititer.ui.components.rememberFabExpansion
 import nl.staninna.splititer.ui.components.userMessage
+import java.time.ZoneId
 
-/** A pairing or reset link the admin just made, to hand on outside SplitIter. */
-private data class MadeLink(val url: String, val name: String, val reset: Boolean)
+/**
+ * The links an admin hands on: an invite for someone who has not joined, a link for one more
+ * device of someone who has, and a password reset link.
+ */
+private enum class LinkKind { INVITE, DEVICE, RESET }
 
+/** A link the admin made or opened again, to hand on outside SplitIter. */
+private data class MadeLink(val url: String, val name: String, val kind: LinkKind)
+
+/** The link's QR code and address; an invite also offers Send invite, through [onSend]. */
 @Composable
-private fun MadeLinkDialog(link: MadeLink, onDismiss: () -> Unit, onCopied: () -> Unit) {
+private fun MadeLinkDialog(link: MadeLink, onDismiss: () -> Unit, onCopied: () -> Unit, onSend: () -> Unit) {
+    val (title, explain) = when (link.kind) {
+        LinkKind.INVITE -> R.string.invite_for to R.string.invite_help
+        LinkKind.DEVICE -> R.string.admin_link_for to R.string.admin_link_help
+        LinkKind.RESET -> R.string.admin_reset_for to R.string.admin_reset_help
+    }
     LinkDialog(
-        title = stringResource(if (link.reset) R.string.admin_reset_for else R.string.admin_link_for, link.name),
-        explain = stringResource(if (link.reset) R.string.admin_reset_help else R.string.admin_link_help, link.name),
+        title = stringResource(title, link.name),
+        explain = stringResource(explain, link.name),
         url = link.url,
         onDismiss = onDismiss,
         onCopied = onCopied,
+        onSend = if (link.kind == LinkKind.INVITE) onSend else null,
     )
+}
+
+/** The day of a server timestamp, in the phone's zone: "28 Nov 2026". */
+private fun formatDay(iso: String): String =
+    formatDate(runCatching { parseInstant(iso).atZone(ZoneId.systemDefault()).toLocalDate().toString() }.getOrDefault(iso))
+
+/**
+ * Where an account stands, as a chip: invited, joined with the day they were last seen, or the
+ * Disabled pill.
+ */
+@Composable
+private fun StatusPill(u: AdminUser) {
+    val c = MaterialTheme.colorScheme
+    val modifier = Modifier.testTag("admin_status_${u.name}")
+    when {
+        u.disabled || u.status == "disabled" -> TagPill(stringResource(R.string.admin_disabled), modifier, Tone(c.errorContainer, c.onErrorContainer))
+        u.status == "invited" -> TagPill(stringResource(R.string.status_invited), modifier, Tone(c.tertiaryContainer, c.onTertiaryContainer))
+        else -> TagPill(
+            u.lastSeenAt?.let { stringResource(R.string.status_joined, formatDay(it)) } ?: stringResource(R.string.status_joined_never),
+            modifier,
+            Tone(c.surfaceContainerHighest, c.onSurfaceVariant),
+        )
+    }
 }
 
 /** What an HTTP failure means here, in words for the admin. */
@@ -142,6 +184,8 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
     var creating by rememberSaveable { mutableStateOf(false) }
     var creatingGroup by rememberSaveable { mutableStateOf(false) }
     var link by remember { mutableStateOf<MadeLink?>(null) }
+    var sending by remember { mutableStateOf<MadeLink?>(null) }
+    val me by container.me.collectAsStateWithLifecycle(null)
     val fab = rememberFabExpansion()
 
     fun refresh() {
@@ -255,7 +299,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
                     container.online { it.createUser(name, email, admin) }
                         .onSuccess { made ->
                             creating = false
-                            link = MadeLink(made.inviteUrl, made.user.name, reset = false)
+                            link = MadeLink(made.inviteUrl, made.user.name, LinkKind.INVITE)
                             container.refreshAdmin()
                         }
                         .onFailure { onError(it.adminMessage(context)) }
@@ -263,8 +307,20 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
             },
         )
     }
+    val copied = { scope.launch { snackbar.showSnackbar(resources.getString(R.string.link_copied)) }; Unit }
     link?.let { l ->
-        MadeLinkDialog(l, onDismiss = { link = null }, onCopied = { scope.launch { snackbar.showSnackbar(resources.getString(R.string.link_copied)) } })
+        MadeLinkDialog(
+            l,
+            onDismiss = { link = null },
+            onCopied = copied,
+            onSend = {
+                link = null
+                sending = l
+            },
+        )
+    }
+    sending?.let { s ->
+        InviteSendDialog(s.name, me?.name.orEmpty(), s.url, onDismiss = { sending = null }, onCopied = { scope.launch { snackbar.showSnackbar(resources.getString(R.string.message_copied)) } })
     }
 }
 
@@ -297,7 +353,7 @@ private fun UserRow(u: AdminUser, index: Int, count: Int, onClick: () -> Unit) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             Text(u.name, style = MaterialTheme.typography.titleMedium, color = if (u.disabled) c.onSurfaceVariant else c.onSurface)
             if (u.admin) TagPill(stringResource(R.string.admin_admin), tone = Tone(c.primaryContainer, c.onPrimaryContainer))
-            if (u.disabled) TagPill(stringResource(R.string.admin_disabled), tone = Tone(c.errorContainer, c.onErrorContainer))
+            StatusPill(u)
         }
     }
 }
@@ -368,6 +424,7 @@ private fun CreateUserDialog(onDismiss: () -> Unit, onCreate: (String, String?, 
 }
 
 private sealed interface UserDialog {
+    data object CancelInvite : UserDialog
     data object Disable : UserDialog
     data object Demote : UserDialog
     data class Revoke(val device: Device) : UserDialog
@@ -386,7 +443,9 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
     val user = users?.firstOrNull { it.id == userId }
     var busy by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf<MadeLink?>(null) }
+    var sending by remember { mutableStateOf<MadeLink?>(null) }
     var dialog by remember { mutableStateOf<UserDialog?>(null) }
+    val me by container.me.collectAsStateWithLifecycle(null)
     val self = userId == myId
 
     fun say(text: String) {
@@ -445,6 +504,70 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                     HeroChip(pluralStringResource(R.plurals.admin_devices, u.devices.size, u.devices.size), icon = Icons.Outlined.Smartphone)
                     if (u.admin) HeroChip(stringResource(R.string.admin_admin), icon = Icons.Outlined.AdminPanelSettings)
                     if (u.disabled) HeroChip(stringResource(R.string.admin_disabled), icon = Icons.Outlined.Block)
+                }
+            }
+
+            // Someone who has not joined: their invite first, to show, send or cancel, or a new one.
+            if (u.status == "invited" && !u.disabled) {
+                SectionHeader(stringResource(R.string.invite_card))
+                FormCard(Modifier.padding(horizontal = 16.dp).testTag("admin_invite_card")) {
+                    val pending = u.invite
+                    if (pending != null) {
+                        Text(stringResource(R.string.invite_pending, u.name), style = MaterialTheme.typography.bodyLarge)
+                        val made = pending.createdAt?.let(::formatDay).orEmpty()
+                        Text(
+                            pending.invitedBy?.let { stringResource(R.string.invite_made, made, it) } ?: stringResource(R.string.invite_made_nobody, made),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = c.onSurfaceVariant,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { link = MadeLink(pending.url, u.name, LinkKind.INVITE) },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.testTag("admin_invite_show"),
+                            ) {
+                                Icon(Icons.Outlined.QrCode2, null, Modifier.size(ButtonDefaults.IconSize))
+                                Text(stringResource(R.string.invite_show), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                            }
+                            FilledTonalButton(
+                                onClick = { sending = MadeLink(pending.url, u.name, LinkKind.INVITE) },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.testTag("admin_invite_send"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.Send, null, Modifier.size(ButtonDefaults.IconSize))
+                                Text(stringResource(R.string.invite_send), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                            }
+                            TextButton(
+                                onClick = { dialog = UserDialog.CancelInvite },
+                                enabled = !busy,
+                                shapes = ButtonDefaults.shapes(),
+                                colors = ButtonDefaults.textButtonColors(contentColor = c.error),
+                                modifier = Modifier.testTag("admin_invite_cancel"),
+                            ) { Text(stringResource(R.string.invite_cancel)) }
+                        }
+                    } else {
+                        Text(stringResource(R.string.invite_none, u.name), style = MaterialTheme.typography.bodyLarge)
+                        Button(
+                            onClick = {
+                                busy = true
+                                scope.launch {
+                                    container.online { it.userInvite(u.id) }
+                                        .onSuccess {
+                                            link = MadeLink(it, u.name, LinkKind.INVITE)
+                                            container.refreshAdmin()
+                                        }
+                                        .onFailure { say(it.userMessage(context)) }
+                                    busy = false
+                                }
+                            },
+                            enabled = !busy,
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.testTag("admin_invite_make"),
+                        ) {
+                            Icon(Icons.Outlined.Link, null, Modifier.size(ButtonDefaults.IconSize))
+                            Text(stringResource(R.string.invite_make), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                        }
+                    }
                 }
             }
 
@@ -592,29 +715,33 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                 } else {
                     Text(stringResource(R.string.admin_links_help), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                busy = true
-                                scope.launch {
-                                    container.online { it.userInvite(u.id) }
-                                        .onSuccess { link = MadeLink(it, u.name, reset = false) }
-                                        .onFailure { say(it.userMessage(context)) }
-                                    busy = false
-                                }
-                            },
-                            enabled = !busy,
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier.testTag("admin_pair_link"),
-                        ) {
-                            Icon(Icons.Outlined.Link, null, Modifier.size(ButtonDefaults.IconSize))
-                            Text(stringResource(R.string.admin_invite), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                        // Someone who has not joined gets their invite above; a link for one more
+                        // device is for those who have.
+                        if (u.status != "invited") {
+                            Button(
+                                onClick = {
+                                    busy = true
+                                    scope.launch {
+                                        container.online { it.userInvite(u.id) }
+                                            .onSuccess { link = MadeLink(it, u.name, LinkKind.DEVICE) }
+                                            .onFailure { say(it.userMessage(context)) }
+                                        busy = false
+                                    }
+                                },
+                                enabled = !busy,
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.testTag("admin_pair_link"),
+                            ) {
+                                Icon(Icons.Outlined.Link, null, Modifier.size(ButtonDefaults.IconSize))
+                                Text(stringResource(R.string.admin_invite), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                            }
                         }
                         FilledTonalButton(
                             onClick = {
                                 busy = true
                                 scope.launch {
                                     container.online { it.userReset(u.id) }
-                                        .onSuccess { link = MadeLink(it, u.name, reset = true) }
+                                        .onSuccess { link = MadeLink(it, u.name, LinkKind.RESET) }
                                         .onFailure { say(it.userMessage(context)) }
                                     busy = false
                                 }
@@ -659,6 +786,16 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
     val u = user
     when (val d = dialog) {
         null -> Unit
+        UserDialog.CancelInvite -> ConfirmDialog(
+            title = stringResource(R.string.invite_cancel_title, u?.name.orEmpty()),
+            text = stringResource(R.string.invite_cancel_text),
+            confirm = stringResource(R.string.invite_cancel),
+            dismiss = stringResource(R.string.invite_cancel_keep),
+            onDismiss = { dialog = null },
+            onConfirm = { act({ it.cancelUserInvite(userId) }, done = { say(resources.getString(R.string.invite_cancelled)) }) },
+            icon = Icons.Outlined.LinkOff,
+            destructive = true,
+        )
         UserDialog.Disable -> ConfirmDialog(
             title = stringResource(R.string.admin_disable_title, u?.name.orEmpty()),
             text = stringResource(R.string.admin_disable_text),
@@ -687,6 +824,17 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
         )
     }
     link?.let { l ->
-        MadeLinkDialog(l, onDismiss = { link = null }, onCopied = { say(resources.getString(R.string.link_copied)) })
+        MadeLinkDialog(
+            l,
+            onDismiss = { link = null },
+            onCopied = { say(resources.getString(R.string.link_copied)) },
+            onSend = {
+                link = null
+                sending = l
+            },
+        )
+    }
+    sending?.let { s ->
+        InviteSendDialog(s.name, me?.name.orEmpty(), s.url, onDismiss = { sending = null }, onCopied = { say(resources.getString(R.string.message_copied)) })
     }
 }

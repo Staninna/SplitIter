@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -40,10 +42,13 @@ fun QrCard(text: String, size: androidx.compose.ui.unit.Dp = 220.dp) {
     }
 }
 
-/** A pairing or reset link to hand on: its QR code, the link, and copy and share buttons. */
+/**
+ * A pairing or reset link to hand on: its QR code, the link, and copy and share buttons. With
+ * [onSend], an invite: a Send invite button leads on to a ready-made message.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LinkDialog(title: String, explain: String, url: String, onDismiss: () -> Unit, onCopied: () -> Unit) {
+fun LinkDialog(title: String, explain: String, url: String, onDismiss: () -> Unit, onCopied: () -> Unit, onSend: (() -> Unit)? = null) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -82,6 +87,12 @@ fun LinkDialog(title: String, explain: String, url: String, onDismiss: () -> Uni
                     FilledTonalButton(onClick = { shareText(context, url) }, shapes = ButtonDefaults.shapes(), modifier = Modifier.testTag("link_share")) {
                         Icon(Icons.Outlined.Share, null, Modifier.size(ButtonDefaults.IconSize))
                         Text(stringResource(R.string.share), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                    }
+                }
+                if (onSend != null) {
+                    Button(onClick = onSend, shapes = ButtonDefaults.shapes(), modifier = Modifier.testTag("link_send")) {
+                        Icon(Icons.AutoMirrored.Outlined.Send, null, Modifier.size(ButtonDefaults.IconSize))
+                        Text(stringResource(R.string.invite_send), Modifier.padding(start = ButtonDefaults.IconSpacing))
                     }
                 }
             }

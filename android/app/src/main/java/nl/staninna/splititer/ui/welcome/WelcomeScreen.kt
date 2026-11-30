@@ -70,7 +70,7 @@ import nl.staninna.splititer.ui.components.FormCard
 import nl.staninna.splititer.ui.components.Notice
 import nl.staninna.splititer.ui.components.userMessage
 
-private fun deviceName(): String =
+internal fun deviceName(): String =
     listOf(Build.MANUFACTURER.replaceFirstChar { it.uppercase() }, Build.MODEL).distinct().joinToString(" ").take(60)
 
 /** Not paired yet: open or paste a pairing link, or sign in with an email or username and the password. */

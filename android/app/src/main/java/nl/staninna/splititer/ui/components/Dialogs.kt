@@ -126,7 +126,7 @@ fun TextInputDialog(
     )
 }
 
-/** "Are you sure?" with the action named on the button. */
+/** "Are you sure?" with the action named on the button, and [dismiss] on the other one. */
 @Composable
 fun ConfirmDialog(
     title: String,
@@ -136,6 +136,7 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     icon: ImageVector? = null,
     destructive: Boolean = false,
+    dismiss: String = stringResource(R.string.cancel),
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -153,7 +154,7 @@ fun ConfirmDialog(
                 modifier = Modifier.testTag("confirm_ok"),
             )
         },
-        dismissButton = { DialogDismissButton(stringResource(R.string.cancel), onDismiss) },
+        dismissButton = { DialogDismissButton(dismiss, onDismiss, Modifier.testTag("confirm_dismiss")) },
     )
 }
 
