@@ -664,6 +664,8 @@ describe("tabs", () => {
     for (const tab of ["balances", "stats", "recurring", "members", "activity", "entries"]) {
       await click(p, `.tabs a[href="/l/${GROUP}?tab=${tab}"]`);
       expect(await text(p, ".tabs .tab.active")).toBe(en("tab." + tab));
+      // Members says each balance once, in words; the pills are on Balances.
+      if (tab === "members") expect(await p.locator(".members-row .pill").count()).toBe(0);
     }
     const st = await state(GROUP);
     await click(p, `.tabs a[href="/l/${GROUP}?tab=activity"]`);

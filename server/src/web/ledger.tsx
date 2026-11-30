@@ -1609,9 +1609,10 @@ function MembersTab(x: TabCtx) {
                 </span>
               }
               sub={b > 0 ? t("member.getsback", { amount: format(b, state.currency, locale) }) : b < 0 ? t("member.owes", { amount: format(-b, state.currency, locale) }) : t("member.settled")}
+              // The line under the name says what they owe or get back, once; the coloured pills
+              // are on Balances.
               end={
                 <span class="row-end">
-                  {b !== 0 && <MoneyPill text={signedMoney(b, state.currency, locale)} amount={b} small />}
                   {menu && (
                     <a class="icon-btn member-menu" id={`member-menu-${m.id}`} href={openHref(here, "member", { m: m.id })} aria-label={t("ledger.more")} title={t("ledger.more")}>
                       <Icon d={icons.moreVert} />
