@@ -163,7 +163,7 @@ fetches the ECB daily reference rates and caches them, and the forms pre-fill
 
 ### Settling
 
-Groups never close. "Settle up" suggests the fewest payments with a greedy match: the largest
+Groups never close. "Who pays whom" suggests the fewest payments with a greedy match: the largest
 debtor pays the largest creditor until everyone is at zero. A suggestion shows the receiver's IBAN
 with a copy button and an EPC (SEPA) QR code, when the receiver has an IBAN and the currency is
 EUR. Its button depends on who reads it: the payer has "I paid", the receiver "Ask to pay back" and
@@ -251,7 +251,7 @@ A rule holds an entry template and a schedule: every `interval` weeks, months or
   `occurrence` set; skipping appends `rule.skipped`.
 
 Rules can be updated and stopped (both are events). The app and the website make them on a form of
-their own (recurring tab, "New recurring entry"), which starts on `confirm`; the entry form has no
+their own (recurring tab, "New repeating expense"), which starts on `confirm`; the entry form has no
 repeat.
 
 ### Stats
@@ -446,7 +446,7 @@ A ledger has the app's tabs: entries, balances (with settle up), stats (quick ra
 range, applied as soon as a date is picked), recurring, members and activity. The top bar's menu
 has the app's items: rename (groups only), categories, archive or unarchive, the two exports, and
 delete (while no request to delete is open). An open request shows as a card on every tab: who
-asked, how many agreed and who is still to answer, with Delete and Keep it, or Cancel request for
+asked, how many agreed and who is still to answer, with Delete and Keep it, or Don't delete for
 the asker. In the categories sheet the ledger's own categories open a dialog to change their name
 and emoji or remove them.
 "Add it" on a due card adds the entry right away, as in the app. Rows and cards name every person,
@@ -557,6 +557,30 @@ started both end it, and either one sets `tour_seen` on the server, so a person 
 whichever device or browser comes first. Accounts from before 0.5 see it once too. The profile has
 "How SplitIter works" to take it again, which ends back on the profile and changes nothing on the
 server. Apps and servers from before 0.5 leave the flag out, and the app then shows no tour.
+
+## Help for beginners
+
+SplitIter is for friends who are not into bookkeeping, so every screen speaks for itself, the same
+in the app and on the website:
+
+- **Plain words.** People read "group" for a ledger, "expense" for an entry, "loan" for a transfer,
+  "repayment" for a payment, "repeating expense" (Dutch "vaste last") for a recurring rule, "Who
+  pays whom" and "even" ("quitte") for settling, "sign-in link" ("inloglink") for a pairing link,
+  "sign out" for revoking a device and "block" for disabling an account. The admin's groups of
+  accounts are **circles** ("kringen"), so they don't clash with the groups people share costs in.
+  Dutch says inloggen and uitloggen. The API and the code keep their own names.
+- **Empty states.** Every empty list says what it is for and offers the one next step: home without
+  groups ("Start a group", in place of the floating button and the hero of zeros), a group without
+  expenses ("Add expense", in place of the floating button), balances when everyone is even, stats
+  for an empty period ("Show all time", or "Add expense" when all time is empty), repeating
+  expenses ("New repeating expense") and activity. The admin's empty circles point at the buttons
+  next to them.
+- **Hints.** An (i) next to a few tricky parts explains it in one sentence in a dialog: the split
+  modes (`split`), adding itself or asking first (`rule`), the balances (`balances`), deleting a
+  group together (`delete`, on the request card) and a repayment that waits (`waiting`, on its
+  card). The website opens one at `dialog=hint&h=<key>` on the page it belongs to.
+- **Titles by kind.** The entry form's title follows the kind: "New expense", "New income", "New
+  loan", "New repayment", and "Edit …" for each.
 
 ## Languages
 

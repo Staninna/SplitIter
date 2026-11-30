@@ -979,7 +979,7 @@ describe("categories and deleting a ledger", () => {
     expect((await ev(L, bob, "ledger.delete_requested", { id: "req" })).status).toBe(201);
     let state = (await call("GET", `/api/ledgers/${L}`, anna)).json;
     expect(state.delete_request).toMatchObject({ id: "req", by: "b", agreed: ["b"], waiting: ["a", "c"] });
-    expect(state.activity[0].text).toBe("Bob asked to delete this ledger");
+    expect(state.activity[0].text).toBe("Bob wants to delete this group");
     expect((await ev(L, anna, "ledger.delete_requested", { id: "req2" })).status).toBe(409);
     expect((await ev(L, anna, "ledger.deleted", {})).status).toBe(422);
 
@@ -1018,7 +1018,7 @@ describe("categories and deleting a ledger", () => {
     expect(store.restoreLedger(L)).toBe(false);
     state = (await call("GET", `/api/ledgers/${L}`, bob)).json;
     expect(state.delete_request).toBeNull();
-    expect(state.activity[0].text).toBe("An admin brought this ledger back");
+    expect(state.activity[0].text).toBe("An admin brought this group back");
     expect(eur((await call("GET", "/api/people/totals", bob)).json)).toBe(eur(before));
   });
 

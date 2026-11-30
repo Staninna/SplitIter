@@ -153,6 +153,7 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
         data-unsupported={t("me.push.unsupported")}
         data-blocked={t("me.push.blocked")}
         data-enabled={t("me.notifications.on")}
+        data-failed={t("error.title")}
       >
         <Row
           class="push-row"
@@ -198,6 +199,11 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
       </div>
       <form method="post" action="/me/invite" id="pair-form"></form>
       <ActionRow icon={icons.qrCode2} title={t("me.pair.button")} form="pair-form" id="pair" />
+
+      <SectionHeader>{t("me.help")}</SectionHeader>
+      <div class="list">
+        <Row lead={<IconBadge icon={icons.helpOutline} />} title={t("tour.replay")} sub={t("tour.replay.help")} href="/tour?from=me" id="row-tour" />
+      </div>
 
       <SectionHeader>{t("me.server")}</SectionHeader>
       <div class="list">

@@ -59,7 +59,7 @@ import {
 import type { ShapeName } from "./shapes";
 import { back, base, errMsg, Flash, qrSvg, refused, tr, type WebCtx } from "./routes";
 import { MonthChart, StatBar } from "./stats";
-import { closeHref, CurrencyDialog, CurrencyPill, Dialog, DialogActions, openHref } from "./dialogs";
+import { closeHref, CurrencyDialog, CurrencyPill, Dialog, DialogActions, HintButton, HintDialog, isHint, openHref } from "./dialogs";
 import { DeleteEntryDialog, LedgerDialog, pathOf, type Typed } from "./ledgerDialogs";
 import { ActionRow, IconBadge, Row, TagPill } from "./parts";
 
@@ -116,9 +116,9 @@ async function settleQr(store: Store, state: LedgerState, user: string, i: numbe
   return { iban, svg: await qrSvg(epc(memberName(store, state, y.to), iban, y.amount, `SplitIter: ${ledgerName(store, state, user)}`)) };
 }
 
-function Tabs({ id, tab, t }: { id: string; tab: Tab; t: T }) {
+function Tabs({ id, tab, t, name }: { id: string; tab: Tab; t: T; name: string }) {
   return (
-    <nav class="tabs" aria-label="Ledger">
+    <nav class="tabs" aria-label={name}>
       {TABS.map((x) => (
         <a href={`/l/${id}?tab=${x}`} class={x === tab ? "tab active" : "tab"} aria-current={x === tab ? "page" : undefined}>
           {t("tab." + x)}
@@ -217,7 +217,8 @@ export function ledgerRoutes() {
         back="/"
         ledger={state.id}
         actions={actions}
-        fab={ro || tab !== "entries" ? null : { href: `/l/${state.id}/add`, label: t("ledger.addexpense") }}
+        // With no expenses yet, the empty list's own button is the one way to add the first.
+        fab={ro || tab !== "entries" || state.entries.size === 0 ? null : { href: `/l/${state.id}/add`, label: t("ledger.addexpense") }}
       >
         {!typed && <Flash c={c} />}
         <HeroCard tone={mine === 0 ? "primary" : moneyTone(mine)} class="ledger-hero">
@@ -241,12 +242,12 @@ export function ledgerRoutes() {
             </a>
           )}
         </HeroCard>
-        <Tabs id={state.id} tab={tab} t={t} />
+        <Tabs id={state.id} tab={tab} t={t} name={name} />
         <div id="tab-body">
           {state.deleteRequest && <DeleteRequestCard c={c} state={state} here={here} />}
           {ro && (
             <Notice kind="info">
-              <span class="grow">{t("archived")}</span>
+              <span class="grow">{t("archived.notice")}</span>
               <form method="post" action={`/l/${state.id}/unarchive`}>
                 <button class="btn text small" type="submit">
                   {t("more.unarchive")}
@@ -869,6 +870,7 @@ function DeleteRequestCard({ c, state, here }: { c: WebCtx; state: LedgerState; 
             })}
           </span>
         </span>
+        <HintButton t={t} here={here} hint="delete" class="on-card" />
       </div>
       <div class="delete-card-actions">
         {mine
@@ -942,11 +944,18 @@ function PayCard({ x, card }: { x: TabCtx; card: PayCardItem }) {
   const store = c.get("store");
   const here = c.req.url;
   const name = (mid: string | undefined) => (mid ? memberName(store, state, mid) : "?");
-  const head = (avatar: string, title: string, sub: string, amount: string) => (
+  const head = (avatar: string, title: string, sub: string, amount: string, hint?: "waiting") => (
     <div class="pay-head">
       <Avatar name={avatar} size={40} />
       <span class="pay-head-text">
-        <span class="pay-title">{title}</span>
+        {hint ? (
+          <span class="pay-title-row">
+            <span class="pay-title">{title}</span>
+            <HintButton t={t} here={here} hint={hint} class="compact" />
+          </span>
+        ) : (
+          <span class="pay-title">{title}</span>
+        )}
         <span class="pay-sub">{sub}</span>
       </span>
       <span class="pay-amount">{amount}</span>
@@ -1026,7 +1035,7 @@ function PayCard({ x, card }: { x: TabCtx; card: PayCardItem }) {
                   {t("pay.ipaid")}
                 </a>
                 {iban && (
-                  <button class="btn tonal" type="button" data-copy={iban} data-copied={t("copied")}>
+                  <button class="btn tonal" type="button" data-copy={iban} data-copied={t("iban.copied")}>
                     <Icon d={icons.contentCopy} size={18} />
                     {t("settle.copyiban")}
                   </button>
@@ -1050,6 +1059,7 @@ function PayCard({ x, card }: { x: TabCtx; card: PayCardItem }) {
         mine ? t("pay.check", { name: name(payer) }) : t("pay.waiting", { name: name(receiver) }),
         mine ? t("pay.check.sub") : t("pay.waiting.sub", { name: name(receiver) }),
         format(v.amount, v.currency, locale),
+        "waiting",
       )}
       {mine && !ro && (
         <div class="settle-actions">
@@ -1124,7 +1134,14 @@ function EntriesTab(x: TabCtx) {
       {due.map((d) => (
         <DueCard x={x} d={d} />
       ))}
-      {entries.length === 0 && <Empty icon={icons.receiptLong} title={t("entries.empty.title")} text={t("entries.empty")} />}
+      {entries.length === 0 && (
+        <Empty
+          icon={icons.receiptLong}
+          title={t("entries.empty.title")}
+          text={t("entries.empty")}
+          action={ro ? undefined : { href: `/l/${state.id}/add`, label: t("ledger.addexpense"), id: "empty-add" }}
+        />
+      )}
       {days.map((day) => (
         <section class="day">
           <h3 class="date-head">{dateLabel(day.date, locale, t)}</h3>
@@ -1189,7 +1206,7 @@ async function BalancesTab(x: TabCtx) {
           ))}
         </>
       )}
-      <SectionHeader>{t("balances.title")}</SectionHeader>
+      <SectionHeader end={<HintButton t={t} here={c.req.url} hint="balances" />}>{t("balances.title")}</SectionHeader>
       <div class="list">
         {shown.map((m) => {
           const b = bal.get(m.id) ?? 0;
@@ -1209,11 +1226,19 @@ async function BalancesTab(x: TabCtx) {
           );
         })}
       </div>
-      <SectionHeader>{t("settle.title")}</SectionHeader>
+      {/* Everyone even: no "Who pays whom", the empty state says so and offers the next expense. */}
       {transfers.length === 0 ? (
-        <Empty icon={icons.handshake} text={t("settle.square")} />
+        <Empty
+          icon={icons.handshake}
+          title={t("balances.even.title")}
+          text={t("balances.even")}
+          action={ro ? undefined : { href: `/l/${state.id}/add`, label: t("ledger.addexpense"), id: "empty-add" }}
+        />
       ) : (
-        <p class="settle-explain">{t("settle.help")}</p>
+        <>
+          <SectionHeader>{t("settle.title")}</SectionHeader>
+          <p class="settle-explain">{t("settle.help")}</p>
+        </>
       )}
       {transfers.map((y, i) => {
         const text = t("settle.pays", { from: memberName(store, state, y.from), to: memberName(store, state, y.to) });
@@ -1250,7 +1275,7 @@ async function BalancesTab(x: TabCtx) {
                 </a>
               )}
               {iban && (
-                <button class="btn tonal" type="button" data-copy={iban} data-copied={t("copied")}>
+                <button class="btn tonal" type="button" data-copy={iban} data-copied={t("iban.copied")}>
                   <Icon d={icons.contentCopy} size={18} />
                   {t("settle.copyiban")}
                 </button>
@@ -1344,7 +1369,19 @@ function StatsTab(x: TabCtx) {
         </span>
       </HeroCard>
       {s.total === 0 ? (
-        <Empty icon={icons.barChart} text={t("stats.empty")} />
+        // Another period may have some; with all time empty, the next step is a first expense.
+        <Empty
+          icon={icons.barChart}
+          title={t("stats.empty.title")}
+          text={t("stats.empty")}
+          action={
+            custom || fromNow
+              ? { href: `/l/${state.id}?tab=stats`, label: t("stats.showall"), id: "stats-show-all" }
+              : x.ro
+                ? undefined
+                : { href: `/l/${state.id}/add`, label: t("ledger.addexpense"), id: "empty-add" }
+          }
+        />
       ) : (
         <>
           <SectionHeader>{t("stats.percategory")}</SectionHeader>
@@ -1470,6 +1507,16 @@ function RecurringTab(x: TabCtx) {
   const day = today();
   const here = c.req.url;
   const rules = [...state.rules.values()].sort((a, b) => Number(a.stopped) - Number(b.stopped));
+  // Nothing repeats yet: one empty state that says what this tab is for, its button the way in.
+  if (rules.length === 0 && due.length === 0)
+    return (
+      <Empty
+        icon={icons.repeat}
+        title={t("rules.none.title")}
+        text={t("rules.none")}
+        action={ro ? undefined : { href: `/l/${state.id}/rules/new`, label: t("rules.new"), id: "empty-new-rule" }}
+      />
+    );
   return (
     <>
       {!ro && <ActionRow icon={icons.eventRepeat} title={t("rules.new")} href={`/l/${state.id}/rules/new`} id="new-rule" />}
@@ -1488,7 +1535,6 @@ function RecurringTab(x: TabCtx) {
         </>
       )}
       <SectionHeader>{t("rules.title")}</SectionHeader>
-      {rules.length === 0 && <Empty icon={icons.repeat} text={t("rules.none")} />}
       <div class="list rules-list">
         {rules.map((r) => {
           const next = nextOccurrence(r, day);
@@ -1592,7 +1638,7 @@ function ActivityTab(x: TabCtx) {
   const { c, state, t, locale } = x;
   const store = c.get("store");
   const evs = store.recentEvents(state.id, 200);
-  if (evs.length === 0) return <Empty icon={icons.history} text={t("activity.none")} />;
+  if (evs.length === 0) return <Empty icon={icons.history} title={t("activity.none.title")} text={t("activity.none")} />;
   const days: { date: string; items: typeof evs }[] = [];
   for (const ev of evs) {
     const d = dateOf(ev.at);
@@ -1683,7 +1729,9 @@ function EntryForm({
   // A removed category stays only on the entry that has it already.
   const cats = categoryList(state, locale).filter((x) => !x.removed || x.id === (entry.category ?? null));
   const photo = tv("photo", entry.photo ?? "");
-  const title = schedule ? t(schedule.id ? "rule.edit" : "rule.new") : entryId ? t("form.edit") : t("form.new");
+  // The title follows the kind, as the app's does ("New loan"); app.js swaps it when the kind changes.
+  const kindTitles = Object.fromEntries((["expense", "income", "transfer", "payment"] as const).map((k) => [k, t(`${entryId ? "form.edit" : "form.new"}.${k}`)]));
+  const title = schedule ? t(schedule.id ? "rule.edit" : "rule.new") : kindTitles[kind];
   const closeTo = schedule ? `${L}?tab=recurring` : entryId ? `${L}/e/${entryId}` : L;
   const fromM = isTransfer ? payers[0]?.member : me.id;
   // A new transfer starts from the equal split prefill, so only an exact split names the receiver.
@@ -1692,6 +1740,7 @@ function EntryForm({
   const KINDS = schedule ? (["expense", "income", "transfer"] as const) : (["expense", "income", "transfer", "payment"] as const);
   const name = (id: string) => memberName(store, state, id);
   const dialog = query("dialog");
+  const hint = query("h");
   return (
     <Page {...base(c)} title={title} nav={null} close back={closeTo} ledger={state.id}>
       <Flash c={c} err={err} />
@@ -1704,6 +1753,8 @@ function EntryForm({
         data-ledger-currency={state.currency}
         data-left={t("form.split.left", { amount: "{amount}" })}
         data-over={t("form.split.over", { amount: "{amount}" })}
+        data-titles={schedule ? undefined : JSON.stringify(kindTitles)}
+        data-photo-failed={t("form.photo.failed")}
         data-locale={locale}
       >
         <input type="hidden" name="event_id" value={newId()} />
@@ -1797,7 +1848,10 @@ function EntryForm({
         </fieldset>
 
         <fieldset class="card form-card only-shared split">
-          <legend class="card-title">{t("form.split")}</legend>
+          <legend class="card-title with-hint">
+            {t("form.split")}
+            <HintButton t={t} here={page} hint="split" class="compact" />
+          </legend>
           <div class="segmented">
             {(["equal", "shares", "exact"] as const).map((x) => (
               <label class="seg">
@@ -1852,7 +1906,10 @@ function EntryForm({
           </label>
           {schedule ? (
             <>
-              <span class="field-label">{t("rule.mode")}</span>
+              <span class="field-label with-hint">
+                {t("rule.mode")}
+                <HintButton t={t} here={page} hint="rule" class="compact" />
+              </span>
               <div class="segmented">
                 {(["confirm", "auto"] as const).map((x) => (
                   <label class="seg">
@@ -1911,6 +1968,7 @@ function EntryForm({
       </form>
       {dialog === "currency" && <CurrencyDialog t={t} locale={locale} here={page} />}
       {dialog === "category" && !state.archived && <CategoryDialog t={t} ledger={state.id} here={page} />}
+      {dialog === "hint" && isHint(hint) && <HintDialog t={t} close={closeHref(page, ["h"])} hint={hint} />}
     </Page>
   );
 }
@@ -1942,7 +2000,7 @@ function parseEntryForm(f: FormData, state: LedgerState, t: T) {
   const kind = s("kind") as Entry["kind"];
   if (!["expense", "income", "transfer", "payment"].includes(kind)) throw new Error(t("form.kind"));
   const currency = s("currency") || state.currency;
-  if (!isCurrency(currency)) throw new Error(t("form.currency"));
+  if (!isCurrency(currency)) throw new Error(t("new.currency.invalid"));
   const amount = parseAmount(s("amount"), currency);
   if (!amount || amount <= 0) throw new Error(t("form.err.amount"));
   let rate: string | null = null;
@@ -1952,14 +2010,15 @@ function parseEntryForm(f: FormData, state: LedgerState, t: T) {
     rate = r;
   }
   const date = s("date");
-  if (!isDate(date)) throw new Error(t("form.date"));
+  if (!isDate(date)) throw new Error(t("form.err.date"));
   const members = state.members.map((m) => m.id);
   let payers: Entry["payers"];
   let split: Entry["split"];
   if (kind === "transfer" || kind === "payment") {
     const from = s("from");
     const to = s("to");
-    if (!members.includes(from) || !members.includes(to) || from === to) throw new Error(t("form.err.fromto"));
+    if (!members.includes(from) || !members.includes(to)) throw new Error(t("form.err.fromto"));
+    if (from === to) throw new Error(t("form.err.samefromto"));
     payers = [{ member: from, amount }];
     split = { mode: "exact", parts: [{ member: to, value: amount }] };
   } else {
@@ -1977,7 +2036,7 @@ function parseEntryForm(f: FormData, state: LedgerState, t: T) {
       if (payers.reduce((x, p) => x + p.amount, 0) !== amount) throw new Error(t("form.err.payers"));
     } else {
       const p = chosen[0];
-      if (!p) throw new Error(t("form.paidby"));
+      if (!p) throw new Error(t("form.err.payer"));
       payers = [{ member: p, amount }];
     }
     const mode = (["equal", "shares", "exact"].includes(s("split_mode")) ? s("split_mode") : "equal") as Entry["split"]["mode"];

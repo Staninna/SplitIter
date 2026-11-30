@@ -176,7 +176,7 @@ export function adminRoutes() {
         <p class="section-help">{t("admin.groups.help")}</p>
         <ActionRow icon={icons.groupAdd} title={t("admin.group.new")} href={openHref(here, "group")} id="group-new" />
         {groups.length === 0 ? (
-          <Empty icon={icons.groups} text={t("admin.groups.none")} />
+          <Empty icon={icons.groups} title={t("admin.groups.none.title")} text={t("admin.groups.none")} />
         ) : (
           <div class="list groups-list">
             {groups.map((g) => (
@@ -520,7 +520,7 @@ export function adminRoutes() {
             icon={icons.smartphone}
             destructive
             title={t("me.revoke.title", { name: revoking.name })}
-            text={t("me.revoke.text")}
+            text={t("admin.revoke.text")}
             confirm={t("me.device.revokeshort")}
             action={`/admin/devices/${revoking.id}/revoke`}
             fields={{ user: u.id }}
@@ -694,7 +694,7 @@ export function adminRoutes() {
 
         <SectionHeader>{t("admin.group.people")}</SectionHeader>
         {g.users.length === 0 ? (
-          <Empty icon={icons.groups} text={t("admin.group.empty")} />
+          <Empty icon={icons.groups} title={t("admin.group.empty.title")} text={t("admin.group.empty")} />
         ) : (
           <div class="list group-people">
             {g.users.map((m) => (

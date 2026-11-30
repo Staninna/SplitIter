@@ -45,6 +45,8 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  /* A jump to a section (/me#colour) stops below the sticky top bar, not under it. */
+  scroll-padding-top: var(--top-h);
   background: var(--md-surface);
   scrollbar-width: thin;
   scrollbar-color: var(--md-outline-variant) transparent;
@@ -562,6 +564,16 @@ small.help {
   line-height: 24px;
   letter-spacing: 0.5px;
   color: var(--md-on-surface-variant);
+}
+
+/* The one next step under the sentence: a filled button, at least 48 px high. */
+.empty-action {
+  --h: 48px;
+}
+
+/* Home without a group: the empty state alone, 32 px under the bar. */
+.home-empty {
+  padding-top: 32px;
 }
 
 /* ---- segmented lists: rows 2 px apart, 16 px corners at the ends, 4 px inside --------------------- */
@@ -2533,6 +2545,17 @@ a.chip.filter.new {
 /* ConnectedChoice keeps a 48 px touch target around its 40 px buttons. */
 fieldset.form-card > .segmented {
   margin: 4px 0 0;
+}
+
+/* The four kinds, as the app's ConnectedChoice: 8 px inside each button, and a label that shrinks
+   with the row, down to 10 px, so "Repayment" or "Terugbetaling" fits on a phone. */
+.segmented.kinds {
+  container-type: inline-size;
+}
+
+.kinds .seg {
+  padding: 0 8px;
+  font-size: clamp(10px, 3cqi, 14px);
 }
 
 /* The forms' cards are the app's FormCard: 8 px between their parts, the column's width. */
@@ -5138,4 +5161,169 @@ a.cat-chip.editable:focus-visible {
   line-height: 20px;
   letter-spacing: 0.25px;
   font-weight: 600;
+}
+
+/* ---- hints: the (i) next to a tricky part (the app's InfoHint) -------------------------------------- */
+
+/* A 40 px button with a 20 px Info icon, in the text colour around it. */
+.hint-btn {
+  width: 40px;
+  height: 40px;
+}
+
+/* Compact: 24 px in a line of text; the 40 px button overhangs it by 8 px all round. */
+.hint-btn.compact {
+  margin: -8px;
+}
+
+/* After the Split card's title, with no gap (the title has 8 px between its parts). */
+.card-title.with-hint .hint-btn {
+  margin-left: -16px;
+}
+
+/* After "When it is due", 4 px from the words. */
+.field-label.with-hint {
+  display: flex;
+  align-items: center;
+}
+
+.field-label.with-hint .hint-btn {
+  margin-left: -4px;
+}
+
+/* A repayment that waits: the (i) 4 px after the card's title. */
+.pay-title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pay-title-row .pay-title {
+  min-width: 0;
+}
+
+/* On the delete request card: 8 px after the text, at the top, in the card's colour. */
+.delete-card-head .hint-btn {
+  margin: -8px -8px -8px -12px;
+  color: inherit;
+}
+
+/* ---- the first-run tour (the app's TourScreen) ----------------------------------------------------- */
+
+/* The whole screen: Skip's row on top, the page in the middle, the dots and the button below. */
+.tour {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+
+.tour-top {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  height: 56px;
+  padding: 0 8px;
+}
+
+.tour-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 32px;
+  text-align: center;
+}
+
+/* The empty states' composition of shapes, larger: 240 by 200 px around a 152 px shape. */
+.tour-art {
+  position: relative;
+  flex: none;
+  width: 240px;
+  height: 200px;
+}
+
+.tour-art > * {
+  position: absolute;
+}
+
+.tour-clover {
+  left: 14px;
+  top: 18px;
+  width: 60px;
+  height: 60px;
+  transform: rotate(-14deg);
+  background: var(--md-tertiary-container);
+}
+
+.tour-sun {
+  right: 10px;
+  bottom: 8px;
+  width: 72px;
+  height: 72px;
+  transform: rotate(20deg);
+  background: var(--md-secondary-container);
+}
+
+.tour-dot {
+  right: 22px;
+  top: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--md-primary) 50%, transparent);
+}
+
+.tour-badge {
+  left: 44px;
+  top: 24px;
+  width: 152px;
+  height: 152px;
+  display: grid;
+  place-items: center;
+}
+
+.tour-title {
+  margin-top: 32px;
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 500;
+  color: var(--md-on-surface);
+}
+
+.tour-text {
+  margin-top: 12px;
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0.5px;
+  color: var(--md-on-surface-variant);
+}
+
+/* One dot per screen, the current one a 24 px pill in the primary colour. */
+.tour-dots {
+  display: flex;
+  gap: 8px;
+  align-self: center;
+  padding-bottom: 24px;
+}
+
+.tour-dot-i {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--md-outline-variant);
+  transition: width var(--fast) var(--spring), background var(--fast) var(--ease);
+}
+
+.tour-dot-i.on {
+  width: 24px;
+  background: var(--md-primary);
+}
+
+/* The 56 px button, 24 px from the sides and the bottom. */
+.tour .tour-btn {
+  display: flex;
+  width: calc(100% - 48px);
+  margin: 0 24px 24px;
 }

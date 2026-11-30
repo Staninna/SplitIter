@@ -86,7 +86,7 @@ document.documentElement.classList.add("js");
       document.execCommand("copy");
       i.remove();
     }
-    snack(b.dataset.copied || "Copied");
+    snack(b.dataset.copied);
   });
 
   // ---- share buttons: the system share sheet where there is one, else hidden ------------------------
@@ -107,7 +107,7 @@ document.documentElement.classList.add("js");
       return;
     }
     await navigator.clipboard.writeText(b.dataset.send).catch(() => {});
-    snack(b.dataset.copied || "Copied");
+    snack(b.dataset.copied);
   });
 
   // ---- entry form ----------------------------------------------------------------------------------
@@ -226,11 +226,11 @@ document.documentElement.classList.add("js");
           const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.8));
           const id = crypto.randomUUID();
           const res = await fetch(`/api/photos/${id}?ledger=${ledger}`, { method: "PUT", body: blob, headers: { "content-type": "image/jpeg" } });
-          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || res.status);
+          if (!res.ok) throw new Error(String(res.status));
           photoField.value = id;
           showPhoto(URL.createObjectURL(blob));
-        } catch (err) {
-          snack(String(err.message || err));
+        } catch {
+          snack(form.dataset.photoFailed);
         } finally {
           save.disabled = false;
           photoInput.value = "";
@@ -355,6 +355,16 @@ document.documentElement.classList.add("js");
     }
   });
 
+  // The entry form's title follows its kind, as the app's does: "New expense", "New loan".
+  document.addEventListener("change", (e) => {
+    if (!e.target.matches('#entry-form input[name="kind"]')) return;
+    const title = JSON.parse(e.target.form.dataset.titles || "{}")[e.target.value];
+    const h = $(".top-title");
+    if (!title || !h) return;
+    document.title = document.title.replace(h.textContent, title);
+    h.textContent = title;
+  });
+
   // The app's DateField writes the picked date as it writes dates elsewhere: "Nov 28, 2026".
   document.addEventListener("change", (e) => {
     const input = e.target.closest("label.date-field > input");
@@ -427,8 +437,8 @@ document.documentElement.classList.add("js");
             }
           }
         }
-      } catch (err) {
-        snack(String(err.message || err));
+      } catch {
+        snack(card.dataset.failed);
       }
       btn.disabled = false;
       render();

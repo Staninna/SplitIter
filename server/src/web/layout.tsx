@@ -269,8 +269,11 @@ export function Notice({ kind, children }: { kind: "error" | "info" | "ok"; chil
   );
 }
 
-/** An empty list as a small composition of Material shapes around an icon, and a sentence. */
-export function Empty({ icon, title, text, children }: { icon: string; title?: string; text: string; children?: Child }) {
+/**
+ * An empty list as a small composition of Material shapes around an icon, a title, a sentence and
+ * the one next step as a filled button (the app's IllustratedEmpty).
+ */
+export function Empty({ icon, title, text, action, children }: { icon: string; title?: string; text: string; action?: { href: string; label: string; id?: string }; children?: Child }) {
   return (
     <div class="empty-state">
       <span class="empty-art" aria-hidden="true">
@@ -283,6 +286,11 @@ export function Empty({ icon, title, text, children }: { icon: string; title?: s
       </span>
       {title && <h2 class="empty-title">{title}</h2>}
       <p class="empty-text">{text}</p>
+      {action && (
+        <a class="btn filled empty-action" href={action.href} id={action.id}>
+          {action.label}
+        </a>
+      )}
       {children}
     </div>
   );

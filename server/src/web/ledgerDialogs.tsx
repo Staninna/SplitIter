@@ -10,7 +10,7 @@ import type { Locale, T } from "../i18n";
 import { digits, format, parseAmount, plain } from "../money";
 import { categoryList, memberName, requestedSum } from "../present";
 import type { Store } from "../store";
-import { closeHref, ConfirmDialog, Dialog, DialogActions, type MenuItem, Menu, openHref, Sheet, TextInputDialog } from "./dialogs";
+import { closeHref, ConfirmDialog, Dialog, DialogActions, HintDialog, isHint, type MenuItem, Menu, openHref, Sheet, TextInputDialog } from "./dialogs";
 import { Avatar, Badge, Icon, icons } from "./layout";
 import { NobodyToPick } from "./routes";
 
@@ -47,7 +47,7 @@ export async function LedgerDialog(x: DialogCtx) {
   const { t, locale, store, state, here, query } = x;
   const dialog = query("dialog");
   if (!dialog) return null;
-  const close = closeHref(here, ["i", "m", "rule", "cat", "r", "e"]);
+  const close = closeHref(here, ["i", "m", "rule", "cat", "r", "e", "h"]);
   const ro = state.archived;
   const id = state.id;
   const member = state.members.find((m) => m.id === query("m"));
@@ -164,6 +164,11 @@ export async function LedgerDialog(x: DialogCtx) {
   };
 
   switch (dialog) {
+    // The (i) next to the balances, the delete request and a repayment that waits.
+    case "hint": {
+      const h = query("h");
+      return isHint(h) ? <HintDialog t={t} close={close} hint={h} /> : null;
+    }
     case "menu": {
       const items: MenuItem[] = [];
       if (state.kind === "group" && !ro) items.push({ label: t("more.rename"), icon: icons.edit, href: openHref(close, "rename") });
@@ -534,7 +539,7 @@ export async function LedgerDialog(x: DialogCtx) {
           icon={self ? icons.logout : icons.personRemove}
           destructive
           title={t(self ? "member.leave.title" : "member.remove.title", { name: mname(member.id) })}
-          text={t("member.leave.text")}
+          text={t(self ? "member.leave.text" : "member.remove.text")}
           confirm={t(self ? "more.leave" : "member.remove")}
           action={`/l/${id}/members/${member.id}`}
           fields={{ action: "leave", ...back }}

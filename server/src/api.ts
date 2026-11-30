@@ -111,7 +111,7 @@ export function api() {
     const token = typeof body.token === "string" ? body.token.trim() : "";
     const name = typeof body.device_name === "string" && body.device_name.trim() ? body.device_name.trim() : deviceName(c.req.header("user-agent"));
     const r = token ? c.get("store").redeemInvite(token, name) : null;
-    if (!r) return c.json({ error: "invalid_invite", message: "this pairing link was used or has expired" }, 400);
+    if (!r) return c.json({ error: "invalid_invite", message: "this sign-in link was used already or has expired" }, 400);
     return c.json({ token: r.token, user: meJson(r.user) });
   });
 
@@ -126,7 +126,7 @@ export function api() {
     const password = typeof body.password === "string" ? body.password : "";
     const name = typeof body.device_name === "string" && body.device_name.trim() ? body.device_name.trim() : deviceName(c.req.header("user-agent"));
     const r = login && password ? await c.get("store").login(login, password, name) : null;
-    if (!r) return c.json({ error: "invalid_login", message: "wrong email, alias or password" }, 401);
+    if (!r) return c.json({ error: "invalid_login", message: "wrong email, username or password" }, 401);
     return c.json({ token: r.token, user: meJson(r.user) });
   });
 
@@ -137,7 +137,7 @@ export function api() {
     const name = typeof b.device_name === "string" && b.device_name.trim() ? b.device_name.trim() : deviceName(c.req.header("user-agent"));
     try {
       const r = token ? await c.get("store").redeemReset(token, String(b.password ?? ""), name) : null;
-      if (!r) return c.json({ error: "invalid_reset", message: "this reset link was used or has expired" }, 400);
+      if (!r) return c.json({ error: "invalid_reset", message: "this password link was used already or has expired" }, 400);
       return c.json({ token: r.token, user: meJson(r.user) });
     } catch (e) {
       return errorJson(c, e);
@@ -149,7 +149,7 @@ export function api() {
   app.get("/invite/:token", (c) => {
     if (rateLimited("invite:" + clientIp(c), 60)) return c.json({ error: "rate_limited", message: "too many tries, wait a bit" }, 429);
     const info = c.get("store").inviteInfo(c.req.param("token"));
-    if (!info) return c.json({ error: "invalid_invite", message: "this pairing link was used or has expired" }, 404);
+    if (!info) return c.json({ error: "invalid_invite", message: "this sign-in link was used already or has expired" }, 404);
     return c.json({ name: info.user.name, invited_by: info.by, joined: info.user.has_password });
   });
 
@@ -228,7 +228,7 @@ export function api() {
     if (b.alias !== undefined) {
       const alias = b.alias === null ? null : String(b.alias);
       // Keep one way to sign in with the password.
-      if (!alias?.trim() && !u.email && u.alias) return c.json({ error: "name_required", message: "keep an email or an alias to sign in with" }, 422);
+      if (!alias?.trim() && !u.email && u.alias) return c.json({ error: "name_required", message: "keep an email or a username to sign in with" }, 422);
       try {
         store.setAlias(u.id, alias);
       } catch (e) {
@@ -460,7 +460,7 @@ export function api() {
     const date = c.req.query("date") ?? today();
     if (!isCurrency(from) || !isCurrency(to) || !isDate(date)) return c.json({ error: "invalid", message: "from, to and date please" }, 400);
     const r = rateFor(c.get("store"), from, to, date);
-    if (!r) return c.json({ error: "not_found", message: "no ECB rate for that pair" }, 404);
+    if (!r) return c.json({ error: "not_found", message: "no ECB exchange rate for that pair" }, 404);
     return c.json({ ...r, source: "ECB" });
   });
 

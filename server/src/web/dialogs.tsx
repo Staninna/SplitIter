@@ -171,7 +171,7 @@ export function LinkDialog({ t, close, title, explain, url, qr, send }: { t: T; 
           {url}
         </textarea>
         <div class="link-buttons">
-          <button class="btn tonal" type="button" data-copy={url} data-copied={t("copied")}>
+          <button class="btn tonal" type="button" data-copy={url} data-copied={t("link.copied")}>
             <Icon d={icons.contentCopy} size={18} />
             {t("copy")}
           </button>
@@ -351,5 +351,33 @@ export function CurrencyPill({ t, here, value }: { t: T; here: string; value: st
       <span class="currency-code">{value}</span>
       <Icon d={icons.arrowDropDown} />
     </a>
+  );
+}
+
+/** The tricky parts that have an (i), each with a title and one sentence (`hint.<key>`). */
+export const HINTS = ["split", "rule", "balances", "delete", "waiting"] as const;
+export type HintKey = (typeof HINTS)[number];
+export const isHint = (k: string | undefined): k is HintKey => (HINTS as readonly string[]).includes(k ?? "");
+
+/** The app's InfoHint button: the Info icon, opening the hint's dialog on this page. */
+export function HintButton({ t, here, hint, class: cls }: { t: T; here: string; hint: HintKey; class?: string }) {
+  return (
+    <a class={cls ? `icon-btn hint-btn ${cls}` : "icon-btn hint-btn"} href={openHref(here, "hint", { h: hint })} aria-label={t("hint.more")} title={t("hint.more")} data-hint={hint}>
+      <Icon d={icons.info} size={20} />
+    </a>
+  );
+}
+
+/** The InfoHint's dialog: the Info icon, the title, the sentence and OK. */
+export function HintDialog({ t, close, hint }: { t: T; close: string; hint: HintKey }) {
+  return (
+    <Dialog t={t} close={close} icon={icons.info} title={t(`hint.${hint}.title`)} class="hint-dialog">
+      <p class="dialog-text">{t(`hint.${hint}`)}</p>
+      <div class="dialog-actions">
+        <a class="btn filled hint-ok" href={close}>
+          {t("ok")}
+        </a>
+      </div>
+    </Dialog>
   );
 }

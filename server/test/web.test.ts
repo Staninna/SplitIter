@@ -80,6 +80,27 @@ describe("website", () => {
     expect((await req("POST", "/setup", { alias: "Stan", password: "first-password" })).location).toBe("/?welcome=1");
     expect(store.user(stan.id)).toMatchObject({ alias: "stan", has_password: true });
     expect((await req("GET", "/setup")).location).toBe("/");
+  });
+
+  test("the first home page is the tour, until Skip or Get started; the profile's replay changes nothing", async () => {
+    // Home, and only home, sends a new account to the tour.
+    expect((await req("GET", "/")).location).toBe("/tour");
+    expect((await req("GET", "/me")).status).toBe(200);
+    const first = await req("GET", "/tour");
+    expect(first.text).toContain("Start a group");
+    expect(first.text).toContain('id="tour-skip"');
+    expect(first.text).toContain('href="/tour?step=2"');
+    const last = (await req("GET", "/tour?step=4")).text;
+    expect(last).toContain("Get started");
+    expect(last).not.toContain('id="tour-skip"');
+    // The profile's replay goes back to the profile and leaves the flag as it is.
+    expect((await req("GET", "/me")).text).toContain('href="/tour?from=me"');
+    expect((await req("GET", "/tour?from=me&step=3")).text).toContain('href="/tour?step=4&amp;from=me"');
+    expect((await req("POST", "/tour", { from: "me" })).location).toBe("/me");
+    expect(store.user(stan.id)!.tour_seen).toBe(false);
+    // Skip sees it for good, on every device, and leads home.
+    expect((await req("POST", "/tour")).location).toBe("/");
+    expect(store.user(stan.id)!.tour_seen).toBe(true);
     expect((await req("GET", "/")).status).toBe(200);
   });
 
@@ -175,7 +196,7 @@ describe("website", () => {
     const bad = await req("POST", `/l/${ledgerId}/save`, { kind: "expense", title: "X", amount: "abc", currency: "EUR", date: "2026-11-20", payer: s });
     expect(bad.status).toBe(200);
     expect(bad.headers.get("hx-push-url")).toBe("false");
-    expect(bad.text).toContain("Type an amount above zero.");
+    expect(bad.text).toContain("Type an amount above zero, like 12.50");
     expect(bad.text).toContain('value="abc"');
 
     // Settle up records a payment and zeroes the balance.
@@ -186,6 +207,18 @@ describe("website", () => {
 
     expect((await req("POST", `/l/${ledgerId}/e/${e.id}/void`)).status).toBe(303);
     expect(e.voided).toBe(true);
+  });
+
+  test("an (i) opens its hint at dialog=hint on its own page, and OK closes it", async () => {
+    const balances = (await req("GET", `/l/${ledgerId}?tab=balances`)).text;
+    expect(balances).toContain(`href="/l/${ledgerId}?tab=balances&amp;dialog=hint&amp;h=balances"`);
+    const open = (await req("GET", `/l/${ledgerId}?tab=balances&dialog=hint&h=balances`)).text;
+    expect(open).toContain("What the balances mean");
+    expect(open).toContain("A balance is what someone paid minus their part of the costs");
+    expect(open).toMatch(new RegExp(`class="btn filled hint-ok" href="/l/${ledgerId}\\?tab=balances"`));
+    // The entry form has its own, over the form; a key that isn't a hint opens nothing.
+    expect((await req("GET", `/l/${ledgerId}/add?dialog=hint&h=split`)).text).toContain("How to split");
+    expect((await req("GET", `/l/${ledgerId}?dialog=hint&h=nope`)).text).not.toContain("hint-dialog");
   });
 
   test("a repeating entry counts as its rule's first occurrence", async () => {
@@ -253,18 +286,18 @@ describe("website", () => {
     const [, a, c] = state.members.map((m) => m.user!);
     const ask = (await req("GET", `/l/${ledgerId}?dialog=delete`)).text;
     // Open balances show as a warning.
-    expect(ask).toContain("Not everyone is settled up:");
+    expect(ask).toContain("Not everyone is even yet:");
     expect((await req("POST", `/l/${ledgerId}/delete`, { action: "ask", back: `/l/${ledgerId}` })).location).toBe(`/l/${ledgerId}`);
     const r = state.deleteRequest!;
     let page = (await req("GET", `/l/${ledgerId}?tab=stats`)).text;
-    expect(page).toContain("You asked to delete this ledger");
-    expect(page).toContain("1 of 3 agreed. Waiting for Anna and Cleo.");
+    expect(page).toContain("You asked to delete this group");
+    expect(page).toContain("1 of 3 said yes. Waiting for Anna and Cleo.");
     expect(page).toContain('data-delete="cancel"');
     // The menu offers no second request.
     expect((await req("GET", `/l/${ledgerId}?dialog=menu`)).text).not.toContain("dialog=delete");
     store.append(ledgerId, { id: crypto.randomUUID(), type: "ledger.delete_confirmed", data: { id: r.id } }, a);
     page = (await req("GET", `/l/${ledgerId}`)).text;
-    expect(page).toContain("2 of 3 agreed. Waiting for Cleo.");
+    expect(page).toContain("2 of 3 said yes. Waiting for Cleo.");
     store.append(ledgerId, { id: crypto.randomUUID(), type: "ledger.delete_confirmed", data: { id: r.id } }, c);
     expect(state.deleted).toBe(true);
     expect((await req("GET", `/l/${ledgerId}`)).status).toBe(404);
@@ -282,11 +315,11 @@ describe("website", () => {
     store.append(id, { id: crypto.randomUUID(), type: "member.added", data: { id: "anna", name: "Anna", user: anna.id } }, s.members[0].user!);
     store.append(id, { id: crypto.randomUUID(), type: "ledger.delete_requested", data: { id: "req" } }, anna.id);
     const page = (await req("GET", `/l/${id}`)).text;
-    expect(page).toContain("Anna asked to delete this ledger");
+    expect(page).toContain("Anna wants to delete this group");
     expect(page).toContain(`href="/l/${id}?dialog=delete-agree"`);
-    expect((await req("GET", `/l/${id}?dialog=delete-agree`)).text).toContain("Delete this ledger for everyone?");
+    expect((await req("GET", `/l/${id}?dialog=delete-agree`)).text).toContain("Delete this group for everyone?");
     const agreed = await req("POST", `/l/${id}/delete`, { action: "agree", request: "req", back: `/l/${id}` });
-    expect(agreed.location).toBe(`/?ok=${encodeURIComponent("Deleted. Everyone agreed.").replace(/%20/g, "+")}`);
+    expect(agreed.location).toBe(`/?ok=${encodeURIComponent("Deleted. Everyone said yes.").replace(/%20/g, "+")}`);
     expect(s.deleted).toBe(true);
   });
 
@@ -422,7 +455,7 @@ describe("one colour for the account", () => {
       return { accent: c.mode === "seed" ? c.accent : null };
     };
     const page = await req("GET", "/me");
-    expect(page.text).toContain("your account, on the website and all your devices");
+    expect(page.text).toContain("Your colour, on the website and on all your phones.");
     expect(page.text).toContain('name="accent"');
     // Any colour is the app's dialog, with its own address.
     expect((await req("GET", "/me?dialog=colour")).text).toContain('name="custom"');
@@ -473,7 +506,7 @@ describe("one colour for the account", () => {
 
     const page = await req("GET", "/me");
     expect(page.text).toContain('id="system-colours"');
-    expect(page.text).toContain("Phone colours from the wallpaper of Pixel 9.");
+    expect(page.text).toContain("The colours of the wallpaper on Pixel 9.");
     // The phone colours' swatch is the current one, on their own primary.
     expect(page.text).toMatch(/<label class="swatch system sh-cookie9sided" title="Phone colours" style="--sw:#3a5f8c;[^"]*"><input type="radio" name="accent" value="system" checked=""/);
 
@@ -507,7 +540,7 @@ describe("one colour for the account", () => {
     expect((await req("GET", "/")).text).toContain('href="/theme/00838f.css"');
     expect((await sheet()).status).toBe(404);
     const away = (await req("GET", "/me")).text;
-    expect(away).toContain("Phone colours from the wallpaper of Pixel 9.");
+    expect(away).toContain("The colours of the wallpaper on Pixel 9.");
     expect(away).toMatch(/<input type="radio" name="accent" value="system" aria-label/);
     await req("POST", "/me/accent", { accent: "system", custom: "#1e7a5f", custom_was: "#1e7a5f" });
     expect(store.colour(uid).mode).toBe("system");
@@ -598,6 +631,8 @@ describe("groups on the website", () => {
     const saved = cookie;
     cookie = "";
     if (!store.user(userId)!.has_password) await store.setPassword(userId, "test-password");
+    // They have been around: the first-run tour is behind them.
+    store.setTourSeen(userId, true);
     await req("POST", `/invite/${store.createInvite(userId, "pair")}`);
     try {
       await fn();
@@ -611,8 +646,8 @@ describe("groups on the website", () => {
     const olga = store.createUser("Olga", false);
     const piet = store.createUser("Piet", false);
     const page = await req("GET", "/admin");
-    expect(page.text).toContain("No groups yet");
-    expect((await req("GET", `/admin/u/${olga.id}`)).text).toContain("In no group");
+    expect(page.text).toContain("Put friends in a circle");
+    expect((await req("GET", `/admin/u/${olga.id}`)).text).toContain("In no circle");
 
     // A refused name comes back in its dialog.
     const empty = await req("POST", "/admin/groups", { name: " " });
@@ -643,7 +678,7 @@ describe("groups on the website", () => {
     await as(quinn.id, async () => {
       for (const p of ["/new", "/new?kind=direct"]) {
         const r = await req("GET", p);
-        expect(r.text).toContain("No one to add yet. Ask an admin to put you in a group.");
+        expect(r.text).toContain("No one to add yet. Ask an admin to put you in a circle with your friends.");
         expect(r.text).not.toContain("Rosa");
       }
     });
@@ -709,7 +744,7 @@ describe("groups on the website", () => {
     const id = [...store.ledgers.keys()][0];
     const state = store.ledgers.get(id)!;
     const [s, a] = state.members.map((m) => m.id);
-    expect((await req("GET", `/l/${id}/rules/new`)).text).toContain("New recurring entry");
+    expect((await req("GET", `/l/${id}/rules/new`)).text).toContain("New repeating expense");
     const base = {
       kind: "expense",
       amount: "12,50",
@@ -735,7 +770,7 @@ describe("groups on the website", () => {
     expect(store.ledgers.get(id)!.entries.size).toBe(before);
 
     const edit = (await req("GET", `/l/${id}/rules/${rule.id}/edit`)).text;
-    expect(edit).toContain("Edit recurring entry");
+    expect(edit).toContain("Edit repeating expense");
     expect(edit).toContain(`name="rule_id" value="${rule.id}"`);
     await req("POST", `/l/${id}/rules/save`, { ...base, rule_id: rule.id, title: "Gym card", repeat: "week", repeat_interval: "2" });
     expect(store.ledgers.get(id)!.rules.get(rule.id)).toMatchObject({ every: "week", interval: 2, template: { title: "Gym card" } });
@@ -757,6 +792,7 @@ describe("invites on the website", () => {
   const admin = store.createUser("Mira", true);
   const signedIn = (async () => {
     await store.setPassword(admin.id, "miras-password");
+    store.setTourSeen(admin.id, true);
     const saved = cookie;
     cookie = "";
     await req("POST", `/invite/${store.createInvite(admin.id, "pair")}`);
@@ -794,7 +830,7 @@ describe("invites on the website", () => {
       expect(page.text).toContain("Mira invited you");
       expect(page.text).toContain("Hi Roos! SplitIter keeps track");
       expect(page.text).toContain('href="/android"');
-      expect(page.text).toContain("Use in browser");
+      expect(page.text).toContain("Use it in this browser");
       expect(store.devices(roos.id)).toHaveLength(0);
       // The browser pairs and goes on to setup; the invite keeps working for the app.
       expect((await req("POST", `/invite/${token}`)).location).toBe("/setup");

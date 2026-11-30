@@ -19,6 +19,7 @@ import { FormCard, IconBadge } from "./parts";
 import { adminRoutes } from "./admin";
 import { ledgerRoutes } from "./ledger";
 import { profilePage } from "./profile";
+import { tourPage } from "./tour";
 
 export type WebCtx = Context<Env>;
 
@@ -104,6 +105,7 @@ export function errMsg(e: unknown, t: T): string {
   if (e.code === "invalid_link") return t("pay.link.invalid");
   if (e.code === "too_much") return t("pay.toomuch");
   if (e.code === "nothing_owed") return t("pay.nothing");
+  if (e.code === "archived") return t("archived.notice");
   const english = t("error.title") === translator("en")("error.title");
   return english ? e.message : `${t("error.title")}: ${e.message}`;
 }
@@ -358,7 +360,7 @@ export function web() {
   });
 
   app.post("/invite/:token", (c) => {
-    if (rateLimited("pair:" + clientIp(c), 20)) return c.text("too many tries, wait a bit", 429);
+    if (rateLimited("pair:" + clientIp(c), 20)) return c.text(tr(c)("login.slow"), 429);
     const r = c.get("store").redeemInvite(c.req.param("token"), deviceName(c.req.header("user-agent")));
     if (!r) return c.redirect(`/invite/${c.req.param("token")}`, 303);
     signIn(c, r.token);
@@ -403,7 +405,7 @@ export function web() {
 
   app.post("/reset/:token", async (c) => {
     const token = c.req.param("token");
-    if (rateLimited("reset:" + clientIp(c), 20)) return c.text("too many tries, wait a bit", 429);
+    if (rateLimited("reset:" + clientIp(c), 20)) return c.text(tr(c)("login.slow"), 429);
     const f = await c.req.formData();
     try {
       const r = await c.get("store").redeemReset(token, String(f.get("password") ?? ""), deviceName(c.req.header("user-agent")));
@@ -455,12 +457,26 @@ export function web() {
     return c.redirect("/?welcome=1", 303);
   });
 
+  // ---- the first-run tour -------------------------------------------------------------------------
+  app.get("/tour", (c) => tourPage(c));
+
+  // Skip and Get started: the first time it is seen for good, on every device; a replay from the
+  // profile changes nothing and goes back there.
+  app.post("/tour", async (c) => {
+    const f = await c.req.formData().catch(() => null);
+    if (f?.get("from") === "me") return c.redirect("/me", 303);
+    c.get("store").setTourSeen(c.get("user").id, true);
+    return c.redirect("/", 303);
+  });
+
   // ---- home -----------------------------------------------------------------------------------------
   app.get("/", (c) => {
     const t = tr(c);
     const locale = c.get("locale");
     const store = c.get("store");
     const u = c.get("user");
+    // Once setup is done, the first home page is the tour, as in the app.
+    if (!u.tour_seen) return c.redirect("/tour", 303);
     const all = store.ledgersOf(u.id).map((l) => ledgerSummary(store, l, u.id));
     all.sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
     const active = all.filter((l) => !l.archived);
@@ -494,6 +510,17 @@ export function web() {
         </a>
       </>
     );
+    // No group at all: the empty state's button is the way in, without the hero of zeros or the FAB.
+    if (all.length === 0)
+      return c.html(
+        <Page {...base(c)} title={t("app")} subtitle={u.name} nav="home" actions={actions}>
+          {c.req.query("welcome") && <Notice kind="ok">{t("pair.done")}</Notice>}
+          <Flash c={c} />
+          <div class="home-empty">
+            <Empty icon={icons.groups} title={t("home.empty.title")} text={t("home.empty")} action={{ href: "/new", label: t("home.empty.button"), id: "home-start" }} />
+          </div>
+        </Page>,
+      );
     return c.html(
       <Page {...base(c)} title={t("app")} subtitle={u.name} nav="home" actions={actions} fab={{ href: "/new", label: t("nav.newledger") }}>
         {c.req.query("welcome") && <Notice kind="ok">{t("pair.done")}</Notice>}
@@ -542,6 +569,7 @@ export function web() {
           </>
         )}
         <SectionHeader>{t("home.ledgers")}</SectionHeader>
+        {/* Only archived groups: the FAB starts a new one. */}
         {active.length === 0 && <Empty icon={icons.groups} title={t("home.empty.title")} text={t("home.empty")} />}
         {active.length > 0 && <div class="list">{active.map((l) => <Row l={l} />)}</div>}
         {archived.length > 0 && (
@@ -549,9 +577,7 @@ export function web() {
             <summary class="list-item">
               <Icon d={icons.inventory2} />
               <span class="li-main">
-                <span class="li-title">
-                  {t("home.archived")} ({archived.length})
-                </span>
+                <span class="li-title">{t("home.archived", { n: archived.length })}</span>
               </span>
               <span class="expand-icon">
                 <Icon d={icons.expandMore} />
