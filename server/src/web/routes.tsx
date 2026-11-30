@@ -202,8 +202,8 @@ export function web() {
           <form method="post" action="/login" class="welcome-mode by-email" hx-boost="false">
             <div class="welcome-card">
               <label class="field with-icon">
-                <span>{t("login.email")}</span>
-                <input type="email" name="email" autocomplete="username" required />
+                <span>{t("login.name")}</span>
+                <input name="login" autocomplete="username" autocapitalize="none" spellcheck={false} required />
                 <Icon d={icons.email} />
               </label>
               <label class="field with-icon">
@@ -232,9 +232,10 @@ export function web() {
   app.post("/login", async (c) => {
     const t = tr(c);
     const f = await c.req.formData();
-    const email = String(f.get("email") ?? "").trim().toLowerCase();
-    if (rateLimited("login:" + clientIp(c), 10) || rateLimited("login:" + email, 10)) return back(c, "/login?mode=email", { err: t("login.slow") });
-    const r = await c.get("store").login(email, String(f.get("password") ?? ""), deviceName(c.req.header("user-agent")));
+    // An email or an alias; `email` is the field's name on pages from before aliases.
+    const login = String(f.get("login") ?? f.get("email") ?? "").trim().toLowerCase();
+    if (rateLimited("login:" + clientIp(c), 10) || rateLimited("login:" + login, 10)) return back(c, "/login?mode=email", { err: t("login.slow") });
+    const r = await c.get("store").login(login, String(f.get("password") ?? ""), deviceName(c.req.header("user-agent")));
     if (!r) return back(c, "/login?mode=email", { err: t("login.wrong") });
     signIn(c, r.token);
     return c.redirect("/", 303);
@@ -325,10 +326,90 @@ export function web() {
     }
   });
 
-  // Everything below needs a signed-in user.
+  // Everything below needs a signed-in user, and one without a password finishes setup first.
   app.use("*", async (c, next) => {
-    if (!c.get("user")) return c.redirect("/login", 303);
+    const u = c.get("user");
+    if (!u) return c.redirect("/login", 303);
+    if (!u.has_password && c.req.path !== "/setup") return c.redirect("/setup", 303);
     await next();
+  });
+
+  // ---- setup: a sign-in name and a password, as the app's setup screen asks -----------------------
+  app.get("/setup", (c) => {
+    const t = tr(c);
+    const u = c.get("user");
+    if (u.has_password) return c.redirect("/", 303);
+    return c.html(
+      // No signed-in page scripts here: live updates and push answer 403 until setup is done.
+      <Page {...base(c)} user={null} title={t("setup.title")} nav={null} bare>
+        <Hero title={t("setup.title")} text={t("setup.text", { name: u.name })}>
+          <Flash c={c} />
+          <form method="post" action="/setup" class="welcome-mode" hx-boost="false">
+            <div class="welcome-card">
+              {u.email ? (
+                <label class="field with-icon">
+                  <span>{t("login.email")}</span>
+                  <input type="email" value={u.email} readonly autocomplete="username" />
+                  <Icon d={icons.email} />
+                </label>
+              ) : (
+                <label class="field with-icon">
+                  <span>{t("setup.email")}</span>
+                  <input type="email" name="email" autocomplete="email" />
+                  <Icon d={icons.email} />
+                </label>
+              )}
+              <label class="field with-icon">
+                <span>{u.email ? t("alias") : t("setup.alias")}</span>
+                <input name="alias" value={u.alias ?? ""} maxlength={32} autocomplete={u.email ? "off" : "username"} autocapitalize="none" spellcheck={false} />
+                <Icon d={icons.person} />
+                <small class="supporting">{t("alias.rule")}</small>
+              </label>
+              <label class="field with-icon">
+                <span>{t("login.password")}</span>
+                <input type="password" name="password" minlength={8} maxlength={200} autocomplete="new-password" required />
+                <Icon d={icons.lock} />
+                <small class="supporting">{t("me.password.rule")}</small>
+              </label>
+            </div>
+            <button class="btn filled wide" type="submit">
+              {t("setup.button")}
+            </button>
+          </form>
+          <form method="post" action="/logout" hx-boost="false">
+            <button class="btn text" type="submit">
+              {t("setup.signout")}
+            </button>
+          </form>
+        </Hero>
+      </Page>,
+    );
+  });
+
+  app.post("/setup", async (c) => {
+    const t = tr(c);
+    const u = c.get("user");
+    if (u.has_password) return c.redirect("/", 303);
+    if (rateLimited("password:" + u.id, 10)) return back(c, "/setup", { err: t("login.slow") });
+    const f = await c.req.formData();
+    const messages: Record<string, string> = {
+      invalid_email: t("email.invalid"),
+      email_taken: t("admin.email.taken"),
+      invalid_alias: t("alias.invalid"),
+      alias_taken: t("alias.taken"),
+      name_required: t("setup.needname"),
+      invalid_password: t("me.password.short"),
+    };
+    try {
+      await c.get("store").finishSetup(u.id, {
+        email: String(f.get("email") ?? ""),
+        alias: String(f.get("alias") ?? ""),
+        password: String(f.get("password") ?? ""),
+      });
+    } catch (e) {
+      return back(c, "/setup", { err: (e instanceof DomainError && messages[e.code]) || errMsg(e) });
+    }
+    return c.redirect("/?welcome=1", 303);
   });
 
   // ---- home -----------------------------------------------------------------------------------------
@@ -598,6 +679,11 @@ export function web() {
               <input name="iban" value={u.iban ? prettyIban(u.iban) : ""} autocomplete="off" spellcheck={false} />
               <small class="supporting">{t("me.iban.hint")}</small>
             </label>
+            <label class="field">
+              <span>{t("alias")}</span>
+              <input name="alias" value={u.alias ?? ""} maxlength={32} autocomplete="off" autocapitalize="none" spellcheck={false} />
+              <small class="supporting">{t("alias.rule")}</small>
+            </label>
             {u.email && <p class="t-body-m">{t("me.email", { email: u.email })}</p>}
             <div>
               <button class="btn filled" type="submit">
@@ -682,10 +768,10 @@ export function web() {
         </div>
 
         <h2 class="section-title">{t("me.password.title")}</h2>
-        {u.email ? (
+        {u.email || u.alias ? (
           <form method="post" action="/me/password" class="pad stack-tight" hx-boost="false">
             <p class="t-body-s muted">{t(u.has_password ? "me.password.changeexplain" : "me.password.setexplain")}</p>
-            <input type="hidden" name="username" value={u.email} autocomplete="username" />
+            <input type="hidden" name="username" value={u.email ?? u.alias ?? ""} autocomplete="username" />
             {u.has_password && (
               <label class="field">
                 <span>{t("me.password.current")}</span>
@@ -788,6 +874,15 @@ export function web() {
       if (!iban) return back(c, "/me", { err: t("me.iban.invalid") });
     }
     const loc = locale === "en" || locale === "nl" ? locale : null;
+    if (f.has("alias")) {
+      const alias = String(f.get("alias")).trim();
+      if (!alias && !u.email && u.alias) return back(c, "/me", { err: t("alias.required") });
+      try {
+        store.setAlias(u.id, alias || null);
+      } catch (e) {
+        return back(c, "/me", { err: e instanceof DomainError && e.code === "alias_taken" ? t("alias.taken") : t("alias.invalid") });
+      }
+    }
     store.updateUser(u.id, { name });
     store.db.query("UPDATE users SET iban = ?, locale = ? WHERE id = ?").run(iban, loc, u.id);
     return back(c, "/me", { ok: translator(loc ?? c.get("locale"))("me.saved") });
@@ -797,7 +892,7 @@ export function web() {
     const t = tr(c);
     const store = c.get("store");
     const u = c.get("user");
-    if (!u.email) return back(c, "/me", { err: t("me.signin.noemail") });
+    if (!u.email && !u.alias) return back(c, "/me", { err: t("me.signin.noemail") });
     if (rateLimited("password:" + u.id, 10)) return back(c, "/me", { err: t("login.slow") });
     const f = await c.req.formData();
     if (u.has_password && !(await store.checkPassword(u.id, String(f.get("current") ?? ""))))
@@ -859,7 +954,7 @@ export function web() {
                 </span>
                 <span class="li-main">
                   <span class="li-title">{x.name}</span>
-                  <span class="li-sub wrap">{[x.email, devicesText(store.devices(x.id).length), ...store.groupsOf(x.id).map((g) => g.name)].filter(Boolean).join(" · ")}</span>
+                  <span class="li-sub wrap">{[x.email, x.alias, devicesText(store.devices(x.id).length), ...store.groupsOf(x.id).map((g) => g.name)].filter(Boolean).join(" · ")}</span>
                   {(x.admin || x.disabled) && (
                     <span class="chips">
                       {x.admin && <span class="chip assist">{t("admin.admin")}</span>}
@@ -889,6 +984,16 @@ export function web() {
                   <label class="field grow">
                     <span>{t("login.email")}</span>
                     <input type="email" name="email" value={x.email ?? ""} />
+                  </label>
+                  <button class="btn tonal" type="submit">
+                    {t("save")}
+                  </button>
+                </form>
+                <form method="post" action={`/admin/users/${x.id}`} class="row">
+                  <input type="hidden" name="action" value="alias" />
+                  <label class="field grow">
+                    <span>{t("alias")}</span>
+                    <input name="alias" value={x.alias ?? ""} maxlength={32} autocapitalize="none" spellcheck={false} />
                   </label>
                   <button class="btn tonal" type="submit">
                     {t("save")}
@@ -929,7 +1034,7 @@ export function web() {
                       </button>
                     </form>
                   )}
-                  {!x.disabled && x.email && (
+                  {!x.disabled && (x.email || x.alias) && (
                     <form method="post" action={`/admin/users/${x.id}`}>
                       <input type="hidden" name="action" value="reset" />
                       <button class="btn tonal small" type="submit">
@@ -1111,6 +1216,9 @@ export function web() {
         case "email":
           store.setEmail(u.id, String(f.get("email") ?? "").trim() || null);
           break;
+        case "alias":
+          store.setAlias(u.id, String(f.get("alias") ?? "").trim() || null);
+          break;
         case "invite":
           return c.redirect(`/admin?link=${encodeURIComponent(pairingUrl(pub, store.createInvite(u.id, "pair")))}&for=${name}#link`, 303);
         case "reset":
@@ -1129,7 +1237,9 @@ export function web() {
           break;
       }
     } catch (e) {
-      return back(c, userRow(u.id), { err: errMsg(e) });
+      const code = e instanceof DomainError ? e.code : "";
+      const err = code === "alias_taken" ? tr(c)("alias.taken") : code === "invalid_alias" ? tr(c)("alias.invalid") : errMsg(e);
+      return back(c, userRow(u.id), { err });
     }
     return back(c, userRow(u.id));
   });

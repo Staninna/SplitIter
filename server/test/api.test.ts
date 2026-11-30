@@ -41,8 +41,10 @@ let bob = "";
 let annaId = "";
 let bobId = "";
 
+/** Pairs a new account that has a password already, so it skips setup. */
 async function pair(name: string, admin = false) {
   const u = store.createUser(name, admin);
+  await store.setPassword(u.id, "test-password");
   const invite = store.createInvite(u.id);
   const r = await call("POST", "/api/pair", undefined, { token: invite, device_name: "test" });
   expect(r.status).toBe(200);
@@ -389,9 +391,11 @@ describe("api", () => {
 });
 
 describe("groups", () => {
-  // Pairs through the store, so these tests stay clear of the pairing rate limit.
+  // Pairs through the store, so these tests stay clear of the pairing rate limit; with a
+  // password, so the account skips setup.
   const pair = async (name: string) => {
     const u = store.createUser(name, false);
+    await store.setPassword(u.id, "test-password");
     return { token: store.redeemInvite(store.createInvite(u.id), "test")!.token, id: u.id };
   };
   const created = (name: string, members: { id: string; name: string; user: string | null }[]) => ({
@@ -578,5 +582,146 @@ describe("passwords", () => {
     // A reset link is not a pairing link.
     const other = await call("POST", `/api/admin/users/${u.id}/reset`, anna);
     expect((await call("POST", "/api/pair", undefined, { token: other.json.reset_url.split("/").pop() })).status).toBe(400);
+  });
+});
+
+describe("sign-in names and setup", () => {
+  // Each test signs in from its own address, clear of the per-address login limit.
+  let n = 0;
+  const from = () => ({ "cf-connecting-ip": `10.0.0.${++n}` });
+  const login = (body: Record<string, string>) => call("POST", "/api/login", undefined, body, from());
+  /** A new account without a password, paired on one device. */
+  const fresh = (name: string) => {
+    const u = store.createUser(name, false);
+    return { id: u.id, token: store.redeemInvite(store.createInvite(u.id), "phone")!.token };
+  };
+
+  test("an account without a password gets 403 setup_required everywhere but setup", async () => {
+    const q = fresh("Quinn");
+    const me = await call("GET", "/api/me", q.token);
+    expect(me.status).toBe(200);
+    expect(me.json).toMatchObject({ has_password: false, setup_required: true, email: null, alias: null });
+    for (const [method, path] of [
+      ["GET", "/api/ledgers"],
+      ["GET", "/api/people"],
+      ["GET", "/api/me/devices"],
+      ["POST", "/api/me/invite"],
+      ["PATCH", "/api/me"],
+      ["GET", "/api/stream"],
+    ]) {
+      const r = await call(method, path, q.token, method === "GET" ? undefined : {});
+      expect({ path, status: r.status, error: r.json?.error }).toEqual({ path, status: 403, error: "setup_required" });
+    }
+    const r = await call("GET", "/api/ledgers", q.token);
+    expect(r.json.message).toContain("https://split.test");
+    // The message follows the language, for apps that show it as it comes.
+    expect((await call("GET", "/api/ledgers", q.token, undefined, { "accept-language": "nl" })).json.message).toContain("Maak eerst je account af");
+    expect((await call("GET", "/api/me/accent", q.token)).status).toBe(200);
+    // Without a sign-in name a password alone can't finish setup.
+    expect((await call("POST", "/api/me/password", q.token, { new: "long-enough" })).json.error).toBe("setup_required");
+    // Signing out works.
+    expect((await call("POST", "/api/logout", q.token)).status).toBe(200);
+    expect((await call("GET", "/api/me", q.token)).status).toBe(401);
+  });
+
+  test("finishing setup with an alias, then signing in with it", async () => {
+    const r = fresh("Rik");
+    const setup = (body: unknown) => call("POST", "/api/me/setup", r.token, body);
+    expect((await setup({ alias: "rik", password: "short" })).json.error).toBe("invalid_password");
+    expect((await setup({ password: "long-enough" })).json.error).toBe("name_required");
+    expect((await setup({ alias: "rik@home", password: "long-enough" })).json.error).toBe("invalid_alias");
+    expect((await setup({ alias: "ri", password: "long-enough" })).json.error).toBe("invalid_alias");
+    expect((await setup({ email: "not-an-email", password: "long-enough" })).json.error).toBe("invalid_email");
+    expect(store.user(r.id)).toMatchObject({ has_password: false, alias: null, email: null });
+
+    const done = await setup({ alias: " Rik.B ", password: "long-enough" });
+    expect(done.status).toBe(200);
+    expect(done.json).toMatchObject({ alias: "rik.b", has_password: true, setup_required: false });
+    expect((await call("GET", "/api/ledgers", r.token)).status).toBe(200);
+    expect((await setup({ alias: "rik", password: "long-enough" })).json.error).toBe("already_set_up");
+
+    expect((await login({ login: "RIK.B", password: "wrong-one" })).status).toBe(401);
+    const ok = await login({ login: "RIK.B", password: "long-enough", device_name: "laptop" });
+    expect(ok.status).toBe(200);
+    expect(ok.json.user).toMatchObject({ id: r.id, setup_required: false });
+  });
+
+  test("email sign-in, and the old {email} field with an email or an alias", async () => {
+    const s = fresh("Sanne");
+    store.setEmail(s.id, "sanne@example.org");
+    // An app from 0.4 sets a password on its profile; with the admin's email that finishes setup.
+    expect((await call("POST", "/api/me/password", s.token, { new: "sannes-password" })).status).toBe(200);
+    expect((await call("GET", "/api/me", s.token)).json.setup_required).toBe(false);
+    expect((await call("PATCH", "/api/me", s.token, { alias: "sanne" })).json.alias).toBe("sanne");
+
+    expect((await login({ login: "Sanne@Example.org", password: "sannes-password" })).status).toBe(200);
+    expect((await login({ email: "sanne@example.org", password: "sannes-password" })).status).toBe(200);
+    expect((await login({ email: "sanne", password: "sannes-password" })).status).toBe(200);
+    expect((await login({ email: "sanne", password: "wrong-password" })).json.error).toBe("invalid_login");
+  });
+
+  test("setup keeps an email an admin set, next to a new alias", async () => {
+    const t = fresh("Tom");
+    store.setEmail(t.id, "tom@example.org");
+    const done = await call("POST", "/api/me/setup", t.token, { email: "other@example.org", alias: "tommy", password: "toms-password" });
+    expect(done.json).toMatchObject({ email: "tom@example.org", alias: "tommy", setup_required: false });
+  });
+
+  test("a duplicate alias is refused, whatever its case", async () => {
+    const u = fresh("Uma");
+    expect((await call("POST", "/api/me/setup", u.token, { alias: "uma", password: "umas-password" })).status).toBe(200);
+    const v = fresh("Vera");
+    const taken = await call("POST", "/api/me/setup", v.token, { alias: "UMA", password: "veras-password" });
+    expect(taken.status).toBe(409);
+    expect(taken.json.error).toBe("alias_taken");
+    expect(store.user(v.id)!.has_password).toBe(false);
+    expect((await call("POST", "/api/me/setup", v.token, { alias: "vera", password: "veras-password" })).status).toBe(200);
+    expect((await call("PATCH", "/api/me", v.token, { alias: "Uma" })).status).toBe(409);
+    expect((await call("POST", `/api/admin/users/${v.id}`, anna, { alias: "uma" })).json.error).toBe("alias_taken");
+    // Keeping your own alias is fine; dropping your only sign-in name is not.
+    expect((await call("PATCH", "/api/me", v.token, { alias: "VERA" })).status).toBe(200);
+    expect((await call("PATCH", "/api/me", v.token, { alias: null })).json.error).toBe("name_required");
+    // Admins set and clear it, as with email.
+    expect((await call("POST", `/api/admin/users/${v.id}`, anna, { alias: "vera.v" })).json.alias).toBe("vera.v");
+    expect((await call("POST", `/api/admin/users/${v.id}`, anna, { alias: null })).json.alias).toBeNull();
+  });
+
+  test("an account with a password skips setup, also on a new pairing link", async () => {
+    const w = store.createUser("Wim", false);
+    store.setAlias(w.id, "wim");
+    await store.setPassword(w.id, "wims-password");
+    const paired = await call("POST", "/api/pair", undefined, { token: store.createInvite(w.id), device_name: "tablet" }, from());
+    expect(paired.json.user).toMatchObject({ setup_required: false, has_password: true });
+    expect((await call("GET", "/api/ledgers", paired.json.token)).status).toBe(200);
+    // Pairing another device of your own keeps working.
+    expect((await call("POST", "/api/me/invite", paired.json.token)).json.url).toStartWith("https://split.test/invite/");
+  });
+
+  test("a reset link sets the password, which ends setup", async () => {
+    const x = fresh("Xan");
+    store.setAlias(x.id, "xan");
+    const link = await call("POST", `/api/admin/users/${x.id}/reset`, anna);
+    const token = link.json.reset_url.split("/").pop();
+    const r = await call("POST", "/api/reset", undefined, { token, password: "xans-password" }, from());
+    expect(r.status).toBe(200);
+    expect(r.json.user.setup_required).toBe(false);
+    // Both the new device and the one paired before get through now.
+    expect((await call("GET", "/api/ledgers", r.json.token)).status).toBe(200);
+    expect((await call("GET", "/api/ledgers", x.token)).status).toBe(200);
+    expect((await login({ login: "xan", password: "xans-password" })).status).toBe(200);
+  });
+
+  test("the alias column comes with the migration, once", () => {
+    const d = mkdtempSync(join(tmpdir(), "splititer-alias-"));
+    const s = new Store(d);
+    const u = s.createUser("Old", false);
+    s.db.exec("DROP INDEX users_alias");
+    s.db.exec("ALTER TABLE users DROP COLUMN alias");
+    s.db.close();
+    const after = new Store(d);
+    expect(after.user(u.id)).toMatchObject({ alias: null, has_password: false });
+    after.setAlias(u.id, "old");
+    after.db.close();
+    expect(new Store(d).userByLogin("OLD")!.id).toBe(u.id);
   });
 });

@@ -29,14 +29,27 @@ Every dependency is FOSS and AGPL-compatible, its licence noted where it is decl
   can't use it up.
 - Pairing creates a **device** with a long-lived random token (stored hashed). The website keeps it
   in an HttpOnly, Secure, SameSite=Lax cookie; Android sends it as `Authorization: Bearer`.
-- An account can also have an email and a password (argon2id). `POST /api/login` and the `/login`
-  page sign in with them. People set and change their own password on their profile.
+- An account has a password (argon2id) and at least one sign-in name: an email, an **alias**, or
+  both. An alias is unique, case-insensitive and stored in lower case: 3 to 32 of `a-z 0-9 . _ -`,
+  starting with a letter or digit, so it never holds an `@`. A sign-in name with an `@` is an email,
+  one without is an alias. `POST /api/login` and the `/login` page take either in one field, plus
+  the password. People change their alias and password on their profile; admins set the email.
+- **Setup.** An account without a password must finish setup before anything else: choose a
+  sign-in name (the admin's email counts, otherwise an email or an alias of their own) and a
+  password. That holds for every device of the account, right after redeeming a pairing link and
+  for accounts from before 0.5 the next time they open the app or the website. Accounts with a
+  password never see it. The server enforces it: until then every API call answers 403
+  `setup_required`, except `GET /api/me`, `GET /api/me/accent`, `POST /api/me/setup`,
+  `POST /api/logout` and revoking the calling device. `POST /api/me/password` also passes while the
+  account has a sign-in name, so apps from 0.4 finish setup on their profile. The website sends
+  every page to `/setup`; the app shows a blocking setup screen. The error's `message`, in the
+  account's language, says to update the app or use the website, for apps that show it as it comes.
 - Admins never set passwords and there is no "forgot password" button. An admin makes a
   single-use **reset link** (`/reset/<token>`, valid 48 hours) and sends it outside SplitIter;
   opening it lets the person choose a new password and signs that device in.
 - Users see and revoke their own devices, and can make a pairing link for another device of their
-  own. Admins can rename and disable accounts, set an account's email, revoke devices, make a new
-  pairing or reset link and promote admins.
+  own. Admins can rename and disable accounts, set or clear an account's email and alias, revoke
+  devices, make a new pairing or reset link and promote admins.
 - Admins see only the ledgers they are a member of.
 - The pairing and invite endpoints are rate-limited per client IP (`CF-Connecting-IP`).
 - State-changing web requests must carry a same-origin `Origin` header.
@@ -208,7 +221,8 @@ means the queue can't succeed by retrying: the app shows it as failed and lets t
 
 ## JSON API
 
-All under `/api`, all except pairing, login, reset and the theme palette need a device token.
+All under `/api`, all except pairing, login, reset and the theme palette need a device token, and
+an account that has finished setup (see Setup).
 Rate-limited endpoints (pair, login, reset, password change, self invite) answer 429
 `rate_limited`. Text in responses follows the profile `locale`; when none is set, the server falls
 back to `Accept-Language`, then English.
@@ -216,9 +230,11 @@ back to `Accept-Language`, then English.
 | Method and path | Returns |
 |---|---|
 | `POST /api/pair` `{token, device_name}` | `{token, user}` |
-| `POST /api/login` `{email, password, device_name}` | `{token, user}`; 401 `invalid_login` |
+| `POST /api/login` `{login, password, device_name}` | `{token, user}`; `login` is an email or an alias; apps up to 0.4 send it as `email`, which still works, with either; 401 `invalid_login` |
 | `POST /api/reset` `{token, password, device_name}` | `{token, user}`; 400 `invalid_reset` |
-| `GET /api/me` / `PATCH /api/me` `{name?, iban?, locale?}` | `{id, name, email, has_password, iban, locale, admin}` |
+| `GET /api/me` / `PATCH /api/me` `{name?, iban?, locale?, alias?}` | `{id, name, email, alias, has_password, setup_required, iban, locale, admin}`; `setup_required` is true while the account has no password; `alias` null or `""` removes it; 422 `invalid_alias`, 409 `alias_taken`, 422 `name_required` when that would leave no sign-in name |
+| `POST /api/me/setup` `{email?, alias?, password}` | the user, set up; `email` counts only while the account has none; 422 `invalid_email`, `invalid_alias`, `name_required` or `invalid_password` (8 to 200 characters), 409 `email_taken`, `alias_taken` or `already_set_up`; nothing is saved on an error |
+| `POST /api/logout` | `{ok}`; revokes the calling device |
 | `POST /api/me/password` `{current?, new}` | the user; 403 `wrong_password` |
 | `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices: `[{id, user_id, name, created_at, last_seen_at, revoked_at, accent, current}]`; `current` marks the calling device; `accent` is the account's seed (null for the default and for system colours), kept for apps from 0.2 |
 | `POST /api/me/invite` | `{url}` pairing link for another own device |
@@ -241,7 +257,7 @@ back to `Accept-Language`, then English.
 | `GET /api/photos/{uuid}` | the JPEG |
 | `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | Web Push (website only) |
 | `GET /api/stream` | SSE, `event: ledger`, `data: {ledger, seq}` |
-| `GET /api/admin/users`, `POST /api/admin/users` `{name, email?, admin}` (409 `exists` or 422 for the email before any account is made), `POST /api/admin/users/{id}` `{name?, email?, admin?, disabled?}`, `POST /api/admin/users/{id}/invite`, `POST /api/admin/users/{id}/reset`, `DELETE /api/admin/devices/{id}` | admin; user rows carry `devices` and `groups: [{id, name}]` |
+| `GET /api/admin/users`, `POST /api/admin/users` `{name, email?, admin}` (409 `exists` or 422 for the email before any account is made), `POST /api/admin/users/{id}` `{name?, email?, alias?, admin?, disabled?}` (409 `alias_taken`, 422 `invalid_alias`), `POST /api/admin/users/{id}/invite`, `POST /api/admin/users/{id}/reset`, `DELETE /api/admin/devices/{id}` | admin; user rows carry `devices` and `groups: [{id, name}]` |
 | `GET /api/admin/groups`, `POST /api/admin/groups` `{name}` (201), `POST /api/admin/groups/{id}` `{name}`, `DELETE /api/admin/groups/{id}`, `POST /api/admin/groups/{id}/users` `{user}`, `DELETE /api/admin/groups/{id}/users/{user}` | admin; a group is `{id, name, created_at, users: [{id, name}]}`; names have 1 to 60 characters (422 otherwise) |
 
 The account's colour (`GET /api/me/accent`), the same on the website and every device:
@@ -291,8 +307,9 @@ wide screens, bottom sheets as `<dialog>`.
 
 Pages: home (ledgers, per-person totals), ledger (entries, balances and settle, activity, stats
 with quick ranges and any date range, rules, members), entry form, repeating-entry form (new and
-edit), entry history, new ledger, profile (name, IBAN, language, colour, devices, pair another
-device, notifications), admin (users with their groups and devices, groups), pairing.
+edit), entry history, new ledger, profile (name, alias, IBAN, language, colour, password, devices,
+pair another device, notifications), admin (users with their email, alias, groups and devices,
+groups), pairing, sign-in, setup (shaped like the app's setup screen).
 
 The navigation bar holds destinations only (home, profile, admin); creating a ledger or an entry is
 the FAB. Full-screen forms (new ledger, entry form) hide the navigation bar and show a close icon.
@@ -340,6 +357,9 @@ Open tabs refresh over SSE. Web Push (VAPID keys made on first start) notifies w
   and sends them again when they differ. Picking a preset or any colour on any device ends system
   colours. 0.2 kept a local "system colours" switch; when it was on, the first start of 0.3 uploads
   the palette.
+- Setup: while `setup_required` is true the app shows only a setup screen (sign-in name, password,
+  sign out). It reads `GET /api/me` on start, and a 403 `setup_required` from any call brings the
+  screen up too.
 - Reset links (`/reset/…`) open in the app like pairing links: the person picks a new password and
   the phone signs in through `POST /api/reset`.
 - Backup-ready for Seedvault: everything goes in except the photo cache.

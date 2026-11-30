@@ -23,6 +23,8 @@ export interface User {
   id: string;
   name: string;
   email: string | null;
+  /** A sign-in name next to or instead of the email, lower case, see [normAlias]. */
+  alias: string | null;
   has_password: boolean;
   iban: string | null;
   locale: string | null;
@@ -125,6 +127,18 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `;
 
+/**
+ * An alias as stored: trimmed and lower case, 3 to 32 of `a-z 0-9 . _ -`, starting with a letter
+ * or digit. It never holds an `@`, so a sign-in name with one is an email and without one an
+ * alias. Null when the input doesn't qualify.
+ */
+export function normAlias(input: string): string | null {
+  const a = input.trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9._-]{2,31}$/.test(a) ? a : null;
+}
+
+export const ALIAS_RULE = "an alias has 3 to 32 characters: letters, digits, dots, dashes and underscores, starting with a letter or digit";
+
 export const newId = () => crypto.randomUUID();
 export const now = () => new Date().toISOString();
 
@@ -171,6 +185,9 @@ export class Store {
     const dev = new Set((this.db.query("PRAGMA table_info(devices)").all() as any[]).map((c) => c.name));
     if (!dev.has("accent")) this.db.exec("ALTER TABLE devices ADD COLUMN accent TEXT");
     this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL");
+    // An alias to sign in with, next to or instead of the email. Accounts start without one.
+    if (!cols.has("alias")) this.db.exec("ALTER TABLE users ADD COLUMN alias TEXT");
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_alias ON users(alias) WHERE alias IS NOT NULL");
     if (!cols.has("accent")) {
       // One colour per account: a seed (accent) or uploaded wallpaper roles (system_colours, JSON
       // {light, dark}) from system_device. Each account starts with the accent of its most
@@ -219,12 +236,62 @@ export class Store {
 
   private userRow = (r: any): User => {
     const { password_hash, accent: _a, system_colours: _s, system_device: _d, ...rest } = r;
-    return { ...rest, email: r.email ?? null, has_password: !!password_hash, admin: !!r.admin, disabled: !!r.disabled };
+    return { ...rest, email: r.email ?? null, alias: r.alias ?? null, has_password: !!password_hash, admin: !!r.admin, disabled: !!r.disabled };
   };
 
   userByEmail(email: string): User | null {
     const r = this.db.query("SELECT * FROM users WHERE email = ?").get(email.trim().toLowerCase());
     return r ? this.userRow(r) : null;
+  }
+
+  userByAlias(alias: string): User | null {
+    const r = this.db.query("SELECT * FROM users WHERE alias = ?").get(alias.trim().toLowerCase());
+    return r ? this.userRow(r) : null;
+  }
+
+  /** The account behind a sign-in name: an email when it holds an `@`, an alias otherwise. */
+  userByLogin(login: string): User | null {
+    return login.includes("@") ? this.userByEmail(login) : this.userByAlias(login);
+  }
+
+  /** Sets the alias; null removes it. Throws when it breaks the rules or another account has it. */
+  setAlias(id: string, alias: string | null) {
+    const a = alias === null || alias.trim() === "" ? null : normAlias(alias);
+    if (alias !== null && alias.trim() !== "" && a === null) throw new DomainError("invalid_alias", ALIAS_RULE);
+    const other = a ? this.userByAlias(a) : null;
+    if (other && other.id !== id) throw new DomainError("alias_taken", "another account has that alias", 409);
+    this.db.query("UPDATE users SET alias = ? WHERE id = ?").run(a, id);
+  }
+
+  /**
+   * Finishes setting up an account that has no password yet: a sign-in name and a password, both
+   * checked before anything is saved. `email` counts only while the account has none, since an
+   * admin's email stays; `alias` undefined keeps the current one, empty removes it. At least one
+   * sign-in name must remain.
+   */
+  async finishSetup(id: string, input: { email?: string | null; alias?: string | null; password: string }) {
+    const u = this.user(id);
+    if (!u) throw new DomainError("not_found", "no such user", 404);
+    if (u.has_password) throw new DomainError("already_set_up", "this account has a password already", 409);
+    let email = u.email;
+    if (!email && input.email?.trim()) {
+      email = input.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new DomainError("invalid_email", "that email address is not valid");
+      if (this.userByEmail(email)) throw new DomainError("email_taken", "another account has that email", 409);
+    }
+    let alias = u.alias;
+    if (input.alias !== undefined) {
+      alias = input.alias === null || input.alias.trim() === "" ? null : normAlias(input.alias);
+      if (input.alias !== null && input.alias.trim() !== "" && alias === null) throw new DomainError("invalid_alias", ALIAS_RULE);
+      const other = alias ? this.userByAlias(alias) : null;
+      if (other && other.id !== id) throw new DomainError("alias_taken", "another account has that alias", 409);
+    }
+    if (!email && !alias) throw new DomainError("name_required", "choose an email or an alias to sign in with");
+    if (input.password.length < 8 || input.password.length > 200)
+      throw new DomainError("invalid_password", "a password needs 8 to 200 characters");
+    this.db.query("UPDATE users SET email = ?, alias = ? WHERE id = ?").run(email, alias, id);
+    await this.setPassword(id, input.password);
+    return this.user(id)!;
   }
 
   /** Sets the sign-in email; null removes it. Throws when another account has it. */
@@ -249,11 +316,11 @@ export class Store {
     return Bun.password.verify(password, r.password_hash);
   }
 
-  /** Signs in with email and password; returns a new device token, or null. */
-  async login(email: string, password: string, deviceName: string): Promise<{ token: string; user: User; device: string } | null> {
-    const u = this.userByEmail(email);
+  /** Signs in with an email or alias and the password; returns a new device token, or null. */
+  async login(login: string, password: string, deviceName: string): Promise<{ token: string; user: User; device: string } | null> {
+    const u = this.userByLogin(login);
     if (!u || u.disabled || !(await this.checkPassword(u.id, password))) {
-      // Spend similar time when the account doesn't exist, so timing doesn't reveal emails.
+      // Spend similar time when the account doesn't exist, so timing doesn't reveal sign-in names.
       if (!u) await Bun.password.verify(password, DUMMY()).catch(() => false);
       return null;
     }
@@ -445,7 +512,8 @@ export class Store {
     if (!user) return null;
     await this.setPassword(user.id, password);
     this.db.query("UPDATE invites SET used_at = ? WHERE token_hash = ?").run(now(), hashToken(token));
-    return this.newDevice(user, deviceName);
+    // Read again: the account has a password now, so setup is done.
+    return this.newDevice(this.user(user.id)!, deviceName);
   }
 
   /** The user and device behind a device token. */
