@@ -1,0 +1,14 @@
+{
+  "name": "splititer-pixel",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "pixelmatch": "^8.0.0",
+    "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/pngjs": "^6.0.5",
+    "typescript": "^7.0.2"
+  }
+}

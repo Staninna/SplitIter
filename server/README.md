@@ -30,3 +30,38 @@ the licences are listed here. Add a line when you add a dependency.
 ```
 
 `tools/gen-tokens.ts` imports `src/theme.ts`, so run `bun install` here before generating tokens.
+
+## Website against the app
+
+`tools/pixel/` puts the mobile website next to the Android app, screen by screen, so the website
+can be styled into a copy of the app. The app is the reference.
+
+```sh
+cd tools/pixel && bun install && cd ../..
+~/code/android-apps/emu.sh up
+(cd android && ~/code/android-apps/heavy.sh run splititer -- ./gradlew :app:assembleDebug)
+bun tools/pixel/run.ts [--screen home,entries] [--dark] [--nl] [--web-only] [--out DIR]
+```
+
+It starts its own server from `server/` on a free port, with a scratch data folder and the clock
+fixed at 28 Nov 2026 12:00, and seeds the same fixture every time (`tools/pixel/seed.ts`).
+Inside one heavy slot and screen claim it installs this worktree's debug APK, pairs it through
+`adb reverse` on localhost, walks the screens, and puts back the build that was installed before.
+Chrome renders each page headless at the emulator's viewport (412 CSS px wide at 2.625) with
+the emulator's own fonts. Every run writes the app, web, side-by-side and diff PNGs, the measured
+sizes of both sides and `DIR/report.html` (default `$TMPDIR/splititer-pixel`), which shows every
+mode run so far. `--web-only` reuses the app captures of the last run in that mode: change the
+CSS, rerun, and watch the score.
+
+```jsonc
+// tools/pixel/package.json
+"dependencies": {
+  "pixelmatch": "^8.0.0",       // ISC
+  "pngjs": "^7.0.0"             // MIT
+},
+"devDependencies": {
+  "@types/bun": "^1.4.5",       // MIT
+  "@types/pngjs": "^6.0.5",     // MIT
+  "typescript": "^7.0.2"        // Apache-2.0
+}
+```
