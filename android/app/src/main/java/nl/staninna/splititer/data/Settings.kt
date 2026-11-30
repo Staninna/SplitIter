@@ -52,6 +52,19 @@ class Settings(private val context: Context) {
         context.store.edit { it.remove(legacySystemColors) }
     }
 
+    /**
+     * The token of the link this phone last paired or reset with. Android starts the app again
+     * with the link it was first opened from (after a reboot, from recents), and that link is
+     * used up by then.
+     */
+    private val usedLink = stringPreferencesKey("used_link_token")
+
+    suspend fun usedLinkToken(): String? = context.store.data.first()[usedLink]
+
+    suspend fun setUsedLinkToken(token: String) {
+        context.store.edit { it[usedLink] = token }
+    }
+
     suspend fun phoneColoursSent(): String? = context.store.data.first()[phoneColoursSent]
 
     suspend fun setPhoneColoursSent(print: String) {

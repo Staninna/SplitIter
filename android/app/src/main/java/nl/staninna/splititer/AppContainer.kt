@@ -346,6 +346,7 @@ class AppContainer(val context: Context) {
 
     suspend fun pair(invite: Invite, deviceName: String) {
         start(invite.baseUrl, Api(invite.baseUrl, null, http).pair(invite.token, deviceName))
+        settings.setUsedLinkToken(invite.token)
     }
 
     /** Signs in with an email or alias ([login]) and the password. */
@@ -356,6 +357,7 @@ class AppContainer(val context: Context) {
     /** Redeems a reset link: sets the new password and signs this phone in. */
     suspend fun reset(invite: Invite, password: String, deviceName: String) {
         start(invite.baseUrl, Api(invite.baseUrl, null, http).reset(invite.token, password, deviceName))
+        settings.setUsedLinkToken(invite.token)
     }
 
     private suspend fun start(baseUrl: String, response: PairResponse) {

@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import nl.staninna.splititer.data.AppLocale
@@ -131,7 +132,16 @@ class MainActivity : ComponentActivity() {
 
     private fun read(intent: Intent?) {
         intent ?: return
-        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let { inviteLink.value = it }
+        if (intent.action == Intent.ACTION_VIEW) {
+            intent.dataString?.let { link ->
+                // A link this phone already used comes back when Android restarts the app with
+                // the intent it was first opened from; it would only offer a dead link.
+                val container = (application as SplitIterApp).container()
+                lifecycleScope.launch {
+                    if (parseInvite(link)?.token?.let { it == container.settings.usedLinkToken() } != true) inviteLink.value = link
+                }
+            }
+        }
         intent.getStringExtra(EXTRA_LEDGER)?.let {
             openLedger.value = OpenLedger(it, balances = intent.getBooleanExtra(EXTRA_BALANCES, false), notReceived = intent.getStringExtra(EXTRA_NOT_RECEIVED))
         }
