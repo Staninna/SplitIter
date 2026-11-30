@@ -93,6 +93,38 @@ class ApiTest {
         val login = server.takeRequest()
         assertEquals("/api/login", login.url.encodedPath)
         assertNull(login.headers["Authorization"])
+        // An alias or an email goes as `login`, and as `email` for servers before 0.5.
+        assertEquals("""{"login":"a@b.c","email":"a@b.c","password":"secret12","device_name":"Pixel"}""", login.body?.utf8())
+    }
+
+    @Test
+    fun setupSendsTheNamesAndPasswordAndReadsTheAccountBack() = runTest {
+        server.enqueue(
+            MockResponse.Builder().code(200)
+                .body("""{"id": "u1", "name": "Anna", "email": null, "alias": "anna", "has_password": true, "setup_required": false}""").build(),
+        )
+        val me = api.setup(SetupRequest(email = null, alias = "anna", password = "secret12"))
+        assertEquals("anna", me.alias)
+        assertFalse(me.setupRequired)
+        val request = server.takeRequest()
+        assertEquals("/api/me/setup", request.url.encodedPath)
+        assertEquals("""{"email":null,"alias":"anna","password":"secret12"}""", request.body?.utf8())
+    }
+
+    @Test
+    fun setupRequiredIsReadAndNotPermanent() = runTest {
+        // From a 0.5 server: setup still to do. Older servers leave the field out, which means none.
+        assertTrue(ApiJson.decodeFromString(Me.serializer(), """{"id": "u1", "has_password": false, "setup_required": true}""").setupRequired)
+        assertFalse(ApiJson.decodeFromString(Me.serializer(), """{"id": "u1", "has_password": false}""").setupRequired)
+        server.enqueue(MockResponse.Builder().code(403).body("""{"error": "setup_required", "message": "Finish setting up your account first"}""").build())
+        try {
+            api.ledgersRaw()
+            fail()
+        } catch (e: HttpError) {
+            assertEquals("setup_required", e.code)
+            // Queued events wait for setup instead of failing for good.
+            assertFalse(e.permanent)
+        }
     }
 
     @Test

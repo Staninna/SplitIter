@@ -121,6 +121,8 @@ private fun MadeLinkDialog(link: MadeLink, onDismiss: () -> Unit, onCopied: () -
 
 /** What an HTTP failure means here, in words for the admin. */
 private fun Throwable.adminMessage(context: android.content.Context): String = when {
+    this is HttpError && code == "alias_taken" -> context.getString(R.string.alias_taken)
+    this is HttpError && code == "invalid_alias" -> context.getString(R.string.alias_invalid)
     this is HttpError && code == "exists" -> context.getString(R.string.admin_email_taken)
     this is HttpError && status == 422 && message?.contains("email", ignoreCase = true) == true -> context.getString(R.string.admin_email_invalid)
     else -> userMessage(context)
@@ -282,7 +284,7 @@ private fun UserRow(u: AdminUser, index: Int, count: Int, onClick: () -> Unit) {
         supporting = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val devices = pluralStringResource(R.plurals.admin_devices, u.devices.size, u.devices.size)
-                Text(listOfNotNull(u.email, devices).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOfNotNull(u.email, u.alias, devices).joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (u.groups.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         u.groups.forEach { g -> TagPill(g.name, tone = Tone(c.surfaceContainerHighest, c.onSurfaceVariant)) }
@@ -449,6 +451,7 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
             SectionHeader(stringResource(R.string.admin_account))
             var name by rememberSaveable(u.id, u.name) { mutableStateOf(u.name) }
             var email by rememberSaveable(u.id, u.email) { mutableStateOf(u.email.orEmpty()) }
+            var alias by rememberSaveable(u.id, u.alias) { mutableStateOf(u.alias.orEmpty()) }
             FormCard(Modifier.padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -484,6 +487,25 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                         enabled = !busy && email != u.email.orEmpty(),
                         shapes = ButtonDefaults.shapes(),
                         modifier = Modifier.testTag("admin_email_save"),
+                    ) { Text(stringResource(R.string.save)) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = alias,
+                        onValueChange = { alias = it.trim().take(32) },
+                        label = { Text(stringResource(R.string.alias)) },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.large,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
+                        modifier = Modifier.weight(1f).testTag("admin_alias"),
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            patch({ put("alias", if (alias.isBlank()) JsonNull else JsonPrimitive(alias)) }, done = { say(resources.getString(R.string.saved)) })
+                        },
+                        enabled = !busy && alias != u.alias.orEmpty(),
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.testTag("admin_alias_save"),
                     ) { Text(stringResource(R.string.save)) }
                 }
             }
@@ -597,7 +619,7 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                                     busy = false
                                 }
                             },
-                            enabled = !busy && u.email != null,
+                            enabled = !busy && (u.email != null || u.alias != null),
                             shapes = ButtonDefaults.shapes(),
                             modifier = Modifier.testTag("admin_reset_link"),
                         ) {
@@ -605,7 +627,7 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                             Text(stringResource(R.string.admin_reset), Modifier.padding(start = ButtonDefaults.IconSpacing))
                         }
                     }
-                    if (u.email == null) {
+                    if (u.email == null && u.alias == null) {
                         Text(stringResource(R.string.admin_reset_needs_email), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
                     }
                 }

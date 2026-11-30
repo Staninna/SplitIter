@@ -48,7 +48,8 @@ class PairAndAddExpenseTest {
     private val server = MockWebServer()
     private val events = CopyOnWriteArrayList<JsonObject>()
 
-    private val me = """{"id": "u1", "name": "Tester", "iban": null, "locale": "en", "admin": false}"""
+    // An account with a password, so it skips the setup screen.
+    private val me = """{"id": "u1", "name": "Tester", "iban": null, "locale": "en", "admin": false, "has_password": true, "setup_required": false}"""
 
     private inner class FakeServer : Dispatcher() {
         override fun dispatch(request: RecordedRequest): MockResponse {

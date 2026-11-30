@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Key
@@ -105,9 +106,9 @@ import nl.staninna.splititer.ui.components.Tone
 import nl.staninna.splititer.ui.components.formatDateTime
 import nl.staninna.splititer.ui.components.userMessage
 
-private enum class Editing { NAME, IBAN, PASSWORD }
+private enum class Editing { NAME, IBAN, ALIAS, PASSWORD }
 
-/** Name, IBAN, password, colour, language, notifications, devices and pairing another device. Needs the server. */
+/** Name, IBAN, username, password, colour, language, notifications, devices and pairing another device. Needs the server. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit) {
@@ -121,6 +122,7 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
     var inviteUrl by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Editing?>(null) }
     var ibanError by remember { mutableStateOf<String?>(null) }
+    var aliasError by remember { mutableStateOf<String?>(null) }
 
     fun say(text: String) {
         scope.launch { snackbar.showSnackbar(text) }
@@ -168,7 +170,7 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
 
             me?.let { m ->
                 SectionHeader(stringResource(R.string.you))
-                val rows = if (m.email != null) 4 else 3
+                val rows = if (m.email != null) 5 else 4
                 SettingRow(0, rows, Icons.Outlined.Badge, stringResource(R.string.your_name), m.name, Modifier.testTag("profile_name")) { editing = Editing.NAME }
                 SettingRow(
                     1,
@@ -183,19 +185,31 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
                 }
                 if (m.email != null) SettingRow(2, rows, Icons.Outlined.Mail, stringResource(R.string.login_email), m.email)
                 SettingRow(
+                    rows - 2,
+                    rows,
+                    Icons.Outlined.AlternateEmail,
+                    stringResource(R.string.alias),
+                    m.alias ?: stringResource(R.string.alias_none),
+                    Modifier.testTag("profile_alias"),
+                ) {
+                    aliasError = null
+                    editing = Editing.ALIAS
+                }
+                val canSignIn = m.email != null || m.alias != null
+                SettingRow(
                     rows - 1,
                     rows,
                     Icons.Outlined.Key,
                     stringResource(if (m.hasPassword) R.string.password_change else R.string.password_set),
                     stringResource(
                         when {
-                            m.email == null -> R.string.password_needs_email
+                            !canSignIn -> R.string.password_needs_email
                             m.hasPassword -> R.string.password_change_explain
                             else -> R.string.password_set_explain
                         },
                     ),
                     Modifier.testTag("profile_password"),
-                    onClick = if (m.email != null) ({ editing = Editing.PASSWORD }) else null,
+                    onClick = if (canSignIn) ({ editing = Editing.PASSWORD }) else null,
                 )
             }
 
@@ -309,6 +323,32 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
                         val invalid = e is HttpError && e.status == 422 && e.message?.contains("IBAN", ignoreCase = true) == true
                         if (invalid) ibanError = resources.getString(R.string.iban_invalid)
                         invalid
+                    }
+                },
+            )
+        }
+        Editing.ALIAS -> if (m != null) {
+            TextInputDialog(
+                title = stringResource(R.string.alias),
+                label = stringResource(R.string.alias),
+                initial = m.alias.orEmpty(),
+                icon = Icons.Outlined.AlternateEmail,
+                maxLength = 32,
+                error = aliasError,
+                supporting = stringResource(R.string.alias_rule),
+                allowBlank = true,
+                keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
+                onDismiss = { editing = null },
+                onConfirm = { alias ->
+                    aliasError = null
+                    patch({ put("alias", if (alias.isBlank()) JsonNull else JsonPrimitive(alias)) }) { e ->
+                        aliasError = when ((e as? HttpError)?.code) {
+                            "invalid_alias" -> resources.getString(R.string.alias_invalid)
+                            "alias_taken" -> resources.getString(R.string.alias_taken)
+                            "name_required" -> resources.getString(R.string.alias_required)
+                            else -> null
+                        }
+                        aliasError != null
                     }
                 },
             )

@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -19,6 +20,7 @@ import nl.staninna.splititer.data.AppLocale
 import nl.staninna.splititer.ui.SplitIterNavHost
 import nl.staninna.splititer.ui.theme.SplitIterTheme
 import nl.staninna.splititer.ui.theme.wallpaperColours
+import nl.staninna.splititer.ui.welcome.SetupScreen
 import nl.staninna.splititer.ui.welcome.WelcomeScreen
 
 class MainActivity : ComponentActivity() {
@@ -47,13 +49,24 @@ class MainActivity : ComponentActivity() {
                     when (val p = pairing) {
                         Pairing.Loading -> Unit
                         Pairing.None -> WelcomeScreen(container, invite, onInviteUsed = { inviteLink.value = null })
-                        is Pairing.Paired -> SplitIterNavHost(
-                            container = container,
-                            session = p.session,
-                            openLedger = openLedger,
-                            invite = invite,
-                            onInviteHandled = { inviteLink.value = null },
-                        )
+                        is Pairing.Paired -> {
+                            // An account without a password sets up first. Asking on every start
+                            // catches accounts from before 0.5; a 403 from any call does too.
+                            val me by container.me.collectAsStateWithLifecycle(null)
+                            LaunchedEffect(p.session.token) { container.refreshMe() }
+                            val m = me
+                            if (m != null && m.setupRequired) {
+                                SetupScreen(container, m)
+                            } else {
+                                SplitIterNavHost(
+                                    container = container,
+                                    session = p.session,
+                                    openLedger = openLedger,
+                                    invite = invite,
+                                    onInviteHandled = { inviteLink.value = null },
+                                )
+                            }
+                        }
                     }
                 }
             }
