@@ -1022,6 +1022,8 @@ a.plain-item:hover {
 .hero {
   position: relative;
   overflow: hidden;
+  /* Its lines size to their text: a word too long for the card may break anywhere. */
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
