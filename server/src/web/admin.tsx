@@ -36,19 +36,22 @@ async function MadeLink({ c, t, close }: { c: WebCtx; t: T; close: string }) {
   );
 }
 
-/** Where someone stands, as a chip: invited, or joined and when they were last seen. Disabled has its own pill. */
-function StatusChip({ t, status, lastSeen, locale, id }: { t: T; status: Status; lastSeen: string | null; locale: Locale; id: string }) {
-  if (status === "disabled") return null;
-  const text = status === "invited" ? t("status.invited") : lastSeen ? t("status.joined", { when: mediumDate(lastSeen, locale) }) : t("status.joined.never");
+/** Where someone stands, as a pill beside the name: invited, joined and when they were last seen, or disabled. */
+function StatusPill({ t, status, lastSeen, locale, id }: { t: T; status: Status; lastSeen: string | null; locale: Locale; id: string }) {
+  const [tone, text] =
+    status === "disabled"
+      ? ["neg", t("admin.disabled")]
+      : status === "invited"
+        ? ["tertiary", t("status.invited")]
+        : ["zero", lastSeen ? t("status.joined", { when: mediumDate(lastSeen, locale) }) : t("status.joined.never")];
   return (
-    <span class={`status-chip ${status}`} id={id}>
-      <Icon d={status === "invited" ? icons.schedule : icons.checkCircle} size={16} />
+    <span class={`tag-pill tone-${tone}`} id={id}>
       {text}
     </span>
   );
 }
 
-/** An account in the list: avatar, name with Admin and Disabled pills, its status, email and devices, groups. */
+/** An account in the list: avatar, name with its Admin and status pills, email and devices, groups. */
 function UserRow({ t, u, devices, groups, lastSeen, locale }: { t: T; u: User; devices: number; groups: { id: string; name: string }[]; lastSeen: string | null; locale: Locale }) {
   return (
     <Row
@@ -60,12 +63,11 @@ function UserRow({ t, u, devices, groups, lastSeen, locale }: { t: T; u: User; d
         <span class="title-pills">
           <span class="name">{u.name}</span>
           {u.admin && <TagPill tone="primary">{t("admin.admin")}</TagPill>}
-          {u.disabled && <TagPill tone="neg">{t("admin.disabled")}</TagPill>}
+          <StatusPill t={t} status={statusOf(u)} lastSeen={lastSeen} locale={locale} id={`status-${u.id}`} />
         </span>
       }
       sub={
         <span class="sub-stack">
-          <StatusChip t={t} status={statusOf(u)} lastSeen={lastSeen} locale={locale} id={`status-${u.id}`} />
           <span class="sub-line">{[u.email, u.alias, plural(t, "admin.devices", devices)].filter(Boolean).join(" · ")}</span>
           {groups.length > 0 && (
             <span class="pill-row">
@@ -103,11 +105,15 @@ function SendDialog({ t, close, here, name, admin, url, lang }: { t: T; close: s
       <textarea class="link-url invite-message" readonly rows={4} aria-label={t("invite.send")} spellcheck={false} lang={lang}>
         {message}
       </textarea>
+      <button class="btn tonal send-copy" type="button" data-copy={message} data-copied={t("invite.copied")}>
+        <Icon d={icons.contentCopy} size={18} />
+        {t("copy")}
+      </button>
       <div class="dialog-actions">
-        <button class="btn text" type="button" data-copy={message} data-copied={t("copied")}>
-          {t("copy")}
-        </button>
-        <button class="btn filled" type="button" data-send={message} data-copied={t("copied")} id="send-button">
+        <a class="btn text" href={close}>
+          {t("close")}
+        </a>
+        <button class="btn filled" type="button" data-send={message} data-copied={t("invite.copied")} id="send-button">
           <Icon d={icons.send} size={18} />
           {t("invite.send.button")}
         </button>
@@ -306,18 +312,18 @@ export function adminRoutes() {
                       : t("invite.made.nobody", { date: mediumDate(pending.created_at, c.get("locale")) })}
                   </p>
                   <div class="button-row">
-                    <a class="btn filled" href={openHref(here, "send")} id="invite-send">
-                      <Icon d={icons.send} size={18} />
-                      {t("invite.send")}
-                    </a>
-                    <a class="btn tonal" href={openHref(here, "invite")} id="invite-show">
+                    <a class="btn filled" href={openHref(here, "invite")} id="invite-show">
                       <Icon d={icons.qrCode2} size={18} />
                       {t("invite.show")}
                     </a>
+                    <a class="btn tonal" href={openHref(here, "send")} id="invite-send">
+                      <Icon d={icons.send} size={18} />
+                      {t("invite.send")}
+                    </a>
+                    <a class="btn text danger" href={openHref(here, "cancel")} id="invite-cancel">
+                      {t("invite.cancel")}
+                    </a>
                   </div>
-                  <a class="btn text danger invite-cancel" href={openHref(here, "cancel")} id="invite-cancel">
-                    {t("invite.cancel")}
-                  </a>
                 </>
               ) : (
                 <>
@@ -325,7 +331,7 @@ export function adminRoutes() {
                   <form method="post" action={`/admin/users/${u.id}`}>
                     <input type="hidden" name="action" value="invite" />
                     <button class="btn filled" type="submit" id="invite-make">
-                      <Icon d={icons.personAdd} size={18} />
+                      <Icon d={icons.link} size={18} />
                       {t("invite.make")}
                     </button>
                   </form>
@@ -536,7 +542,7 @@ export function adminRoutes() {
           <ConfirmDialog
             t={t}
             close={close}
-            icon={icons.cancel}
+            icon={icons.linkOff}
             destructive
             title={t("invite.cancel.title", { name: u.name })}
             text={t("invite.cancel.text")}

@@ -4827,49 +4827,19 @@ main:has(.dialog-layer) {
   gap: 12px;
 }
 
-/* An account's status: a 24 px chip with its icon, tertiary while invited, quiet once joined. */
-.status-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  height: 24px;
-  padding: 0 10px 0 6px;
-  border-radius: var(--shape-full);
-  font-size: 12px;
-  line-height: 16px;
-  letter-spacing: 0.4px;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* The invite card: what it is in body large, when and by whom in body medium, as the app. */
+.invite-card .card-text {
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0.5px;
+  color: var(--md-on-surface);
 }
 
-.status-chip .icon {
-  flex: none;
-}
-
-.status-chip.invited {
-  background: var(--md-tertiary-container);
-  color: var(--md-on-tertiary-container);
-}
-
-.status-chip.joined {
-  background: var(--md-surface-container-highest);
-  color: var(--md-on-surface-variant);
-}
-
-/* When and by whom, in body small under what the invite is. */
 .invite-card .card-help {
   padding: 0;
-  font-size: 12px;
-  line-height: 16px;
-  letter-spacing: 0.4px;
-}
-
-/* Cancel invite sits under the card's buttons, at the start, as a text button. */
-.invite-card .invite-cancel {
-  align-self: flex-start;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.25px;
 }
 
 /* Send invite: the language as a two-way choice, then the message as it will go out. */
@@ -4878,17 +4848,27 @@ main:has(.dialog-layer) {
   font-size: 14px;
   line-height: 20px;
   letter-spacing: 0.1px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--md-on-surface-variant);
 }
 
+/* The app leaves 24 px between a dialog's title and the choice under it. */
+.send-dialog .dialog-label {
+  margin-top: 24px;
+}
+
 .send-language {
-  margin: 8px 0 16px;
+  margin: 12px 0;
 }
 
 .send-dialog textarea.invite-message {
   width: 100%;
+  padding: 12px 16px;
   font-size: 14px;
   line-height: 20px;
   letter-spacing: 0.25px;
+}
+
+.send-dialog .send-copy {
+  margin-top: 12px;
 }

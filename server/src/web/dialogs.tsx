@@ -156,7 +156,7 @@ export function TextInputDialog(p: {
 /**
  * The app's LinkDialog: a centred title, the QR code on a white card, what the link is for, the
  * link itself on a tonal surface (wrapping, as the app's text does), Copy and Share, and Close.
- * An invite has Send invite (`send`, the address of that dialog) in place of Share.
+ * An invite also has Send invite under them (`send`, the address of that dialog).
  */
 export function LinkDialog({ t, close, title, explain, url, qr, send }: { t: T; close: string; title: string; explain: string; url: string; qr: string; send?: string }) {
   return (
@@ -172,18 +172,17 @@ export function LinkDialog({ t, close, title, explain, url, qr, send }: { t: T; 
             <Icon d={icons.contentCopy} size={18} />
             {t("copy")}
           </button>
-          {send ? (
-            <a class="btn tonal" href={send} id="link-send">
-              <Icon d={icons.send} size={18} />
-              {t("invite.send")}
-            </a>
-          ) : (
-            <button class="btn tonal" type="button" data-share={url} data-title={title}>
-              <Icon d={icons.share} size={18} />
-              {t("share")}
-            </button>
-          )}
+          <button class="btn tonal" type="button" data-share={url} data-title={title}>
+            <Icon d={icons.share} size={18} />
+            {t("share")}
+          </button>
         </div>
+        {send && (
+          <a class="btn filled" href={send} id="link-send">
+            <Icon d={icons.send} size={18} />
+            {t("invite.send")}
+          </a>
+        )}
       </div>
       <div class="dialog-actions">
         <a class="btn filled" href={close}>
