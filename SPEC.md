@@ -183,21 +183,21 @@ have no mark and keep counting at once, so old logs replay as they did.
 them. The amount starts at what that person owes them now and can be lowered, not raised; the
 request keeps its amount when balances move. Someone can have several open requests, each with its
 own amount and link; when together they ask for more than the debt, the dialog and the asker's card
-say so. A request has an optional **payment link**: any `https` address, added or replaced later
-(a Tikkie lasts 14 days). Known sites get their name and a badge: Tikkie (`tikkie.me`), Rabobank
-(`rabobank.nl`, `.com`), ING (`ing.nl`, `.com`), ABN AMRO (`abnamro.nl`, `.com`), bunq.me (`bunq.me`)
-and Revolut (`revolut.me`, `.com`), each a host or a subdomain of one. Any other site gets "Unknown
-payment site, check before paying". The payer's card shows the asker, the amount, the link with
-when it was added (and that it may have expired after 14 days), the asker's IBAN to copy, "Pay"
-(opens the link itself, never through a redirect) and "I paid", which records a repayment of the
-whole amount that waits as above. The asker's card has "Received" (counts at once), "Add link" or
-"Change link" and "Cancel request". A repayment that waits shows "Did you receive this from
-<payer>?" with Received and Not received to its receiver, and "Waiting for <receiver> to confirm"
-to the payer. After Not received the request is open again with "<receiver> didn't receive this
-yet" and the message. These cards lead the balances tab under "Paying back", only for the two
-people in them. A request still open after 3 days sends the payer one reminder
-(`payment.reminded`, from the server). The scheduler that adds recurring entries every 15 minutes
-also sends the reminders and confirms after 7 days.
+say so. A request has an optional **payment link**: any `https` address, added or replaced later (a
+Tikkie lasts 14 days). Known sites get their name and a badge: Tikkie (`tikkie.me`), Rabobank
+(`rabobank.nl`, `.com`), ING (`ing.nl`, `.com`), ABN AMRO (`abnamro.nl`, `.com`), bunq.me
+(`bunq.me`), Revolut (`revolut.me`, `.com`) and iDEAL (`ideal.nl`, so `pay.ideal.nl` too), each a
+host or a subdomain of one. Any other site gets "Unknown payment site, check before paying". The
+payer's card shows the asker, the amount, the link with when it was added (and that it may have
+expired after 14 days), the asker's IBAN to copy, "Pay" (opens the link itself, never through a
+redirect) and "I paid", which records a repayment of the whole amount that waits as above. The
+asker's card has "Received" (counts at once), "Add link" or "Change link" and "Cancel request". A
+repayment that waits shows "Did you receive this from <payer>?" with Received and Not received to
+its receiver, and "Waiting for <receiver> to confirm" to the payer. After Not received the request
+is open again with "<receiver> didn't receive this yet" and the message. These cards lead the
+balances tab under "Paying back", only for the two people in them. A request still open after 3 days
+sends the payer one reminder (`payment.reminded`, from the server). The scheduler that adds
+recurring entries every 15 minutes also sends the reminders and confirms after 7 days.
 
 SplitIter never learns whether a link was paid: no consumer payment link reports back to a third
 party, so there is no redirect proxy, provider API or bank feed.

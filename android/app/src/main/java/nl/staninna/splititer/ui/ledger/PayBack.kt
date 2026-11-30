@@ -270,6 +270,7 @@ fun SiteBadge(site: PaySite?) {
         "abnamro" -> "A" to Color(0xFF00716B)
         "bunq" -> "b" to Color(0xFF1F6FB2)
         "revolut" -> "R" to Color(0xFF191C1F)
+        "ideal" -> "i" to Color(0xFFCC0066)
         else -> null to MaterialTheme.colorScheme.errorContainer
     }
     Box(Modifier.size(36.dp).background(color, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {

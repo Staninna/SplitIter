@@ -313,6 +313,7 @@ export const PAY_SITES: { key: string; name: string; hosts: string[] }[] = [
   { key: "abnamro", name: "ABN AMRO", hosts: ["abnamro.nl", "abnamro.com"] },
   { key: "bunq", name: "bunq.me", hosts: ["bunq.me"] },
   { key: "revolut", name: "Revolut", hosts: ["revolut.me", "revolut.com"] },
+  { key: "ideal", name: "iDEAL", hosts: ["ideal.nl"] },
 ];
 
 /** The known payment site a link goes to, by its host or a subdomain of it; null for any other. */

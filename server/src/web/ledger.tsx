@@ -920,6 +920,7 @@ const SITE_BADGES: Record<string, [string, string]> = {
   abnamro: ["A", "#00716b"],
   bunq: ["b", "#1f6fb2"],
   revolut: ["R", "#191c1f"],
+  ideal: ["i", "#cc0066"],
 };
 
 function SiteBadge({ site }: { site: { key: string } | null }) {

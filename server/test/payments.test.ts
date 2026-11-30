@@ -197,6 +197,9 @@ describe("pay-back requests", () => {
   test("known payment sites by host", () => {
     expect(paySite("https://tikkie.me/pay/Tikkie/abc")).toEqual({ key: "tikkie", name: "Tikkie" });
     expect(paySite("https://betaalverzoek.rabobank.nl/betaalverzoek/?id=1")?.key).toBe("rabobank");
+    expect(paySite("https://ideal.nl/betalen/abc")).toEqual({ key: "ideal", name: "iDEAL" });
+    expect(paySite("https://pay.ideal.nl/transactions/abc")).toEqual({ key: "ideal", name: "iDEAL" });
+    expect(paySite("https://ideal.nl.example.com/x")).toBeNull();
     expect(paySite("https://www.ing.nl/payreq/m/?trxid=1")?.key).toBe("ing");
     expect(paySite("https://www.abnamro.nl/x")?.key).toBe("abnamro");
     expect(paySite("https://bunq.me/anna/10")?.name).toBe("bunq.me");
