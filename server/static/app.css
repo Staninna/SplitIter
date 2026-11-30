@@ -679,6 +679,7 @@ summary.list-item:active {
 }
 
 a.list-item:focus-visible,
+button.list-item:focus-visible,
 summary.list-item:focus-visible,
 details.list-item > summary:focus-visible {
   outline: 3px solid var(--md-secondary);
@@ -2441,7 +2442,8 @@ input.num.split-exact {
   margin: 0;
 }
 
-.chip.filter:has(input:focus-visible) {
+.chip.filter:has(input:focus-visible),
+a.chip.filter:focus-visible {
   outline: 3px solid var(--md-secondary);
   outline-offset: 2px;
 }
