@@ -16,6 +16,8 @@ export interface AppJob {
   pkg: string;
   apk: string;
   invite: string;
+  /** Bea's pairing link, for the screens of a normal user (`as: "bea"`). */
+  inviteBea: string;
   port: number;
   dark: boolean;
   screens: Screen[];
@@ -65,23 +67,57 @@ function dump(): string {
   throw new Error("uiautomator dump failed");
 }
 
+/**
+ * A step names a node: a test tag, or `text:Rename|Hernoemen` for a node showing one of those
+ * texts, or `desc:More|Meer` for one of those content descriptions (English first, then Dutch),
+ * for the menu items and icons the app gives no tag. See find() for `outer>inner`.
+ */
+function matches(step: string): (n: Node) => boolean {
+  if (step.startsWith("text:")) {
+    const want = step.slice(5).split("|");
+    return (n) => want.includes(n.text);
+  }
+  if (step.startsWith("desc:")) {
+    const want = step.slice(5).split("|");
+    return (n) => want.includes(n.desc);
+  }
+  return (n) => n.id === step;
+}
+
+/**
+ * The node a step names. `outer>inner` picks the `inner` node that lies inside the `outer` one,
+ * for an untagged button in a tagged row: `rule_pixel-rule-cleaning>desc:More|Meer`.
+ */
+function find(nodes: Node[], step: string): Node | undefined {
+  const cut = step.indexOf(">");
+  if (cut < 0) return nodes.find(matches(step));
+  const outer = nodes.find(matches(step.slice(0, cut)));
+  if (!outer) return undefined;
+  const [a1, b1, a2, b2] = outer.bounds;
+  const inside = (n: Node) => n.bounds[0] >= a1 && n.bounds[1] >= b1 && n.bounds[2] <= a2 && n.bounds[3] <= b2;
+  return nodes.find((n) => n !== outer && matches(step.slice(cut + 1))(n) && inside(n));
+}
+
 async function waitFor(id: string, ms = 20000): Promise<Node> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    const n = parseNodes(dump()).find((x) => x.id === id);
+    const n = find(parseNodes(dump()), id);
     if (n) return n;
     await sleep(500);
   }
   throw new Error(`no ${id} on screen after ${ms / 1000} s`);
 }
 
+/**
+ * Taps a step's node. A tab past the edge of the tab row swipes the row; any other node that is
+ * still missing after two looks drags the content up, for rows below the fold.
+ */
 async function tap(id: string, insets: Insets) {
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 8; i++) {
     const nodes = parseNodes(dump());
-    const n = nodes.find((x) => x.id === id);
+    const n = find(nodes, id);
     const [x1, y1, x2, y2] = n?.bounds ?? [0, 0, 0, 0];
-    // Fully on screen: tap the middle. A tab past the edge of the tab row: swipe the row.
-    if (n && x2 - x1 > 0 && x1 >= 0 && x2 <= insets.width) {
+    if (n && x2 - x1 > 0 && y2 - y1 > 0 && x1 >= 0 && x2 <= insets.width) {
       adb("shell", "input", "tap", String((x1 + x2) >> 1), String((y1 + y2) >> 1));
       return;
     }
@@ -89,6 +125,8 @@ async function tap(id: string, insets: Insets) {
     if (id.startsWith("tab_") && row) {
       const y = (row.bounds[1] + row.bounds[3]) >> 1;
       adb("shell", "input", "swipe", String(insets.width - 100), String(y), "100", String(y), "300");
+    } else if (i >= 2) {
+      await drag(300, insets);
     }
     await sleep(800);
   }
@@ -154,36 +192,50 @@ try {
   for (const s of job.screens.filter((x) => x.signedOut)) {
     rmSync(join(job.out, `${s.name}.app.png`), { force: true });
     try {
+      adb("shell", "am", "force-stop", job.pkg);
       adb("shell", "am", "start", "-W", "-n", activity);
       await waitFor("pair_link");
+      for (const step of s.app) {
+        await tap(step, ins);
+        await sleep(500);
+      }
       await capture(s, ins);
     } catch (e) {
       console.error(`app: ${s.name} failed: ${(e as Error).message}`);
     }
   }
-  adb("shell", "am", "force-stop", job.pkg);
-  adb("shell", "pm", "grant", job.pkg, "android.permission.POST_NOTIFICATIONS");
-  adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", job.invite, "-n", activity);
-  await tap((await waitFor("pair_button")).id, ins);
-  await waitFor(`new_ledger`);
-  await sleep(1500);
+  // Bea (a normal user) first, then Alex (the admin) on a fresh install state. Bea goes first
+  // because Alex's admin screens make her a new pairing link, which ends the one in the job.
+  const groups = [
+    { invite: job.inviteBea, screens: job.screens.filter((x) => !x.signedOut && x.as === "bea") },
+    { invite: job.invite, screens: job.screens.filter((x) => !x.signedOut && !x.as) },
+  ].filter((g) => g.screens.length);
+  for (const [gi, g] of groups.entries()) {
+    if (gi > 0) await clearData();
+    adb("shell", "am", "force-stop", job.pkg);
+    adb("shell", "pm", "grant", job.pkg, "android.permission.POST_NOTIFICATIONS");
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", g.invite, "-n", activity);
+    await tap((await waitFor("pair_button")).id, ins);
+    await waitFor(`new_ledger`);
+    await sleep(1500);
 
-  for (const s of job.screens.filter((x) => !x.signedOut)) {
-    // A screen that fails must not leave an older capture to compare against.
-    rmSync(join(job.out, `${s.name}.app.png`), { force: true });
-    try {
-      await home();
-      for (const step of s.app) {
-        await tap(step, ins);
-        await sleep(500);
+    for (const s of g.screens) {
+      // A screen that fails must not leave an older capture to compare against.
+      rmSync(join(job.out, `${s.name}.app.png`), { force: true });
+      try {
+        await home();
+        for (const step of s.app) {
+          await tap(step, ins);
+          await sleep(500);
+        }
+        if (s.scroll) {
+          await settled();
+          await drag(s.scroll, ins);
+        }
+        await capture(s, ins);
+      } catch (e) {
+        console.error(`app: ${s.name} failed: ${(e as Error).message}`);
       }
-      if (s.scroll) {
-        await settled();
-        await drag(s.scroll, ins);
-      }
-      await capture(s, ins);
-    } catch (e) {
-      console.error(`app: ${s.name} failed: ${(e as Error).message}`);
     }
   }
 } finally {

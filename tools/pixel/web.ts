@@ -156,6 +156,12 @@ export class Chrome {
     await loaded;
   }
 
+  /** Clicks something that changes the page in place (a radio, a toggle), and lets it settle. */
+  async press(selector: string) {
+    await this.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) throw new Error("no " + ${JSON.stringify(selector)}); el.click(); return true; })()`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+
   async shot(format: "png" | "jpeg" = "png"): Promise<Uint8Array> {
     const r = await this.send("Page.captureScreenshot", { format, quality: format === "jpeg" ? 80 : undefined, captureBeyondViewport: false });
     return Buffer.from(r.data, "base64");

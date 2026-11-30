@@ -100,13 +100,31 @@ try {
   const profile = join(OUT, "chrome-profile");
   rmSync(profile, { recursive: true, force: true });
   chrome = await Chrome.launch(profile, phoneFonts(join(OUT, "fonts"), SERIAL), locale === "nl" ? "nl-NL" : "en-US");
-  const fixture = await seed(base, links, locale, await receiptJpeg(chrome));
+  const fixture = await seed(base, links, locale, await receiptJpeg(chrome), { group: true });
+  // The device the seed paired first for each account ("Laptop", "Pixel 8a"): the one the app's
+  // first Revoke button names.
+  const firstDevice = async (token: string) =>
+    ((await (await fetch(`${base}/api/me/devices`, { headers: { authorization: `Bearer ${token}` } })).json()) as { id: string }[])[0]?.id ?? "";
+  const devices = { alex: await firstDevice(fixture.alex.token), bea: await firstDevice(fixture.bea.token) };
+  const fill = async (path: string) =>
+    path
+      .replaceAll("{bea}", fixture.bea.id)
+      .replaceAll("{alex}", fixture.alex.id)
+      .replaceAll("{group}", fixture.group ?? "")
+      .replaceAll("{alexDevice}", devices.alex)
+      .replaceAll("{beaDevice}", devices.bea)
+      .replaceAll("{base}", encodeURIComponent(base))
+      .replace("{beaLink}", path.includes("{beaLink}") ? encodeURIComponent(await fixture.inviteBea()) : "")
+      .replace("{alexLink}", path.includes("{alexLink}") ? encodeURIComponent(await fixture.invite()) : "");
 
   // The app, in one claim of the shared emulator.
   if (!opt["web-only"]) {
     if (!existsSync(APK)) throw new Error(`no debug APK at ${APK}; build it first (see server/README.md)`);
     const jobFile = join(DIR, "app-job.json");
-    writeFileSync(jobFile, JSON.stringify({ serial: SERIAL, pkg: PKG, apk: APK, invite: await fixture.invite(), port, dark: opt.dark, screens, out: DIR, insets }));
+    writeFileSync(
+      jobFile,
+      JSON.stringify({ serial: SERIAL, pkg: PKG, apk: APK, invite: await fixture.invite(), inviteBea: await fixture.inviteBea(), port, dark: opt.dark, screens, out: DIR, insets }),
+    );
     const p = Bun.spawnSync(
       [join(SHARED, "heavy.sh"), "run", "splititer", "--", join(SHARED, "emu.sh"), "run", "splititer", "--", "bun", join(HERE, "app.ts"), jobFile],
       { stdout: "inherit", stderr: "inherit" },
@@ -116,18 +134,20 @@ try {
 
   // The website: signed-out screens first, then signed in as the same person through the pairing page.
   await chrome.phone(CSS_WIDTH, cssHeight, insets.density, opt.dark, locale === "nl" ? "nl-NL,nl" : "en-US,en");
-  const ordered = [...screens.filter((s) => s.signedOut), ...screens.filter((s) => !s.signedOut)];
-  let signedIn = false;
+  const ordered = [...screens.filter((s) => s.signedOut), ...screens.filter((s) => !s.signedOut && !s.as), ...screens.filter((s) => s.as === "bea")];
+  let signedInAs: string | null = null;
 
   const results: Record<string, { percent: number }> = {};
   for (const s of ordered) {
-    if (!s.signedOut && !signedIn) {
-      await chrome.go(await fixture.invite());
+    const who = s.signedOut ? null : (s.as ?? "alex");
+    if (who && who !== signedInAs) {
+      await chrome.go(who === "bea" ? await fixture.inviteBea() : await fixture.invite());
       await chrome.click("form[action^='/invite/'] button");
-      signedIn = true;
+      signedInAs = who;
     }
-    await chrome.go(base + s.web);
-    if (s.scroll) await chrome.scroll(s.scroll);
+    await chrome.go(base + (await fill(s.web)));
+    for (const sel of s.webClick ?? []) await chrome.press(sel);
+    if (s.scroll ?? s.webScroll) await chrome.scroll((s.scroll ?? s.webScroll)!);
     const shot = read(await chrome.shot());
     const web = crop(shot, 0, 0, Math.min(shot.width, insets.width), shot.height);
     writeFileSync(join(DIR, `${s.name}.web.png`), write(web));
