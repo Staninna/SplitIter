@@ -74,6 +74,8 @@ export function Page(p: PageProps) {
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+          {/* No page copies for Back: a copy shows old values, so going back loads the page again. */}
+          <meta name="htmx-config" content='{"historyCacheSize":0,"refreshOnHistoryMiss":true}' />
           <meta name="theme-color" media="(prefers-color-scheme: light)" content={sf.light} />
           <meta name="theme-color" media="(prefers-color-scheme: dark)" content={sf.dark} />
           <title>{p.title === t("app") ? t("app") : `${p.title} · ${t("app")}`}</title>

@@ -310,11 +310,49 @@ document.documentElement.classList.add("js");
       if (here !== ledger && !onHome) return;
       // Leave pages with a form being filled in alone.
       if ($("#entry-form") || document.activeElement?.matches("input, textarea, select")) return;
-      if (window.htmx) {
-        htmx.ajax("GET", location.pathname + location.search, { target: "#main", select: "#main", swap: "outerHTML" });
-      }
+      // The whole page, as a boosted link swaps it: the top bar's title, the FAB and the tab title
+      // change with the ledger too.
+      if (window.htmx) htmx.ajax("GET", location.pathname + location.search, { target: "body", swap: "innerHTML" });
     });
   }
+
+  // ---- the page's head follows the account -----------------------------------------------------------
+  // A boosted link or a live refresh swaps the body only, and the head holds what the account
+  // chose too: the language (html lang) and the colour (the accent sheet, the theme-color bar).
+  // Take them from the page the server sent, so a change made elsewhere shows on the next page.
+  function syncHead(doc) {
+    const lang = doc.documentElement.getAttribute("lang");
+    if (lang) document.documentElement.setAttribute("lang", lang);
+    const next = doc.getElementById("accent-css");
+    let link = $("#accent-css");
+    if (!next) link?.remove();
+    else {
+      if (!link) {
+        link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.id = "accent-css";
+        $("#tokens-css").after(link);
+      }
+      if (link.getAttribute("href") !== next.getAttribute("href")) link.setAttribute("href", next.getAttribute("href"));
+    }
+    for (const m of doc.querySelectorAll('meta[name="theme-color"]')) {
+      const here = $(`meta[name="theme-color"][media="${m.getAttribute("media")}"]`);
+      if (here) here.setAttribute("content", m.getAttribute("content"));
+    }
+  }
+  document.addEventListener("htmx:beforeSwap", (e) => {
+    const d = e.detail;
+    if (!d.boosted && d.target !== document.body) return;
+    const html = d.serverResponse;
+    if (typeof html !== "string" || !/<html[\s>]/i.test(html)) return;
+    syncHead(new DOMParser().parseFromString(html, "text/html"));
+  });
+
+  // Back and forward show what the server has now: htmx keeps no page copies (htmx-config in the
+  // head), and a page the browser kept in its back-forward cache loads again.
+  addEventListener("pageshow", (e) => {
+    if (e.persisted) location.reload();
+  });
 
   // ---- the app's scroll behaviours: the home bar folds its large title, the FAB folds to its icon --
   let lastY = scrollY;

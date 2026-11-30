@@ -105,6 +105,12 @@ export function buildApp(store: Store, config: Config) {
   app.use("*", identify);
   app.use("*", sameOrigin);
   app.route("/api", api());
+  // Website pages show the account as it is now. A stored copy (the browser cache, or the
+  // back-forward cache on Back) would show an old language, colour or value, so none is kept.
+  app.use("*", async (c, next) => {
+    await next();
+    if (c.res.headers.get("content-type")?.startsWith("text/html")) c.res.headers.set("cache-control", "no-store");
+  });
   app.route("/", web());
   return app;
 }

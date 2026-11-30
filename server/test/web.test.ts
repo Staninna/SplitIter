@@ -182,9 +182,14 @@ describe("website", () => {
   });
 
   test("profile, password and admin", async () => {
-    expect((await req("POST", "/me", { name: "Stan", iban: "NL91 ABNA 0417 1643 00", locale: "nl" })).location).toContain("ok=");
+    expect((await req("POST", "/me", { name: "Stan", iban: "NL91 ABNA 0417 1643 00" })).location).toContain("ok=");
     expect(store.user(stan.id)!.iban).toBe("NL91ABNA0417164300");
-    expect((await req("POST", "/me", { name: "Stan", iban: "NL00 FAKE", locale: "" })).location).toContain("err=");
+    expect((await req("POST", "/me", { name: "Stan", iban: "NL00 FAKE" })).location).toContain("err=");
+    // The language is a form of its own: the pressed button is the value stored.
+    expect((await req("POST", "/me/language", { locale: "nl" })).location).toContain("ok=");
+    expect(store.user(stan.id)!.locale).toBe("nl");
+    expect((await req("POST", "/me/language", { locale: "" })).location).toContain("ok=");
+    expect(store.user(stan.id)!.locale).toBeNull();
     expect((await req("POST", "/me/password", { new: "a-good-password" })).location).toContain("ok=");
     expect(await store.checkPassword(stan.id, "a-good-password")).toBe(true);
     expect((await req("POST", "/me/password", { current: "wrong", new: "another-one-1" })).location).toContain("err=");

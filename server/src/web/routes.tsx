@@ -8,7 +8,7 @@ import QRCode from "qrcode";
 import { pairingUrl, resetUrl } from "../api";
 import { DomainError } from "../domain";
 import { COOKIE, clientIp, deviceName, type Env, normIban, prettyIban, rateLimited } from "../http";
-import { type T, translator } from "../i18n";
+import { pickLocale, type T, translator } from "../i18n";
 import { format, isCurrency } from "../money";
 import { ledgerSummary, people, peopleTotals } from "../present";
 import { type Group, newId } from "../store";
@@ -605,6 +605,11 @@ export function web() {
               </button>
             </div>
           </div>
+        </form>
+        {/* A form of its own, so the pressed button is the only locale sent and a half-typed name
+            can't hold the language back. It loads a whole page, since the language is in the
+            page's head too. */}
+        <form method="post" action="/me/language" hx-boost="false">
           <h2 class="section-title">{t("me.language")}</h2>
           <div class="segmented pad-x" role="radiogroup" aria-label={t("me.language")}>
             {languages.map((l) => (
@@ -613,8 +618,6 @@ export function web() {
               </button>
             ))}
           </div>
-          {/* After the language buttons, so a pressed one comes first in the form data. */}
-          <input type="hidden" name="locale" value={u.locale ?? ""} />
         </form>
 
         <form method="post" action="/me/accent" class="accent-form" id="colour" hx-boost="false">
@@ -780,17 +783,22 @@ export function web() {
     const f = await c.req.formData();
     const name = String(f.get("name") ?? "").trim();
     const ibanRaw = String(f.get("iban") ?? "").trim();
-    const locale = String(f.get("locale") ?? "");
     if (name.length < 1 || name.length > 60) return back(c, "/me", { err: t("me.name.invalid") });
     let iban: string | null = null;
     if (ibanRaw) {
       iban = normIban(ibanRaw);
       if (!iban) return back(c, "/me", { err: t("me.iban.invalid") });
     }
+    store.updateUser(u.id, { name, iban });
+    return back(c, "/me", { ok: t("me.saved") });
+  });
+
+  app.post("/me/language", async (c) => {
+    const locale = String((await c.req.formData()).get("locale") ?? "");
     const loc = locale === "en" || locale === "nl" ? locale : null;
-    store.updateUser(u.id, { name });
-    store.db.query("UPDATE users SET iban = ?, locale = ? WHERE id = ?").run(iban, loc, u.id);
-    return back(c, "/me", { ok: translator(loc ?? c.get("locale"))("me.saved") });
+    c.get("store").updateUser(c.get("user").id, { locale: loc });
+    // Said in the new language: the chosen one, or the browser's for "browser".
+    return back(c, "/me", { ok: translator(loc ?? pickLocale(null, c.req.header("accept-language")))("me.saved") });
   });
 
   app.post("/me/password", async (c) => {
