@@ -345,6 +345,8 @@ main {
 .tone-neg { background: var(--md-error-container); color: var(--md-on-error-container); }
 .tone-zero { background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
 .tone-strong-tertiary { background: var(--md-tertiary); color: var(--md-on-tertiary); }
+.tone-strong-primary { background: var(--md-primary); color: var(--md-on-primary); }
+.tone-strong-secondary { background: var(--md-secondary); color: var(--md-on-secondary); }
 
 /* ---- avatars and badges ------------------------------------------------------------------------------ */
 
@@ -597,12 +599,49 @@ small.help {
 
 a.list-item,
 label.list-item,
+button.list-item,
 summary.list-item,
 details.list-item > summary {
   cursor: pointer;
 }
 
+/* A row that is a button (a radio row, a row that opens a dialog): no button chrome. */
+button.list-item {
+  width: 100%;
+  border: 0;
+  margin: 0;
+  font: inherit;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The app's RadioButton at the end of a row: a 20 px ring, a 10 px dot when chosen. */
+.radio {
+  flex: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  margin: 0 2px;
+  border: 2px solid var(--md-on-surface-variant);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+
+[aria-checked="true"] > .radio {
+  border-color: var(--md-primary);
+}
+
+[aria-checked="true"] > .radio::after {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--md-primary);
+}
+
 a.list-item:hover,
+button.list-item:hover,
 label.list-item:hover,
 summary.list-item:hover,
 details.list-item > summary:hover {
@@ -611,6 +650,7 @@ details.list-item > summary:hover {
 
 /* Expressive: a pressed row rounds its corners. */
 a.list-item:active,
+button.list-item:active,
 label.list-item:active,
 summary.list-item:active {
   border-radius: 20px;
@@ -3237,15 +3277,11 @@ main {
   align-items: center;
 }
 
+/* One guest per line, every line in sight: the field grows with what is typed. */
 .guest-row textarea {
   resize: none;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.guest-row .icon-btn {
-  margin-top: 8px;
-  color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
+  field-sizing: content;
+  min-height: 0;
 }
 
 .create-btn {
@@ -3277,14 +3313,6 @@ details.admin-row > summary {
   color: var(--md-primary);
 }
 
-.new-account {
-  padding-bottom: 96px;
-}
-
-.new-account > form {
-  margin: 0 16px;
-}
-
 /* The plain extended FAB: 56 px, 16 px corners, the label in label large. */
 .fab.small {
   height: 56px;
@@ -3305,11 +3333,6 @@ details.admin-row > summary {
   max-width: 56px;
 }
 
-/* The new account form opens from the FAB, as the app's dialog does. */
-.new-account:not(:target) {
-  display: none;
-}
-
 /* The welcome pages centre on the whole screen, as the app's does. */
 .shell:has(.welcome) {
   padding-bottom: 0;
@@ -3319,4 +3342,668 @@ details.admin-row > summary {
   pointer-events: none;
   background: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
   color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
+}
+
+/* ---- dialogs, bottom sheets and menus (Dialogs.kt, the overflow menus) ------------------------------ */
+/* A page draws one when its address says `dialog=`; the scrim is a link back to the page. */
+
+.dialog-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--md-scrim) 32%, transparent);
+}
+
+.scrim.clear {
+  background: transparent;
+}
+
+/* AlertDialog: surface container high, 28 px corners, 24 px padding, 280 to 560 px wide. */
+.dialog {
+  position: relative;
+  box-sizing: border-box;
+  width: min(100%, 560px);
+  min-width: 280px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  padding: 24px;
+  border-radius: var(--shape-xl);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface-variant);
+  animation: dialog-in var(--med) var(--spring-soft);
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+.dialog-icon {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
+.dialog-title {
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: 0;
+  color: var(--md-on-surface);
+}
+
+.dialog-title.centred,
+.dialog-text.centred {
+  text-align: center;
+}
+
+.dialog-title + * {
+  margin-top: 16px;
+}
+
+.dialog-text {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.25px;
+}
+
+.dialog-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialog label.field {
+  --field-bg: var(--md-surface-container-high);
+}
+
+.dialog .field .supporting {
+  padding: 4px 16px 0;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+}
+
+.dialog .field.invalid .supporting,
+.dialog .field.invalid > span:first-child {
+  color: var(--md-error);
+}
+
+.dialog .field.invalid input {
+  box-shadow: inset 0 0 0 2px var(--md-error);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.btn.filled.danger {
+  background: var(--md-error);
+  color: var(--md-on-error);
+}
+
+/* LinkDialog and the payment QR: the code on white, the link, Copy and Share. */
+.link-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.link-body .qr-card,
+.qr-dialog .qr-card {
+  width: 200px;
+  margin: 0 auto;
+  padding: 12px;
+  border-radius: var(--shape-l);
+  background: #fff;
+}
+
+.qr-card svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.link-url {
+  font-family: ui-monospace, "Roboto Mono", monospace;
+  font-size: 13px !important;
+}
+
+.link-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.qr-amount {
+  display: block;
+  margin-top: 12px;
+  text-align: center;
+  font-size: 28px;
+  line-height: 36px;
+  color: var(--md-on-surface);
+}
+
+/* ModalBottomSheet: surface container low, 28 px top corners, the drag handle, up to 640 px wide. */
+.sheet-layer {
+  place-items: end center;
+  padding: 0;
+}
+
+.sheet {
+  position: relative;
+  box-sizing: border-box;
+  width: min(100%, 640px);
+  max-height: calc(100dvh - 72px);
+  overflow-y: auto;
+  padding: 0 0 calc(16px + env(safe-area-inset-bottom));
+  border-radius: var(--shape-xl) var(--shape-xl) 0 0;
+  background: var(--md-surface-container-low);
+  color: var(--md-on-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: sheet-in var(--med) var(--ease);
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.sheet-handle {
+  align-self: center;
+  width: 32px;
+  height: 4px;
+  margin: 22px 0;
+  border-radius: 2px;
+  background: var(--md-on-surface-variant);
+  opacity: 0.4;
+}
+
+.sheet-title {
+  padding: 0 24px 8px;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 500;
+}
+
+.sheet-subtitle {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--md-primary);
+}
+
+.sheet-text {
+  padding: 0 24px 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--md-on-surface-variant);
+}
+
+.sheet > .sheet-subtitle,
+.sheet-form {
+  padding: 0 24px;
+}
+
+.sheet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sheet label.field {
+  --field-bg: var(--md-surface-container-low);
+}
+
+.sheet .list {
+  margin: 0 16px;
+}
+
+.sheet .row-form {
+  display: contents;
+}
+
+.sheet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 24px;
+}
+
+.cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px 0 4px;
+  border-radius: var(--shape-full);
+  background: var(--md-surface-container-high);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.field-row {
+  display: flex;
+  gap: 8px;
+}
+
+.field-row .grow {
+  flex: 1;
+}
+
+.emoji-field {
+  width: 88px;
+}
+
+.person-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 24px;
+}
+
+.person-buttons form {
+  display: contents;
+}
+
+.person-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 84px;
+  padding: 8px 0;
+  border: 0;
+  border-radius: var(--shape-l);
+  background: none;
+  color: var(--md-on-surface);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.person-button span:last-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* DropdownMenu: surface container high, 16 px corners, 48 px items with a leading icon. */
+.menu-layer {
+  display: block;
+  padding: 0;
+}
+
+.dropdown {
+  position: absolute;
+  top: 56px;
+  right: 8px;
+  min-width: 112px;
+  max-width: 280px;
+  padding: 8px 0;
+  border-radius: var(--shape-l);
+  background: var(--md-surface-container-high);
+  box-shadow: 0 2px 6px 2px rgb(0 0 0 / 0.15), 0 1px 2px rgb(0 0 0 / 0.3);
+  animation: menu-in var(--fast) var(--ease);
+  transform-origin: top right;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+.dropdown form {
+  display: contents;
+}
+
+.dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--md-on-surface);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.1px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dropdown-item .icon {
+  color: var(--md-on-surface-variant);
+}
+
+.dropdown-item.danger,
+.dropdown-item.danger .icon {
+  color: var(--md-error);
+}
+
+.dropdown-item.disabled,
+.dropdown-item:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.dropdown-item:not(.disabled):not(:disabled):hover {
+  background: color-mix(in srgb, var(--md-on-surface) var(--state-hover), transparent);
+}
+
+/* A page under a dialog doesn't scroll. */
+body:has(.dialog-layer) {
+  overflow: hidden;
+}
+
+/* ---- rows from the app's building blocks (parts.tsx) ----------------------------------------------- */
+
+.section-header.with-end .grow {
+  flex: 1;
+}
+
+.section-count {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--md-on-surface-variant);
+}
+
+/* ActionRow: one row on its own, the icon on a primary cookie, the title emphasised. */
+.action-row {
+  margin-top: 8px;
+  margin-bottom: 8px;
+}
+
+.action-row .li-title {
+  font-weight: 600;
+}
+
+/* A title with pills after it (You, Guest, Left, Admin, Stopped). */
+.title-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.title-pills .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-pill.tone-primary { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.tag-pill.tone-tertiary { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+.tag-pill.tone-neg { background: var(--md-error-container); color: var(--md-on-error-container); }
+.tag-pill.tone-zero { background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
+
+.row-end {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  margin-right: -8px;
+}
+
+.li-sub .sub-line,
+.li-sub .rule-when {
+  display: block;
+}
+
+.rule-when.next {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  color: var(--md-primary);
+}
+
+.rule-row.stopped .li-title,
+.member-row.left .li-title {
+  color: var(--md-on-surface-variant);
+}
+
+.rule-amount {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: 0.15px;
+}
+
+/* The people on a hero: the avatar, a name in headline medium, the email under it. */
+.hero-person {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  width: 100%;
+}
+
+.hero-person-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hero-name {
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.hero-email {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.25px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero-title {
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 600;
+}
+
+.av-80 { width: 80px; height: 80px; font-size: 32px; line-height: 40px; font-weight: 400; }
+.av-32 { width: 32px; height: 32px; font-size: 14px; }
+.av-26 { width: 26px; height: 26px; font-size: 12px; }
+.av-24 { width: 24px; height: 24px; font-size: 11px; }
+
+/* AvatarStack: overlapping avatars in rings of the card's colour. */
+.avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.stack-ring {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  padding: 2px;
+  background: var(--ring, var(--md-surface-container));
+}
+
+.stack-ring + .stack-ring {
+  margin-left: -10px;
+}
+
+.ring-secondary { --ring: var(--md-secondary-container); }
+
+.stack-more {
+  min-width: 30px;
+  height: 30px;
+  box-sizing: border-box;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
+  background: var(--md-surface-container-highest);
+}
+
+/* FormCard: a 28 px card with fields and a small title. */
+.form-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 16px;
+  padding: 16px;
+}
+
+.card-subtitle {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--md-primary);
+}
+
+.card-text {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--md-on-surface-variant);
+}
+
+.form-card .field-row {
+  align-items: center;
+}
+
+.form-card .field-row .btn {
+  margin-top: 8px;
+}
+
+.chip-form {
+  display: contents;
+}
+
+/* The app's Switch: a 52 by 32 px track, a thumb that grows when on. */
+.switch-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.switch-track {
+  position: relative;
+  box-sizing: border-box;
+  width: 52px;
+  height: 32px;
+  border-radius: 16px;
+  border: 2px solid var(--md-outline);
+  background: var(--md-surface-container-highest);
+  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--md-outline);
+  transition: all var(--med) var(--spring);
+}
+
+[aria-checked="true"] > .switch-track {
+  border-color: var(--md-primary);
+  background: var(--md-primary);
+}
+
+[aria-checked="true"] > .switch-track .switch-thumb {
+  top: 2px;
+  left: 22px;
+  width: 24px;
+  height: 24px;
+  background: var(--md-on-primary);
+}
+
+/* The notifications row shows the badge for its state. */
+.push-badge .push-on,
+#push-card[data-state="on"] .push-badge .push-off {
+  display: none;
+}
+
+#push-card[data-state="on"] .push-badge .push-on {
+  display: contents;
+}
+
+.push-badge .push-off {
+  display: contents;
+}
+
+.colour-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0 16px;
+  padding: 16px;
+}
+
+.colour-help,
+.colour-note {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--md-on-surface-variant);
+}
+
+.colour-card .btn {
+  align-self: flex-start;
+}
+
+.page-end {
+  height: 48px;
+}
+
+/* A row that leads somewhere as a whole, with buttons of its own at the end. */
+.row-link {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.list-item:has(> .row-link) {
+  cursor: pointer;
+}
+
+.list-item:has(> .row-link) .row-end {
+  position: relative;
 }

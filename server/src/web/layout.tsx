@@ -142,16 +142,16 @@ export function initials(name: string, letters = 1): string {
     .toUpperCase();
 }
 
-export type AvatarSize = 36 | 40 | 44 | 48 | 56 | 72;
+export type AvatarSize = 24 | 26 | 32 | 36 | 40 | 44 | 48 | 56 | 72 | 80;
 
 /**
  * Initials on a Material shape in a tonal colour, both picked from `id` (the name by default) the
  * way the app picks them, so a person or ledger looks the same in both.
  */
-export function Avatar({ name, id, size = 40, letters = 1 }: { name: string; id?: string; size?: AvatarSize; letters?: number }) {
+export function Avatar({ name, id, size = 40, letters = 1, tone }: { name: string; id?: string; size?: AvatarSize; letters?: number; tone?: string }) {
   const key = id ?? name;
   return (
-    <span class={`avatar av-${size} ${shapeClass(avatarShape(key))} tone-${avatarTone(key)}`} aria-hidden="true">
+    <span class={`avatar av-${size} ${shapeClass(avatarShape(key))} tone-${tone ?? avatarTone(key)}`} aria-hidden="true">
       {initials(name, letters)}
     </span>
   );
@@ -184,7 +184,7 @@ export function AvatarToggle(p: { name: string; label: string; input: "radio" | 
 }
 
 /** An emoji or icon on a tonal Material shape, for entry kinds and categories. */
-export function Badge({ shape, tone, size = 44, children }: { shape: ShapeName; tone: string; size?: 40 | 44 | 48 | 56 | 64; children?: Child }) {
+export function Badge({ shape, tone, size = 44, children }: { shape: ShapeName; tone: string; size?: 32 | 40 | 44 | 48 | 56 | 64; children?: Child }) {
   return (
     <span class={`badge av-${size} ${shapeClass(shape)} tone-${tone}`} aria-hidden="true">
       {children}
@@ -244,8 +244,15 @@ export function HeroChip({ icon, children }: { icon?: string; children?: Child }
   );
 }
 
-/** A section heading over a group of rows, in the primary colour. */
-export function SectionHeader({ children, id }: { children?: Child; id?: string }) {
+/** The app's SectionHeader: a title in the primary colour, with something at its end (a count). */
+export function SectionHeader({ children, id, end }: { children?: Child; id?: string; end?: Child }) {
+  if (end)
+    return (
+      <h2 class="section-header with-end" id={id}>
+        <span class="grow">{children}</span>
+        {end}
+      </h2>
+    );
   return (
     <h2 class="section-header" id={id}>
       {children}

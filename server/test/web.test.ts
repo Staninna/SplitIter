@@ -30,7 +30,7 @@ const req = async (method: string, path: string, form?: Record<string, string | 
   );
   const set = res.headers.get("set-cookie");
   if (set?.startsWith("splititer=")) cookie = set.split(";")[0];
-  return { status: res.status, location: res.headers.get("location"), text: await res.text() };
+  return { status: res.status, location: res.headers.get("location"), headers: res.headers, text: await res.text() };
 };
 
 describe("website", () => {
@@ -143,10 +143,13 @@ describe("website", () => {
       { member: a, amount: 5000 },
     ]);
 
-    // A bad form comes back with a message, not a crash.
+    // A bad form comes back with a message and what was typed, not a crash, and htmx keeps the
+    // form's address.
     const bad = await req("POST", `/l/${ledgerId}/save`, { kind: "expense", title: "X", amount: "abc", currency: "EUR", date: "2026-11-20", payer: s });
-    expect(bad.status).toBe(303);
-    expect(bad.location).toContain("err=");
+    expect(bad.status).toBe(200);
+    expect(bad.headers.get("hx-push-url")).toBe("false");
+    expect(bad.text).toContain("Type an amount above zero.");
+    expect(bad.text).toContain('value="abc"');
 
     // Settle up records a payment and zeroes the balance.
     const page = await req("GET", `/l/${ledgerId}?tab=balances`);
@@ -184,8 +187,16 @@ describe("website", () => {
   test("profile, password and admin", async () => {
     expect((await req("POST", "/me", { name: "Stan", iban: "NL91 ABNA 0417 1643 00" })).location).toContain("ok=");
     expect(store.user(stan.id)!.iban).toBe("NL91ABNA0417164300");
-    expect((await req("POST", "/me", { name: "Stan", iban: "NL00 FAKE" })).location).toContain("err=");
-    // The language is a form of its own: the pressed button is the value stored.
+    // The name and IBAN dialogs post one field each; a refused one comes back in its dialog.
+    const badIban = await req("POST", "/me", { iban: "NL00 FAKE" });
+    expect(badIban.text).toContain("That IBAN is not valid.");
+    expect(badIban.text).toContain('value="NL00 FAKE"');
+    expect(store.user(stan.id)!.iban).toBe("NL91ABNA0417164300");
+    expect((await req("POST", "/me", { name: "Stanley" })).location).toContain("ok=");
+    expect(store.user(stan.id)!.name).toBe("Stanley");
+    expect(store.user(stan.id)!.iban).toBe("NL91ABNA0417164300");
+    expect((await req("POST", "/me", { name: "Stan" })).location).toContain("ok=");
+    // The language is a form of its own, so a half-typed name can't hold it back.
     expect((await req("POST", "/me/language", { locale: "nl" })).location).toContain("ok=");
     expect(store.user(stan.id)!.locale).toBe("nl");
     expect((await req("POST", "/me/language", { locale: "" })).location).toContain("ok=");
@@ -272,7 +283,8 @@ describe("one colour for the account", () => {
     const page = await req("GET", "/me");
     expect(page.text).toContain("your account, on the website and all your devices");
     expect(page.text).toContain('name="accent"');
-    expect(page.text).toContain('type="color"');
+    // Any colour is the app's dialog, with its own address.
+    expect((await req("GET", "/me?dialog=colour")).text).toContain('name="custom"');
     expect(page.text).not.toContain("/theme/");
 
     // A preset.
@@ -293,7 +305,10 @@ describe("one colour for the account", () => {
     expect(me().accent).toBe("abcdef");
 
     // Bad input changes nothing.
-    expect((await req("POST", "/me/accent", { accent: "custom", custom: "red", custom_was: "#000000" })).location).toContain("err=");
+    const red = await req("POST", "/me/accent", { accent: "custom", custom: "red" });
+    expect(red.location).toBeNull();
+    expect(red.text).toContain('class="field hex-field invalid"');
+    expect(red.text).toContain('value="red"');
     expect((await req("POST", "/me/accent", { accent: "<script>", custom: "#abcdef", custom_was: "#abcdef" })).location).toContain("err=");
     expect(me().accent).toBe("abcdef");
 
@@ -316,8 +331,8 @@ describe("one colour for the account", () => {
       app.fetch(new Request("https://split.test/theme/system.css", { headers: withCookie ? { cookie } : {} }));
 
     const page = await req("GET", "/me");
-    expect(page.text).toContain("System colours are on");
-    expect(page.text).toContain("Pixel 9");
+    expect(page.text).toContain('id="system-colours"');
+    expect(page.text).toContain("System colours from the wallpaper of Pixel 9");
     // No swatch is the current one, since the website can't pick system colours.
     expect(page.text).not.toMatch(/name="accent"[^>]*checked/);
 
@@ -428,21 +443,20 @@ describe("groups on the website", () => {
     const piet = store.createUser("Piet", false);
     const page = await req("GET", "/admin");
     expect(page.text).toContain("No groups yet");
-    expect(page.text).toContain("In no group");
+    expect((await req("GET", `/admin/u/${olga.id}`)).text).toContain("In no group");
 
-    expect((await req("POST", "/admin/groups", { name: "" })).location).toContain("err=");
-    const made = await req("POST", "/admin/groups", { name: "Neighbours" });
+    // A refused name comes back in its dialog.
+    const empty = await req("POST", "/admin/groups", { name: " " });
+    expect(empty.location).toBeNull();
+    expect(empty.text).toContain('class="dialog-layer"');
+    await req("POST", "/admin/groups", { name: "Neighbours" });
     const g = groupId("Neighbours");
-    expect(made.location).toBe(`/admin?open=${g}#group-${g}`);
-    // The group's row is open when the page comes back.
-    expect((await req("GET", made.location!)).text).toContain(`id="group-${g}" open=""`);
     await req("POST", `/admin/groups/${g}`, { action: "add", user: olga.id });
     await req("POST", "/admin/groups/join", { group: g, user: piet.id });
     expect(store.group(g)!.users.map((u) => u.name)).toEqual(["Olga", "Piet"]);
 
-    const after = (await req("GET", "/admin")).text;
-    expect(after).toContain(`id="group-${g}"`);
-    expect(after).toMatch(/class="chip input"[^>]*title="Take Olga out of Neighbours"/);
+    expect((await req("GET", "/admin")).text).toContain(`href="/admin/g/${g}"`);
+    expect((await req("GET", `/admin/u/${olga.id}`)).text).toMatch(/class="chip input selected"[^>]*title="Take Olga out of Neighbours"/);
     await req("POST", `/admin/groups/${g}`, { action: "rename", name: "Street" });
     expect(store.group(g)!.name).toBe("Street");
     await req("POST", `/admin/groups/${g}`, { action: "remove", user: piet.id, back: "users" });
@@ -474,7 +488,9 @@ describe("groups on the website", () => {
       expect(page).not.toContain("No one to add yet");
       // A forged form with Sam in it is refused by the server.
       const forged = await req("POST", "/new", { kind: "group", name: "Sneaky", currency: "EUR", users: [rosa.id, sam.id] });
-      expect(forged.location).toContain("err=");
+      expect(forged.location).toBeNull();
+      expect(forged.text).toContain('class="notice error"');
+      expect(forged.text).toContain('value="Sneaky"');
       const made = await req("POST", "/new", { kind: "group", name: "Rent", currency: "EUR", users: [rosa.id] });
       const id = made.location!.split("/").pop()!;
       const more = (await req("GET", `/l/${id}?tab=members`)).text;
@@ -488,10 +504,13 @@ describe("groups on the website", () => {
   test("admins rename accounts and sign out their devices", async () => {
     const tess = store.createUser("Tess", false);
     const d = store.redeemInvite(store.createInvite(tess.id, "pair"), "Tess's tablet")!;
-    expect((await req("GET", "/admin")).text).toContain("Tess&#39;s tablet");
+    expect((await req("GET", `/admin/u/${tess.id}`)).text).toContain("Tess&#39;s tablet");
     await req("POST", `/admin/users/${tess.id}`, { action: "name", name: "Tessa" });
     expect(store.user(tess.id)!.name).toBe("Tessa");
-    expect((await req("POST", `/admin/users/${tess.id}`, { action: "name", name: " " })).location).toContain("err=");
+    const blank = await req("POST", `/admin/users/${tess.id}`, { action: "name", name: " " });
+    expect(blank.location).toBeNull();
+    expect(blank.text).toContain('class="notice error"');
+    expect(store.user(tess.id)!.name).toBe("Tessa");
     await req("POST", `/admin/devices/${d.device}/revoke`);
     expect(store.auth(d.token)).toBeNull();
   });
@@ -515,7 +534,9 @@ describe("groups on the website", () => {
       repeat_mode: "confirm",
       repeat_end: "",
     };
-    expect((await req("POST", `/l/${id}/rules/save`, { ...base, repeat: "" })).location).toContain("err=");
+    const noRepeat = await req("POST", `/l/${id}/rules/save`, { ...base, repeat: "" });
+    expect(noRepeat.location).toBeNull();
+    expect(noRepeat.text).toContain('class="notice error"');
     const before = store.ledgers.get(id)!.entries.size;
     expect((await req("POST", `/l/${id}/rules/save`, { ...base, repeat: "month" })).location).toBe(`/l/${id}?tab=recurring`);
     const rule = [...store.ledgers.get(id)!.rules.values()].find((r) => r.template.title === "Gym")!;

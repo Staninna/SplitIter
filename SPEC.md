@@ -283,19 +283,42 @@ requesting user's locale.
 
 ## Website
 
-Server-rendered with Hono JSX, htmx for partial updates, no client build. It works as a mobile site
-first. It follows **Material 3 Expressive** with its own stylesheet on generated tokens: tonal
-colour roles (light and dark), the Expressive shape scale (pill buttons, 28 px cards, shape change on
-press), emphasised type, spring-like motion, top app bar, FAB, navigation bar on phones and rail on
-wide screens, bottom sheets as `<dialog>`.
+Server-rendered with Hono JSX, htmx for partial updates (`hx-boost` on the body), no client build.
+It works as a mobile site first and copies the Android app screen by screen. It follows **Material 3
+Expressive** with its own stylesheet on generated tokens: tonal colour roles (light and dark), the
+Expressive shape scale (pill buttons, 28 px cards, shape change on press), emphasised type,
+spring-like motion, top app bar and FAB.
 
-Pages: home (ledgers, per-person totals), ledger (entries, balances and settle, activity, stats
-with quick ranges and any date range, rules, members), entry form, repeating-entry form (new and
-edit), entry history, new ledger, profile (name, IBAN, language, colour, devices, pair another
-device, notifications), admin (users with their groups and devices, groups), pairing.
+Pages: sign-in (a pasted pairing link goes through `/pair` to its `/invite/<token>` page, or email
+and password), pairing, password reset, home (net balance, per-person totals, ledgers), ledger,
+entry form, repeating-entry form (new and edit), entry history, new ledger, profile (name, IBAN,
+email, password, colour, language, notifications, devices, pair another device, server), admin
+(accounts and groups), one account (`/admin/u/<id>`: name, email, admin, disabled, groups, links,
+devices) and one group (`/admin/g/<id>`: name, people, delete).
 
-The navigation bar holds destinations only (home, profile, admin); creating a ledger or an entry is
-the FAB. Full-screen forms (new ledger, entry form) hide the navigation bar and show a close icon.
+A ledger has the app's tabs: entries, balances (with settle up), stats (quick ranges and any date
+range), recurring, members and activity. The top bar's menu has the app's items: rename (groups
+only), categories, archive or unarchive, and the two exports.
+
+The app's dialogs, bottom sheets and menus are on the website too, each with an address of its
+own: the page's address plus `dialog=` and what the dialog needs (`?tab=members&dialog=member&m=…`).
+A link opens one, the scrim, Cancel and Escape lead back to the page under it, and its form posts
+where the page's forms post, then returns to the page it was opened on. Renaming a ledger or a
+guest, adding a member or a category, marking a payment, stopping a rule, deleting an entry,
+leaving, and on the profile the name, IBAN, password and any colour all go through one, as in the
+app.
+
+There is no navigation bar, as in the app. Home's top bar leads to the profile and, for admins, to
+admin; other pages have a back arrow. Creating a ledger, an entry or an account is the FAB.
+Full-screen forms (new ledger, entry form) show a close icon instead.
+
+A form the server refuses comes back with what was typed and the reason, in place of a redirect
+that would drop it; the address bar keeps the form's page. The language buttons are a form of their
+own and load a whole page. Open tabs refresh the whole page body when another person changes a
+ledger in view, so titles and the FAB follow too; a page with a form being filled in waits.
+
+The notifications switch shows this browser's push subscription. On every visit the page sends it
+to the server again, which keeps them the same; when the server refuses it, the page turns it off.
 
 **One colour for the account.** The colour belongs to the account, so the website and every device
 show the same one. It is the default theme, a seed (a preset swatch or any colour, stored in

@@ -5,16 +5,18 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, setCookie } from "hono/cookie";
 import QRCode from "qrcode";
-import { pairingUrl, resetUrl } from "../api";
+import { pairingUrl } from "../api";
 import { DomainError } from "../domain";
-import { COOKIE, clientIp, deviceName, type Env, normIban, prettyIban, rateLimited } from "../http";
+import { COOKIE, clientIp, deviceName, type Env, normIban, rateLimited } from "../http";
 import { pickLocale, type T, translator } from "../i18n";
 import { format, isCurrency } from "../money";
 import { ledgerSummary, people, peopleTotals } from "../present";
-import { type Group, newId } from "../store";
+import { newId } from "../store";
 import { normAccent, pageTheme } from "../theme";
-import { Avatar, BalanceEnd, Empty, HeroCard, HeroChip, Icon, icons, mediumDateTime, moneyTone, Notice, Page, relTime, SectionHeader } from "./layout";
+import { Avatar, BalanceEnd, Empty, HeroCard, HeroChip, Icon, icons, moneyTone, Notice, Page, SectionHeader } from "./layout";
+import { adminRoutes } from "./admin";
 import { ledgerRoutes } from "./ledger";
+import { profilePage } from "./profile";
 
 export type WebCtx = Context<Env>;
 
@@ -65,8 +67,19 @@ export function back(c: WebCtx, to: string, msg?: { err?: string; ok?: string })
   return c.redirect(u.pathname + u.search + u.hash, 303);
 }
 
-export function Flash({ c }: { c: WebCtx }) {
-  const err = c.req.query("err");
+/**
+ * A refused form: the page again, with what was typed and why, in place of a redirect that would
+ * drop it. The address bar keeps the form's page, so a reload starts it fresh.
+ */
+export async function refused(c: WebCtx, page: Promise<Response> | Response) {
+  const res = await page;
+  res.headers.set("HX-Push-Url", "false");
+  return res;
+}
+
+/** The message from back(), or `err` when a form comes back with what was typed in it. */
+export function Flash({ c, err: typedErr }: { c: WebCtx; err?: string }) {
+  const err = typedErr ?? c.req.query("err");
   const ok = c.req.query("ok");
   return (
     <>
@@ -76,7 +89,19 @@ export function Flash({ c }: { c: WebCtx }) {
   );
 }
 
-export const errMsg = (e: unknown) => (e instanceof DomainError ? e.message : "something went wrong");
+/**
+ * A refused change in the reader's language. The domain's messages are the API's, in English;
+ * the ones a website form can meet are translated here, the rest keep their English detail.
+ */
+export function errMsg(e: unknown, t: T): string {
+  if (!(e instanceof DomainError)) return t("error.title");
+  const length = e.message.match(/^\w+ must be (\d+) to (\d+) characters$/);
+  if (length) return t("error.length", { min: length[1], max: length[2] });
+  if (e.code === "not_visible") return t("error.notvisible");
+  if (e.code === "forbidden") return t("error.forbidden");
+  const english = t("error.title") === translator("en")("error.title");
+  return english ? e.message : `${t("error.title")}: ${e.message}`;
+}
 
 export async function qrSvg(text: string): Promise<string> {
   return QRCode.toString(text, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#191c1a", light: "#ffffff" } });
@@ -88,61 +113,6 @@ function signIn(c: WebCtx, token: string) {
 }
 
 export const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "RON", "ISK", "JPY", "CAD", "AUD", "NZD", "TRY", "THB", "IDR", "MXN", "BRL", "ZAR", "INR", "CNY", "KRW", "SGD"];
-
-export function LinkBox({ url, qr, t }: { url: string; qr: string; t: T }) {
-  return (
-    <div class="linkbox">
-      <div class="qr" dangerouslySetInnerHTML={{ __html: qr }} />
-      <div class="row">
-        <input class="grow mono" value={url} readonly aria-label="link" />
-        <button class="btn tonal" type="button" data-copy={url} data-copied={t("copied")}>
-          <Icon d={icons.copy} size={18} /> {t("copy")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** The admin page with one user's or group's row open, to go back to after an action on it. */
-const userRow = (id: string) => (id ? `/admin?open=${encodeURIComponent(id)}#user-${id}` : "/admin");
-const groupRow = (id: string) => `/admin?open=${encodeURIComponent(id)}#group-${id}`;
-
-/** One account's groups on the admin page: a chip per group to take them out, and a way in to another. */
-function UserGroups({ t, user, groups, mine }: { t: T; user: { id: string; name: string }; groups: Group[]; mine: { id: string; name: string }[] }) {
-  const others = groups.filter((g) => !mine.some((m) => m.id === g.id));
-  return (
-    <div class="stack-tight">
-      <span class="field-label">{t("admin.user.groups")}</span>
-      <div class="chips">
-        {mine.length === 0 && <span class="help">{t("admin.user.nogroups")}</span>}
-        {mine.map((g) => (
-          <form method="post" action={`/admin/groups/${g.id}`} class="chip-form">
-            <input type="hidden" name="action" value="remove" />
-            <input type="hidden" name="user" value={user.id} />
-            <input type="hidden" name="back" value="users" />
-            <button class="chip input" type="submit" title={t("admin.group.remove", { name: user.name, group: g.name })}>
-              <span>{g.name}</span>
-              <Icon d={icons.close} size={18} />
-            </button>
-          </form>
-        ))}
-      </div>
-      {others.length > 0 && (
-        <form method="post" action="/admin/groups/join" class="row">
-          <input type="hidden" name="user" value={user.id} />
-          <select name="group" class="grow" aria-label={t("admin.user.addgroup")}>
-            {others.map((g) => (
-              <option value={g.id}>{g.name}</option>
-            ))}
-          </select>
-          <button class="btn tonal" type="submit">
-            {t("admin.user.addgroup")}
-          </button>
-        </form>
-      )}
-    </div>
-  );
-}
 
 /**
  * The welcome pages (the app's WelcomeScreen): its mark, the name in display type, a line of text
@@ -443,15 +413,20 @@ export function web() {
   });
 
   // ---- new ledger -----------------------------------------------------------------------------------
-  app.get("/new", (c) => {
+  app.get("/new", (c) => newLedger(c, c.req.query("kind") === "direct" ? "direct" : "group"));
+
+  /** The new-ledger page; `typed` is a refused one, shown with what was typed and why. */
+  function newLedger(c: WebCtx, kind: "group" | "direct", typed?: { f: FormData; err: string }) {
     const t = tr(c);
     const store = c.get("store");
     const u = c.get("user");
     const others = store.pickable(u.id);
-    const kind = c.req.query("kind") === "direct" ? "direct" : "group";
+    const was = (k: string) => (typed ? String(typed.f.get(k) ?? "") : "");
+    const picked = new Set(typed ? typed.f.getAll("users").map(String) : []);
+    const currency = (typed && was("currency")) || "EUR";
     return c.html(
       <Page {...base(c)} title={t("new.title")} nav={null} back="/">
-        <Flash c={c} />
+        <Flash c={c} err={typed?.err} />
         <form method="post" action="/new" class="new-form">
           <input type="hidden" name="kind" value={kind} />
           <nav class="segmented" aria-label={t("new.title")}>
@@ -466,14 +441,14 @@ export function web() {
           {kind === "group" && (
             <label class="field new-name">
               <span>{t("new.name")}</span>
-              <input name="name" required maxlength={100} />
+              <input name="name" required maxlength={100} value={was("name")} />
             </label>
           )}
           <label class="field new-currency">
             <span>{t("new.currency")}</span>
             <select name="currency">
               {CURRENCIES.map((x) => (
-                <option value={x} selected={x === "EUR"}>
+                <option value={x} selected={x === currency}>
                   {x}
                 </option>
               ))}
@@ -486,7 +461,7 @@ export function web() {
               {others.length === 0 && <NobodyToPick t={t} />}
               {others.map((o) => (
                 <label class="check-row">
-                  <input type="checkbox" name="users" value={o.id} />
+                  <input type="checkbox" name="users" value={o.id} checked={picked.has(o.id)} />
                   <span>{o.name}</span>
                 </label>
               ))}
@@ -495,11 +470,10 @@ export function web() {
               <div class="guest-row">
                 <label class="field grow">
                   <span>{t("new.name")}</span>
-                  <textarea name="guests" rows={1}></textarea>
+                  <textarea name="guests" rows={1}>
+                    {was("guests")}
+                  </textarea>
                 </label>
-                <span class="icon-btn" aria-hidden="true">
-                  <Icon d={icons.add} />
-                </span>
               </div>
             </>
           ) : (
@@ -508,13 +482,13 @@ export function web() {
               {others.length === 0 && <NobodyToPick t={t} />}
               {others.map((o) => (
                 <label class="check-row">
-                  <input type="radio" name="with" value={o.id} />
+                  <input type="radio" name="with" value={o.id} checked={was("with") === o.id} />
                   <span>{o.name}</span>
                 </label>
               ))}
               <label class="field">
                 <span>{t("new.with.guest")}</span>
-                <input name="guest" maxlength={60} />
+                <input name="guest" maxlength={60} value={was("guest")} />
               </label>
             </>
           )}
@@ -524,7 +498,7 @@ export function web() {
         </form>
       </Page>,
     );
-  });
+  }
 
   app.post("/new", async (c) => {
     const store = c.get("store");
@@ -532,7 +506,8 @@ export function web() {
     const f = await c.req.formData();
     const kind = f.get("kind") === "direct" ? "direct" : "group";
     const currency = String(f.get("currency") ?? "EUR");
-    if (!isCurrency(currency)) return back(c, "/new", { err: "currency" });
+    const refuse = (err: string) => refused(c, newLedger(c, kind, { f, err }));
+    if (!isCurrency(currency)) return refuse(tr(c)("new.currency.invalid"));
     const members: { id: string; name: string; user: string | null }[] = [{ id: newId(), name: u.name, user: u.id }];
     if (kind === "group") {
       for (const id of f.getAll("users")) {
@@ -549,7 +524,7 @@ export function web() {
       if (o && !o.disabled && o.id !== u.id) members.push({ id: newId(), name: o.name, user: o.id });
       else {
         const g = String(f.get("guest") ?? "").trim();
-        if (!g) return back(c, "/new?kind=direct", { err: tr(c)("new.with.need") });
+        if (!g) return refuse(tr(c)("new.with.need"));
         members.push({ id: newId(), name: g.slice(0, 60), user: null });
       }
     }
@@ -557,202 +532,13 @@ export function web() {
     try {
       store.append(id, { id: newId(), type: "ledger.created", data: { kind, name: String(f.get("name") ?? ""), currency, members } }, u.id);
     } catch (e) {
-      return back(c, `/new?kind=${kind}`, { err: errMsg(e) });
+      return refuse(errMsg(e, tr(c)));
     }
     return c.redirect(`/l/${id}`, 303);
   });
 
   // ---- profile --------------------------------------------------------------------------------------
-  app.get("/me", async (c) => {
-    const t = tr(c);
-    const locale = c.get("locale");
-    const store = c.get("store");
-    const u = c.get("user");
-    const device = c.get("device");
-    const devices = store.devices(u.id);
-    const link = c.req.query("link");
-    const colour = store.colour(u.id);
-    const accent = colour.mode === "seed" ? colour.accent : null;
-    const system = colour.mode === "system" ? colour : null;
-    // With system colours on, no swatch here is the current one.
-    const preset = system ? null : ACCENTS.find((a) => a.hex === (accent ?? ACCENTS[0].hex));
-    const sourceName = system?.device ? (store.deviceName(system.device) ?? "?") : "?";
-    const publicUrl = c.get("config").publicUrl;
-    const languages = [
-      { value: "", label: t("me.language.browser") },
-      { value: "en", label: "English" },
-      { value: "nl", label: "Nederlands" },
-    ];
-    return c.html(
-      <Page {...base(c)} title={t("me.profile")} nav="me" back="/">
-        <Flash c={c} />
-        <form method="post" action="/me" class="profile-form">
-          <h2 class="section-title">{t("me.you")}</h2>
-          <div class="pad stack-tight">
-            <label class="field">
-              <span>{t("me.yourname")}</span>
-              <input name="name" value={u.name} required maxlength={60} autocomplete="name" />
-            </label>
-            <label class="field">
-              <span>{t("me.iban")}</span>
-              <input name="iban" value={u.iban ? prettyIban(u.iban) : ""} autocomplete="off" spellcheck={false} />
-              <small class="supporting">{t("me.iban.hint")}</small>
-            </label>
-            {u.email && <p class="t-body-m">{t("me.email", { email: u.email })}</p>}
-            <div>
-              <button class="btn filled" type="submit">
-                {t("save")}
-              </button>
-            </div>
-          </div>
-        </form>
-        {/* A form of its own, so the pressed button is the only locale sent and a half-typed name
-            can't hold the language back. It loads a whole page, since the language is in the
-            page's head too. */}
-        <form method="post" action="/me/language" hx-boost="false">
-          <h2 class="section-title">{t("me.language")}</h2>
-          <div class="segmented pad-x" role="radiogroup" aria-label={t("me.language")}>
-            {languages.map((l) => (
-              <button class={(u.locale ?? "") === l.value ? "seg active" : "seg"} type="submit" name="locale" value={l.value} aria-pressed={(u.locale ?? "") === l.value ? "true" : "false"}>
-                <span>{l.label}</span>
-              </button>
-            ))}
-          </div>
-        </form>
-
-        <form method="post" action="/me/accent" class="accent-form" id="colour" hx-boost="false">
-          <h2 class="section-title">{t("me.colour")}</h2>
-          <div class="pad">
-            <p class="t-body-s muted">{t("me.colour.help")}</p>
-            <div class="swatches" role="radiogroup" aria-label={t("me.colour")}>
-              <span class={system ? "swatch system chosen" : "swatch system"} title={t("me.colour.system.phone")} aria-label={t("colour.system")}>
-                <Icon d={system ? icons.check : icons.wallpaper} />
-              </span>
-              {ACCENTS.map((a, i) => (
-                <label class={`swatch sw-${a.hex}`} title={t(a.label)}>
-                  <input type="radio" name="accent" value={i === 0 ? "" : a.hex} checked={preset?.hex === a.hex} aria-label={t(a.label)} />
-                  <Icon d={icons.check} />
-                </label>
-              ))}
-              <label class={!system && !preset ? "swatch custom chosen" : "swatch custom"} title={t("me.colour.custom")}>
-                <input type="radio" name="accent" value="custom" checked={!system && !preset} aria-label={t("me.colour.custom")} />
-                <input type="color" name="custom" value={"#" + (accent ?? ACCENTS[0].hex)} aria-label={t("me.colour.custom")} />
-                <input type="hidden" name="custom_was" value={"#" + (accent ?? ACCENTS[0].hex)} />
-                <Icon d={!system && !preset ? icons.check : icons.palette} />
-              </label>
-            </div>
-            {system && (
-              <p class="t-body-s muted" id="system-colours">
-                {t("me.colour.system")}. {t("me.colour.system.from", { device: sourceName })}
-              </p>
-            )}
-            <div class="accent-actions">
-              <button class="btn filled accent-save" type="submit">
-                {t("me.colour.save")}
-              </button>
-              {(accent || system) && (
-                <button class="btn text" type="submit" name="reset" value="1">
-                  {t("me.colour.reset")}
-                </button>
-              )}
-            </div>
-          </div>
-        </form>
-
-        <h2 class="section-title">{t("me.push")}</h2>
-        <div
-          class="plain-item three-line push-row"
-          id="push-card"
-          data-on={t("me.push.turnon")}
-          data-off={t("me.push.turnoff")}
-          data-help={t("me.push.help")}
-          data-unsupported={t("me.push.unsupported")}
-          data-blocked={t("me.push.blocked")}
-          data-enabled={t("me.push.enabled")}
-        >
-          <span class="lead">
-            <Icon d={icons.notifications} />
-          </span>
-          <span class="li-main">
-            <span class="li-title">{t("me.push.item")}</span>
-            <span class="li-sub wrap" id="push-status">
-              {t("me.push.help")}
-            </span>
-          </span>
-          <button class="btn tonal" type="button" id="push-toggle" hidden>
-            {t("me.push.turnon")}
-          </button>
-        </div>
-
-        <h2 class="section-title">{t("me.password.title")}</h2>
-        {u.email ? (
-          <form method="post" action="/me/password" class="pad stack-tight" hx-boost="false">
-            <p class="t-body-s muted">{t(u.has_password ? "me.password.changeexplain" : "me.password.setexplain")}</p>
-            <input type="hidden" name="username" value={u.email} autocomplete="username" />
-            {u.has_password && (
-              <label class="field">
-                <span>{t("me.password.current")}</span>
-                <input type="password" name="current" autocomplete="current-password" required />
-              </label>
-            )}
-            <label class="field">
-              <span>{t("me.password.newshort")}</span>
-              <input type="password" name="new" minlength={8} autocomplete="new-password" required />
-              <small class="supporting">{t("me.password.rule")}</small>
-            </label>
-            <div>
-              <button class="btn outlined" type="submit">
-                {u.has_password ? t("me.password.change") : t("me.password.set")}
-              </button>
-            </div>
-          </form>
-        ) : (
-          <p class="pad t-body-m muted">{t("me.signin.noemail")}</p>
-        )}
-
-        <h2 class="section-title">{t("me.devices")}</h2>
-        <div class="plain-list">
-          {devices.map((d) => (
-            <div class="plain-item two-line">
-              <span class="li-main">
-                <span class="li-title">{d.id === device.id ? t("me.device.thisname", { name: d.name }) : d.name}</span>
-                <span class="li-sub">{t("me.device.lastused", { time: mediumDateTime(d.last_seen_at ?? d.created_at, locale) })}</span>
-              </span>
-              {d.id === device.id ? (
-                <form method="post" action="/logout" hx-boost="false">
-                  <button class="btn text" type="submit" title={t("me.logout")}>
-                    {t("me.logout.short")}
-                  </button>
-                </form>
-              ) : (
-                <form method="post" action={`/me/devices/${d.id}/revoke`}>
-                  <button class="btn text" type="submit">
-                    {t("me.device.revokeshort")}
-                  </button>
-                </form>
-              )}
-            </div>
-          ))}
-        </div>
-        <div class="tab-action" id="pair">
-          {link ? (
-            <div class="card stack pair-card">
-              <p class="help">{t("me.pair.help")}</p>
-              <LinkBox url={link} t={t} qr={await qrSvg(link)} />
-            </div>
-          ) : (
-            <form method="post" action="/me/invite">
-              <button class="btn tonal" type="submit">
-                {t("me.pair.button")}
-              </button>
-            </form>
-          )}
-        </div>
-        <h2 class="section-title">{t("me.server")}</h2>
-        <p class="pad t-body-m server-url">{publicUrl}</p>
-      </Page>,
-    );
-  });
+  app.get("/me", (c) => profilePage(c));
 
   app.post("/me/accent", async (c) => {
     const t = tr(c);
@@ -767,7 +553,10 @@ export function web() {
       if (f.get("accent") === null && pick !== "custom") return back(c, "/me#colour");
       if (pick) {
         accent = normAccent(pick === "custom" ? custom : pick);
-        if (!accent) return back(c, "/me#colour", { err: t("me.colour.invalid") });
+        if (!accent) {
+          if (pick === "custom") return refused(c, profilePage(c, { dialog: "colour", value: custom.replace(/^#/, ""), err: t("me.colour.invalid") }));
+          return back(c, "/me#colour", { err: t("me.colour.invalid") });
+        }
       }
     }
     // The default seed is the default theme; no accent sheet needed for it. Either replaces system colours.
@@ -776,20 +565,25 @@ export function web() {
     return back(c, "/me#colour", { ok: t("me.colour.saved") });
   });
 
+  // The name and IBAN dialogs post one field each; a refused one comes back in its dialog.
   app.post("/me", async (c) => {
     const t = tr(c);
     const store = c.get("store");
     const u = c.get("user");
     const f = await c.req.formData();
-    const name = String(f.get("name") ?? "").trim();
-    const ibanRaw = String(f.get("iban") ?? "").trim();
-    if (name.length < 1 || name.length > 60) return back(c, "/me", { err: t("me.name.invalid") });
-    let iban: string | null = null;
-    if (ibanRaw) {
-      iban = normIban(ibanRaw);
-      if (!iban) return back(c, "/me", { err: t("me.iban.invalid") });
+    // Both are checked before either is stored, so a refused one changes nothing.
+    const change: { name?: string; iban?: string | null } = {};
+    if (f.has("name")) {
+      const typed = String(f.get("name") ?? "");
+      change.name = typed.trim();
+      if (change.name.length < 1 || change.name.length > 60) return refused(c, profilePage(c, { dialog: "name", value: typed, err: t("me.name.invalid") }));
     }
-    store.updateUser(u.id, { name, iban });
+    if (f.has("iban")) {
+      const typed = String(f.get("iban") ?? "");
+      change.iban = typed.trim() ? normIban(typed.trim()) : null;
+      if (typed.trim() && !change.iban) return refused(c, profilePage(c, { dialog: "iban", value: typed, err: t("me.iban.invalid") }));
+    }
+    store.updateUser(u.id, change);
     return back(c, "/me", { ok: t("me.saved") });
   });
 
@@ -797,7 +591,6 @@ export function web() {
     const locale = String((await c.req.formData()).get("locale") ?? "");
     const loc = locale === "en" || locale === "nl" ? locale : null;
     c.get("store").updateUser(c.get("user").id, { locale: loc });
-    // Said in the new language: the chosen one, or the browser's for "browser".
     return back(c, "/me", { ok: translator(loc ?? pickLocale(null, c.req.header("accept-language")))("me.saved") });
   });
 
@@ -829,373 +622,7 @@ export function web() {
     return back(c, "/me");
   });
 
-  // ---- admin ----------------------------------------------------------------------------------------
-  const admin = new Hono<Env>();
-  admin.use("*", async (c, next) => {
-    if (!c.get("user").admin) return c.text(tr(c)("error.forbidden"), 403);
-    await next();
-  });
-
-  admin.get("/", async (c) => {
-    const t = tr(c);
-    const store = c.get("store");
-    const me = c.get("user");
-    const link = c.req.query("link");
-    const linkFor = c.req.query("for") ?? "";
-    // The user or group row an action came from stays open.
-    const open = c.req.query("open") ?? "";
-    const reset = c.req.query("kind") === "reset";
-    const devicesText = (n: number) => (n === 1 ? t("admin.devices.one") : t("admin.devices", { n }));
-    const groups = store.groups();
-    const users = store.users();
-    return c.html(
-      <Page {...base(c)} title={t("admin.title")} nav="admin" back="/" fab={{ href: "#new-account", label: t("admin.new"), icon: icons.personAdd, small: true }}>
-        <Flash c={c} />
-        {link && (
-          <div class="card stack tonal-card" id="link">
-            <h2 class="card-title">{t(reset ? "admin.reset.for" : "admin.link", { name: linkFor })}</h2>
-            <p class="help">{t(reset ? "admin.reset.help" : "admin.link.help", { name: linkFor })}</p>
-            <LinkBox url={link} t={t} qr={await qrSvg(link)} />
-          </div>
-        )}
-        <div class="plain-list">
-          {users.map((x) => (
-            <details class="plain-item menu-row admin-row" id={`user-${x.id}`} open={open === x.id}>
-              <summary>
-                <span class="lead">
-                  <Icon d={x.admin ? icons.adminPanelSettings : icons.person} />
-                </span>
-                <span class="li-main">
-                  <span class="li-title">{x.name}</span>
-                  <span class="li-sub wrap">{[x.email, devicesText(store.devices(x.id).length), ...store.groupsOf(x.id).map((g) => g.name)].filter(Boolean).join(" · ")}</span>
-                  {(x.admin || x.disabled) && (
-                    <span class="chips">
-                      {x.admin && <span class="chip assist">{t("admin.admin")}</span>}
-                      {x.disabled && (
-                        <span class="chip assist">
-                          <Icon d={icons.block} size={18} />
-                          {t("admin.disabled")}
-                        </span>
-                      )}
-                    </span>
-                  )}
-                </span>
-              </summary>
-              <div class="menu stack">
-                <form method="post" action={`/admin/users/${x.id}`} class="row">
-                  <input type="hidden" name="action" value="name" />
-                  <label class="field grow">
-                    <span>{t("admin.name")}</span>
-                    <input name="name" value={x.name} required maxlength={60} />
-                  </label>
-                  <button class="btn tonal" type="submit">
-                    {t("save")}
-                  </button>
-                </form>
-                <form method="post" action={`/admin/users/${x.id}`} class="row">
-                  <input type="hidden" name="action" value="email" />
-                  <label class="field grow">
-                    <span>{t("login.email")}</span>
-                    <input type="email" name="email" value={x.email ?? ""} />
-                  </label>
-                  <button class="btn tonal" type="submit">
-                    {t("save")}
-                  </button>
-                </form>
-                <UserGroups t={t} user={x} groups={groups} mine={store.groupsOf(x.id)} />
-                {store.devices(x.id).length > 0 && (
-                  <div class="stack-tight">
-                    <span class="field-label">{t("admin.user.devices")}</span>
-                    <div class="list inset">
-                      {store.devices(x.id).map((d) => (
-                        <div class="list-item">
-                          <span class="lead-icon">
-                            <Icon d={icons.device} />
-                          </span>
-                          <span class="li-main">
-                            <span class="li-title">{d.name}</span>
-                            <span class="li-sub">{t("me.device.seen", { time: relTime(d.last_seen_at ?? d.created_at, c.get("locale")) })}</span>
-                          </span>
-                          <form method="post" action={`/admin/devices/${d.id}/revoke`}>
-                            <input type="hidden" name="user" value={x.id} />
-                            <button class="btn text small" type="submit">
-                              {t("me.device.revoke")}
-                            </button>
-                          </form>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                <div class="row wrap">
-                  {!x.disabled && (
-                    <form method="post" action={`/admin/users/${x.id}`}>
-                      <input type="hidden" name="action" value="invite" />
-                      <button class="btn tonal small" type="submit">
-                        <Icon d={icons.link} size={18} />
-                        {t("admin.invite")}
-                      </button>
-                    </form>
-                  )}
-                  {!x.disabled && x.email && (
-                    <form method="post" action={`/admin/users/${x.id}`}>
-                      <input type="hidden" name="action" value="reset" />
-                      <button class="btn tonal small" type="submit">
-                        <Icon d={icons.key} size={18} />
-                        {t("admin.reset")}
-                      </button>
-                    </form>
-                  )}
-                  {x.id !== me.id && (
-                    <>
-                      <form method="post" action={`/admin/users/${x.id}`}>
-                        <input type="hidden" name="action" value={x.admin ? "unadmin" : "admin"} />
-                        <button class="btn outlined small" type="submit">
-                          {x.admin ? t("admin.unadmin") : t("admin.makeadmin")}
-                        </button>
-                      </form>
-                      <form method="post" action={`/admin/users/${x.id}`}>
-                        <input type="hidden" name="action" value={x.disabled ? "enable" : "disable"} />
-                        <button class={x.disabled ? "btn outlined small" : "btn outlined small danger"} type="submit">
-                          {x.disabled ? t("admin.enable") : t("admin.disable")}
-                        </button>
-                      </form>
-                    </>
-                  )}
-                </div>
-              </div>
-            </details>
-          ))}
-        </div>
-        <section id="groups">
-          <h2 class="section-title">{t("admin.groups")}</h2>
-          <p class="pad t-body-s muted">{t("admin.groups.help")}</p>
-          {groups.length === 0 ? (
-            <Empty icon={icons.inbox} text={t("admin.groups.none")} />
-          ) : (
-            <div class="plain-list">
-              {groups.map((g) => {
-                const outside = users.filter((x) => !x.disabled && !g.users.some((m) => m.id === x.id));
-                return (
-                  <details class="plain-item two-line menu-row" id={`group-${g.id}`} open={open === g.id}>
-                    <summary>
-                      <span class="lead">
-                        <Icon d={icons.groups} />
-                      </span>
-                      <span class="li-main">
-                        <span class="li-title">{g.name}</span>
-                        <span class="li-sub">{[membersText(t, g.users.length), ...g.users.map((m) => m.name)].join(" · ")}</span>
-                      </span>
-                    </summary>
-                    <div class="menu stack">
-                      <div class="chips">
-                        {g.users.length === 0 && <span class="help">{t("admin.group.empty")}</span>}
-                        {g.users.map((m) => (
-                          <form method="post" action={`/admin/groups/${g.id}`} class="chip-form">
-                            <input type="hidden" name="action" value="remove" />
-                            <input type="hidden" name="user" value={m.id} />
-                            <button class="chip input" type="submit" title={t("admin.group.remove", { name: m.name, group: g.name })}>
-                              <span>{m.name}</span>
-                              <Icon d={icons.close} size={18} />
-                            </button>
-                          </form>
-                        ))}
-                      </div>
-                      {outside.length > 0 && (
-                        <form method="post" action={`/admin/groups/${g.id}`} class="row">
-                          <input type="hidden" name="action" value="add" />
-                          <select name="user" class="grow" aria-label={t("admin.group.add")}>
-                            {outside.map((x) => (
-                              <option value={x.id}>{x.name}</option>
-                            ))}
-                          </select>
-                          <button class="btn tonal" type="submit">
-                            <Icon d={icons.personAdd} size={18} />
-                            {t("add")}
-                          </button>
-                        </form>
-                      )}
-                      <form method="post" action={`/admin/groups/${g.id}`} class="row">
-                        <input type="hidden" name="action" value="rename" />
-                        <label class="field grow">
-                          <span>{t("admin.group.name")}</span>
-                          <input name="name" value={g.name} required maxlength={60} />
-                        </label>
-                        <button class="btn tonal" type="submit">
-                          {t("more.rename")}
-                        </button>
-                      </form>
-                      <form method="post" action={`/admin/groups/${g.id}`} class="actions-end">
-                        <input type="hidden" name="action" value="delete" />
-                        <button class="btn outlined small danger" type="submit">
-                          <Icon d={icons.delete} size={18} />
-                          {t("admin.group.delete")}
-                        </button>
-                      </form>
-                    </div>
-                  </details>
-                );
-              })}
-            </div>
-          )}
-          <details class="tab-action">
-            <summary class="btn tonal">
-              <Icon d={icons.groupAdd} />
-              {t("admin.group.new")}
-            </summary>
-            <form method="post" action="/admin/groups" class="card row">
-              <label class="field grow">
-                <span>{t("admin.group.name")}</span>
-                <input name="name" required maxlength={60} placeholder={t("admin.group.placeholder")} />
-              </label>
-              <button class="btn filled" type="submit">
-                {t("create")}
-              </button>
-            </form>
-          </details>
-        </section>
-        <section id="new-account" class="new-account">
-          <h2 class="section-title">{t("admin.new")}</h2>
-          <form method="post" action="/admin/users" class="card stack">
-            <label class="field">
-              <span>{t("admin.name")}</span>
-              <input name="name" required maxlength={60} />
-            </label>
-            <label class="field">
-              <span>{t("admin.email.optional")}</span>
-              <input type="email" name="email" />
-            </label>
-            <label class="switch-row">
-              <span class="grow">{t("admin.makeadmin")}</span>
-              <input type="checkbox" name="admin" value="1" class="switch" />
-            </label>
-            <div class="actions-end">
-              <button class="btn filled" type="submit">
-                <Icon d={icons.personAdd} size={18} />
-                {t("create")}
-              </button>
-            </div>
-          </form>
-        </section>
-      </Page>,
-    );
-  });
-
-  admin.post("/users", async (c) => {
-    const store = c.get("store");
-    const f = await c.req.formData();
-    const name = String(f.get("name") ?? "").trim();
-    if (name.length < 1 || name.length > 60) return back(c, "/admin", { err: tr(c)("me.name.invalid") });
-    const email = String(f.get("email") ?? "").trim();
-    if (email && store.userByEmail(email)) return back(c, "/admin", { err: tr(c)("admin.email.taken") });
-    const u = store.createUser(name, f.get("admin") === "1");
-    try {
-      if (email) store.setEmail(u.id, email);
-    } catch (e) {
-      return back(c, "/admin", { err: errMsg(e) });
-    }
-    const url = pairingUrl(c.get("config").publicUrl, store.createInvite(u.id, "pair"));
-    return c.redirect(`/admin?link=${encodeURIComponent(url)}&for=${encodeURIComponent(u.name)}#link`, 303);
-  });
-
-  admin.post("/users/:id", async (c) => {
-    const store = c.get("store");
-    const me = c.get("user");
-    const u = store.user(c.req.param("id"));
-    if (!u) return back(c, "/admin");
-    const f = await c.req.formData();
-    const action = String(f.get("action") ?? "");
-    const self = u.id === me.id;
-    const pub = c.get("config").publicUrl;
-    const name = encodeURIComponent(u.name);
-    try {
-      switch (action) {
-        case "name": {
-          const n = String(f.get("name") ?? "").trim();
-          if (n.length < 1 || n.length > 60) return back(c, "/admin", { err: tr(c)("me.name.invalid") });
-          store.updateUser(u.id, { name: n });
-          break;
-        }
-        case "email":
-          store.setEmail(u.id, String(f.get("email") ?? "").trim() || null);
-          break;
-        case "invite":
-          return c.redirect(`/admin?link=${encodeURIComponent(pairingUrl(pub, store.createInvite(u.id, "pair")))}&for=${name}#link`, 303);
-        case "reset":
-          return c.redirect(`/admin?kind=reset&link=${encodeURIComponent(resetUrl(pub, store.createInvite(u.id, "reset")))}&for=${name}#link`, 303);
-        case "admin":
-          store.updateUser(u.id, { admin: true });
-          break;
-        case "unadmin":
-          if (!self) store.updateUser(u.id, { admin: false });
-          break;
-        case "disable":
-          if (!self) store.updateUser(u.id, { disabled: true });
-          break;
-        case "enable":
-          store.updateUser(u.id, { disabled: false });
-          break;
-      }
-    } catch (e) {
-      return back(c, userRow(u.id), { err: errMsg(e) });
-    }
-    return back(c, userRow(u.id));
-  });
-
-  admin.post("/devices/:id/revoke", async (c) => {
-    c.get("store").revokeDevice(c.req.param("id"));
-    const f = await c.req.formData();
-    return back(c, userRow(String(f.get("user") ?? "")));
-  });
-
-  // ---- groups -----------------------------------------------------------------------------------------
-  admin.post("/groups", async (c) => {
-    const f = await c.req.formData();
-    const name = String(f.get("name") ?? "").trim();
-    if (name.length < 1 || name.length > 60) return back(c, "/admin#groups", { err: tr(c)("admin.group.invalid") });
-    const g = c.get("store").createGroup(name);
-    return back(c, groupRow(g.id));
-  });
-
-  // From a user's row: put them in one more group.
-  admin.post("/groups/join", async (c) => {
-    const store = c.get("store");
-    const f = await c.req.formData();
-    const g = store.group(String(f.get("group") ?? ""));
-    const u = store.user(String(f.get("user") ?? ""));
-    if (g && u) store.addToGroup(g.id, u.id);
-    return back(c, userRow(u?.id ?? ""));
-  });
-
-  admin.post("/groups/:id", async (c) => {
-    const store = c.get("store");
-    const g = store.group(c.req.param("id"));
-    if (!g) return back(c, "/admin#groups");
-    const f = await c.req.formData();
-    const to = f.get("back") === "users" ? userRow(String(f.get("user") ?? "")) : groupRow(g.id);
-    switch (String(f.get("action") ?? "")) {
-      case "rename": {
-        const name = String(f.get("name") ?? "").trim();
-        if (name.length < 1 || name.length > 60) return back(c, to, { err: tr(c)("admin.group.invalid") });
-        store.renameGroup(g.id, name);
-        break;
-      }
-      case "delete":
-        store.deleteGroup(g.id);
-        return back(c, "/admin#groups", { ok: tr(c)("admin.group.deleted", { name: g.name }) });
-      case "add": {
-        const u = store.user(String(f.get("user") ?? ""));
-        if (u) store.addToGroup(g.id, u.id);
-        break;
-      }
-      case "remove":
-        store.removeFromGroup(g.id, String(f.get("user") ?? ""));
-        break;
-    }
-    return back(c, to);
-  });
-
-  app.route("/admin", admin);
+  app.route("/admin", adminRoutes());
   app.route("/l", ledgerRoutes());
   return app;
 }

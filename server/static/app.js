@@ -52,10 +52,9 @@ document.documentElement.classList.add("js");
     return out;
   }
 
-  // ---- buttons that ask first, as the app's confirm dialogs ----------------------------------------
-  document.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-confirm]");
-    if (b && !confirm(b.dataset.confirm)) e.preventDefault();
+  // ---- dialogs: Escape closes one, as Back does in the app ----------------------------------------
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") $(".dialog-layer .scrim")?.click();
   });
 
   // ---- copy buttons ------------------------------------------------------------------------------
@@ -74,6 +73,14 @@ document.documentElement.classList.add("js");
       i.remove();
     }
     snack(b.dataset.copied || "Copied");
+  });
+
+  // ---- share buttons: the system share sheet where there is one, else hidden ------------------------
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-share]");
+    if (!b) return;
+    e.preventDefault();
+    await navigator.share({ title: b.dataset.title, url: b.dataset.share }).catch(() => {});
   });
 
   // ---- entry form ----------------------------------------------------------------------------------
@@ -149,15 +156,6 @@ document.documentElement.classList.add("js");
     form.addEventListener("change", preview);
     preview();
 
-    // A new category.
-    const cat = form.elements.category;
-    const newCat = $(".new-category", form);
-    if (cat && newCat) {
-      const sync = () => (newCat.hidden = cat.value !== "__new");
-      cat.addEventListener("change", sync);
-      sync();
-    }
-
     // Photo: scaled to 1600 px and re-encoded as JPEG (which drops EXIF and GPS), then uploaded.
     const photoInput = $(".photo-input", form);
     const photoField = form.elements.photo;
@@ -197,17 +195,6 @@ document.documentElement.classList.add("js");
       photoPreview.innerHTML = "";
       photoRemove.hidden = true;
     });
-
-    // Multiple payers: start with the full amount on the first payer.
-    form.elements.multi?.addEventListener("change", () => {
-      if (!form.elements.multi.checked) return;
-      const inputs = $$(".payer-multi input", form);
-      if (inputs.every((i) => !i.value)) {
-        const chosen = form.elements.payer?.value;
-        const target = inputs.find((i) => i.name === `pay_${chosen}`) || inputs[0];
-        if (target) target.value = form.elements.amount.value;
-      }
-    });
   }
 
   // ---- notifications (Web Push) --------------------------------------------------------------------
@@ -222,13 +209,28 @@ document.documentElement.classList.add("js");
       return;
     }
     const reg = await navigator.serviceWorker.register("/sw.js");
+    const send = async (sub) => {
+      const r = await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sub) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || r.status);
+    };
     const render = async () => {
-      const sub = await reg.pushManager.getSubscription();
+      let sub = await reg.pushManager.getSubscription();
+      // The server is what sends notifications, so it must have the subscription this browser
+      // holds; it drops one the push service refused. Send it again, or show it as off.
+      if (sub) {
+        const r = await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sub) }).catch(() => null);
+        // Offline (no answer) keeps it as it is; a refusal turns it off here too.
+        if (r && !r.ok) {
+          await sub.unsubscribe().catch(() => {});
+          sub = null;
+        }
+      }
       btn.hidden = false;
       if (Notification.permission === "denied") {
         btn.hidden = true;
         status.textContent = card.dataset.blocked;
       } else {
+        card.dataset.state = sub ? "on" : "off";
         btn.textContent = sub ? card.dataset.off : card.dataset.on;
         status.textContent = sub ? card.dataset.enabled : card.dataset.help;
       }
@@ -246,7 +248,12 @@ document.documentElement.classList.add("js");
             const { key } = await (await fetch("/api/push/key")).json();
             const raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0));
             const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
-            await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(s) });
+            try {
+              await send(s);
+            } catch (err) {
+              await s.unsubscribe().catch(() => {});
+              throw err;
+            }
           }
         }
       } catch (err) {
@@ -259,40 +266,55 @@ document.documentElement.classList.add("js");
   }
 
   // ---- accent colour on Me: preview the choice live by swapping the accent stylesheet -------------
+  function previewAccent(hex) {
+    let link = $("#accent-css");
+    if (!/^[0-9a-f]{6}$/.test(hex)) {
+      link?.remove();
+      return;
+    }
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.id = "accent-css";
+      $("#tokens-css").after(link);
+    }
+    link.href = `/theme/${hex}.css`;
+  }
+
   function initAccent() {
     const form = $(".accent-form");
-    if (!form || form.dataset.ready) return;
-    form.dataset.ready = "1";
-    const custom = form.elements.custom;
-    const customRadio = $('input[name="accent"][value="custom"]', form);
-    let timer = 0;
-    const apply = () => {
-      const pick = $('input[name="accent"]:checked', form)?.value ?? "";
-      // A preset wins over an earlier move of the picker (the server reads a moved picker as a pick).
-      if (pick !== "custom") form.elements.custom_was.value = custom.value;
-      const hex = (pick === "custom" ? custom.value : pick).replace("#", "").toLowerCase();
-      let link = $("#accent-css");
-      if (!/^[0-9a-f]{6}$/.test(hex)) {
-        link?.remove();
-        return;
-      }
-      if (!link) {
-        link = document.createElement("link");
-        link.rel = "stylesheet";
-        link.id = "accent-css";
-        $("#tokens-css").after(link);
-      }
-      link.href = `/theme/${hex}.css`;
+    if (form && !form.dataset.ready) {
+      form.dataset.ready = "1";
+      // A pick saves right away, as in the app; the save button is only for pages without script.
+      form.addEventListener("change", () => {
+        previewAccent(($('input[name="accent"]:checked', form)?.value ?? "").toLowerCase());
+        form.requestSubmit();
+      });
+    }
+    // Any colour: hue, saturation and brightness sliders and the hex field follow each other.
+    const pick = $(".colour-pick");
+    if (!pick || pick.dataset.ready) return;
+    pick.dataset.ready = "1";
+    const hexInput = pick.elements.custom;
+    const slider = (k) => $(`[data-hsv="${k}"]`, pick);
+    const preview = $(".colour-preview", pick);
+    const show = (hex) => preview?.style.setProperty("--pick", "#" + hex);
+    const toHex = (h, s, v) => {
+      const f = (n) => {
+        const k = (n + h / 60) % 6;
+        return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))));
+      };
+      return [f(5), f(3), f(1)].map((x) => x.toString(16).padStart(2, "0")).join("");
     };
-    // A pick saves right away, as in the app; the save button is only for pages without script.
-    form.addEventListener("change", () => {
-      apply();
-      form.requestSubmit();
-    });
-    custom.addEventListener("input", () => {
-      customRadio.checked = true;
-      clearTimeout(timer);
-      timer = setTimeout(apply, 120);
+    const fromSliders = () => {
+      const hex = toHex(+slider("h").value, +slider("s").value / 100, +slider("v").value / 100);
+      hexInput.value = hex;
+      show(hex);
+    };
+    for (const k of ["h", "s", "v"]) slider(k)?.addEventListener("input", fromSliders);
+    hexInput.addEventListener("input", () => {
+      const hex = hexInput.value.replace("#", "").toLowerCase();
+      if (/^[0-9a-f]{6}$/.test(hex)) show(hex);
     });
   }
 
@@ -412,6 +434,8 @@ document.documentElement.classList.add("js");
     lastY = scrollY;
     onScroll();
     initLive();
+    // Share buttons only where the browser has a share sheet; the link has Copy next to it.
+    if (!navigator.share) for (const b of $$("[data-share]")) b.hidden = true;
     if (document.body.dataset.signedIn === "1" && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 

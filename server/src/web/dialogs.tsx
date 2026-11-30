@@ -1,0 +1,234 @@
+/** @jsxImportSource hono/jsx */
+// The app's dialogs, sheets and menus on the website (components/Dialogs.kt, LinkDialog.kt and
+// the overflow menus). A page draws one when its address says so (`?dialog=...`), so every dialog
+// has an address: a link opens it, the scrim and Cancel lead back to the page without it, and its
+// form posts where the page's own forms post. No script needed; a boosted link swaps it in.
+
+import type { Child } from "hono/jsx";
+import type { T } from "../i18n";
+import { Badge, Icon, icons } from "./layout";
+
+/** The page's address without the dialog and what only the dialog used. */
+export function closeHref(url: string, drop: string[] = []): string {
+  const u = new URL(url, "http://x");
+  for (const k of ["dialog", "ok", "err", ...drop]) u.searchParams.delete(k);
+  return u.pathname + (u.search || "");
+}
+
+/** The page's address with a dialog open (and its own parameters). */
+export function openHref(url: string, dialog: string, params: Record<string, string> = {}): string {
+  const u = new URL(url, "http://x");
+  for (const k of ["ok", "err"]) u.searchParams.delete(k);
+  u.searchParams.set("dialog", dialog);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  return u.pathname + u.search;
+}
+
+/** The scrim over the page: tapping it closes, as in the app. */
+function Scrim({ close, t }: { close: string; t: T }) {
+  return <a class="scrim" href={close} aria-label={t("cancel")} tabindex={-1}></a>;
+}
+
+/** The app's DialogIcon: a 56 px cookie with the icon, red for something that can't be undone. */
+export function DialogIcon({ icon, destructive }: { icon: string; destructive?: boolean }) {
+  return (
+    <span class="dialog-icon">
+      <Badge shape="cookie9Sided" tone={destructive ? "neg" : "secondary"} size={56}>
+        <Icon d={icon} />
+      </Badge>
+    </span>
+  );
+}
+
+/** An AlertDialog: icon, title, text or fields, and buttons at the end. */
+export function Dialog(p: { t: T; close: string; icon?: string; destructive?: boolean; title: string; id?: string; children?: Child; class?: string }) {
+  return (
+    <div class="dialog-layer">
+      <Scrim close={p.close} t={p.t} />
+      <div class={`dialog${p.class ? " " + p.class : ""}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title" id={p.id}>
+        {p.icon && <DialogIcon icon={p.icon} destructive={p.destructive} />}
+        <h2 class={p.icon ? "dialog-title centred" : "dialog-title"} id="dialog-title">
+          {p.title}
+        </h2>
+        {p.children}
+      </div>
+    </div>
+  );
+}
+
+/** The buttons of a dialog: Cancel (back to the page) and the confirm button of its form. */
+export function DialogActions({ t, close, confirm, destructive, form, disabled, cancel }: { t: T; close: string; confirm?: string; destructive?: boolean; form?: string; disabled?: boolean; cancel?: string }) {
+  return (
+    <div class="dialog-actions">
+      <a class="btn text" href={close}>
+        {cancel ?? t("cancel")}
+      </a>
+      {confirm && (
+        <button class={destructive ? "btn filled danger" : "btn filled"} type="submit" form={form} disabled={disabled}>
+          {confirm}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The app's ConfirmDialog: posts `action` with `fields` when confirmed. */
+export function ConfirmDialog(p: {
+  t: T;
+  close: string;
+  icon?: string;
+  destructive?: boolean;
+  title: string;
+  text?: string;
+  confirm: string;
+  action: string;
+  fields?: Record<string, string>;
+  boost?: boolean;
+}) {
+  return (
+    <Dialog t={p.t} close={p.close} icon={p.icon} destructive={p.destructive} title={p.title}>
+      {p.text && <p class="dialog-text">{p.text}</p>}
+      <form method="post" action={p.action} id="dialog-form" hx-boost={p.boost === false ? "false" : undefined}>
+        {Object.entries(p.fields ?? {}).map(([k, v]) => (
+          <input type="hidden" name={k} value={v} />
+        ))}
+      </form>
+      <DialogActions t={p.t} close={p.close} confirm={p.confirm} destructive={p.destructive} form="dialog-form" />
+    </Dialog>
+  );
+}
+
+/** The app's TextInputDialog: one outlined field, OK and Cancel. */
+export function TextInputDialog(p: {
+  t: T;
+  close: string;
+  icon?: string;
+  title: string;
+  label: string;
+  name: string;
+  value: string;
+  action: string;
+  fields?: Record<string, string>;
+  maxlength?: number;
+  supporting?: string;
+  error?: string;
+  allowBlank?: boolean;
+  type?: string;
+}) {
+  return (
+    <Dialog t={p.t} close={p.close} icon={p.icon ?? icons.edit} title={p.title}>
+      <form method="post" action={p.action} id="dialog-form" class="dialog-fields">
+        {Object.entries(p.fields ?? {}).map(([k, v]) => (
+          <input type="hidden" name={k} value={v} />
+        ))}
+        <label class={p.error ? "field invalid" : "field"}>
+          <span>{p.label}</span>
+          <input type={p.type ?? "text"} name={p.name} value={p.value} maxlength={p.maxlength ?? 60} required={!p.allowBlank} autofocus />
+          {(p.error || p.supporting) && <small class="supporting">{p.error ?? p.supporting}</small>}
+        </label>
+      </form>
+      <DialogActions t={p.t} close={p.close} confirm={p.t("ok")} form="dialog-form" />
+    </Dialog>
+  );
+}
+
+/** The app's LinkDialog: the QR code, what the link is for, the link, Copy, and Close. */
+export function LinkDialog({ t, close, title, explain, url, qr }: { t: T; close: string; title: string; explain: string; url: string; qr: string }) {
+  return (
+    <Dialog t={t} close={close} title={title} class="link-dialog" id="link">
+      <div class="link-body">
+        <div class="qr-card" dangerouslySetInnerHTML={{ __html: qr }} />
+        <p class="dialog-text centred">{explain}</p>
+        <input class="link-url" value={url} readonly aria-label={title} />
+        <div class="link-buttons">
+          <button class="btn tonal" type="button" data-copy={url} data-copied={t("copied")}>
+            <Icon d={icons.contentCopy} size={18} />
+            {t("copy")}
+          </button>
+          <button class="btn tonal" type="button" data-share={url} data-title={title}>
+            <Icon d={icons.share} size={18} />
+            {t("share")}
+          </button>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <a class="btn text" href={close}>
+          {t("close")}
+        </a>
+      </div>
+    </Dialog>
+  );
+}
+
+/** The app's modal bottom sheet: a title in headline type over its content. */
+export function Sheet({ t, close, title, children }: { t: T; close: string; title: string; children?: Child }) {
+  return (
+    <div class="dialog-layer sheet-layer">
+      <Scrim close={close} t={t} />
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+        <span class="sheet-handle" aria-hidden="true"></span>
+        <h2 class="sheet-title" id="sheet-title">
+          {title}
+        </h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export interface MenuItem {
+  label: string;
+  icon: string;
+  /** A link to follow, or a form to post. */
+  href?: string;
+  post?: { action: string; fields?: Record<string, string>; boost?: boolean };
+  destructive?: boolean;
+  disabled?: boolean;
+  /** A file to download rather than a page. */
+  download?: boolean;
+}
+
+/**
+ * The app's overflow menu (a DropdownMenu): opened by the ⋮ button it sits under. `top` is where
+ * the menu starts, in CSS px from the top of the page, for a button lower down than the top bar.
+ */
+export function Menu({ t, close, items, top }: { t: T; close: string; items: MenuItem[]; top?: number }) {
+  return (
+    <div class="dialog-layer menu-layer">
+      <a class="scrim clear" href={close} aria-label={t("close")} tabindex={-1}></a>
+      <div class="dropdown" role="menu" style={top !== undefined ? `top:${top}px` : undefined}>
+        {items.map((m) => {
+          const cls = `dropdown-item${m.destructive ? " danger" : ""}`;
+          const body = (
+            <>
+              <Icon d={m.icon} />
+              <span>{m.label}</span>
+            </>
+          );
+          if (m.post)
+            return (
+              <form method="post" action={m.post.action} hx-boost={m.post.boost === false ? "false" : undefined}>
+                {Object.entries(m.post.fields ?? {}).map(([k, v]) => (
+                  <input type="hidden" name={k} value={v} />
+                ))}
+                <button class={cls} type="submit" role="menuitem" disabled={m.disabled}>
+                  {body}
+                </button>
+              </form>
+            );
+          if (m.disabled)
+            return (
+              <span class={cls + " disabled"} role="menuitem" aria-disabled="true">
+                {body}
+              </span>
+            );
+          return (
+            <a class={cls} href={m.href} role="menuitem" download={m.download ? "" : undefined} hx-boost={m.download ? "false" : undefined}>
+              {body}
+            </a>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
