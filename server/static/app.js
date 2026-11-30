@@ -625,15 +625,17 @@ document.documentElement.classList.add("js");
     }
   }
 
-  // The chosen ledger tab in view when it is out of sight, without moving the page. A tab that
-  // shows in part stays as it is, as in the app, where it was tapped there.
+  // The chosen ledger tab fully in view, with 64 px of its neighbour so the row shows there is
+  // more, as the app's tab row does; without moving the page.
   function showTab() {
     const row = $(".tabs");
     const tab = row && $(".tab.active", row);
     if (!tab) return;
     // .tabs is sticky, so it is the tab's offset parent.
     const left = tab.offsetLeft;
-    if (left >= row.scrollLeft + row.clientWidth) row.scrollLeft = left + tab.offsetWidth + 16 - row.clientWidth;
+    const right = left + tab.offsetWidth;
+    if (left - 64 < row.scrollLeft) row.scrollLeft = left - 64;
+    else if (right + 64 > row.scrollLeft + row.clientWidth) row.scrollLeft = right + 64 - row.clientWidth;
   }
 
   // A row's overflow menu opens at its ⋮ button, as the app's DropdownMenu: its end lines up with

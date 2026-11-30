@@ -664,6 +664,13 @@ describe("tabs", () => {
     for (const tab of ["balances", "stats", "recurring", "members", "activity", "entries"]) {
       await click(p, `.tabs a[href="/l/${GROUP}?tab=${tab}"]`);
       expect(await text(p, ".tabs .tab.active")).toBe(en("tab." + tab));
+      // The picked tab shows whole on a phone, even at the row's far end.
+      const fit = await p.$eval(".tabs", (row) => {
+        const r = row.getBoundingClientRect();
+        const a = row.querySelector(".tab.active")!.getBoundingClientRect();
+        return a.left >= r.left && a.right <= r.right;
+      });
+      expect(fit).toBe(true);
       // Members says each balance once, in words; the pills are on Balances.
       if (tab === "members") expect(await p.locator(".members-row .pill").count()).toBe(0);
     }
