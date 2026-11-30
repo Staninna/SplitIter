@@ -330,6 +330,17 @@ document.documentElement.classList.add("js");
     if (e.target.matches(".currency-search")) e.preventDefault();
   });
 
+  // Asking to pay back: the warning shows while the open requests and this one ask for more than
+  // the debt, as the app's dialog does as you type. The server takes the request either way.
+  document.addEventListener("input", (e) => {
+    const input = e.target.closest("input[data-pay-amount]");
+    if (!input) return;
+    const over = $("[data-pay-over]");
+    if (!over) return;
+    const amount = parseAmount(input.value, Number(input.dataset.digits));
+    over.hidden = !(amount !== null && Number(input.dataset.requested) + amount > Number(input.dataset.owed));
+  });
+
   // The new-ledger page's kind switches in place; the address names it, as a link to it would.
   document.addEventListener("change", (e) => {
     if (!e.target.matches('#new-form input[name="kind"]')) return;

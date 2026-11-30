@@ -13,6 +13,9 @@ import {
   type LedgerState,
   memberOfUser,
   nextOccurrence,
+  type PayRequest,
+  paySite,
+  requestStatus,
   settle,
 } from "../domain";
 import { dateOf, isDate, today } from "../dates";
@@ -28,6 +31,7 @@ import {
   entryTitle,
   ledgerName,
   memberName,
+  requestedSum,
   sortedEntries,
   stats,
 } from "../present";
@@ -230,7 +234,7 @@ export function ledgerRoutes() {
             {spent > 0 && <HeroChip icon={icons.receiptLong}>{t("ledger.spent", { amount: format(spent, state.currency, locale) })}</HeroChip>}
             <HeroChip>{state.currency}</HeroChip>
           </span>
-          {!ro && settle(state).length > 0 && (
+          {!ro && (settle(state).length > 0 || payCards(state, me.id).length > 0) && (
             <a class="btn hero-btn" href={`/l/${state.id}?tab=balances`}>
               {t("settle.title")}
               <Icon d={icons.arrowForward} size={18} />
@@ -377,7 +381,8 @@ export function ledgerRoutes() {
     const by = (id: string) => (id === "system" ? "SplitIter" : (store.user(id)?.name ?? "?"));
     const names = (ids: string[]) => ids.map((id) => memberName(store, state, id)).join(", ");
     const first = e.versions[0];
-    const actions = ro ? null : e.voided ? (
+    // A repayment its receiver didn't get stays deleted; it is paid again instead.
+    const actions = ro || e.notReceived ? null : e.voided ? (
       <form method="post" action={`/l/${state.id}/e/${e.id}/restore`}>
         <button class="icon-btn" type="submit" aria-label={t("restore")} title={t("restore")}>
           <Icon d={icons.restoreFromTrash} />
@@ -432,8 +437,12 @@ export function ledgerRoutes() {
                 {cat.emoji} {cat.name}
               </HeroChip>
             )}
-            {e.voided ? (
+            {e.notReceived ? (
+              <HeroChip>{t("pay.notreceived")}</HeroChip>
+            ) : e.voided ? (
               <HeroChip>{t("entry.deleted")}</HeroChip>
+            ) : e.waiting ? (
+              <HeroChip>{t("pay.waiting", { name: memberName(store, state, v.split.parts[0]?.member) })}</HeroChip>
             ) : (
               mine !== 0 && <MoneyPill text={t("entry.effectyou", { amount: signedMoney(mine, state.currency, locale) })} amount={mine} />
             )}
@@ -535,6 +544,78 @@ export function ledgerRoutes() {
       },
       ownPage(f, "back", state, `/l/${state.id}?tab=balances`),
     );
+  });
+
+  // ---- paying back: each comes from a card or dialog on the balances tab and goes back there ------
+  const balancesOf = (state: LedgerState) => `/l/${state.id}?tab=balances`;
+
+  app.post("/:id/pay/ask", async (c) => {
+    const state = ledgerOr404(c);
+    if (!state) return notFound(c);
+    const f = await c.req.formData();
+    const amount = parseAmount(String(f.get("amount") ?? ""), state.currency);
+    const link = String(f.get("link") ?? "").trim();
+    const data = { id: newId(), from: String(f.get("from") ?? ""), amount: amount ?? 0, link: link || null };
+    if (amount === null || amount <= 0) {
+      const here = ownPage(f, "here", state, "");
+      if (here) return refused(c, ledgerPage(c, state, { here, f, err: tr(c)("pay.amount.invalid") }));
+    }
+    return dialogAct(c, state, f, "payment.requested", data, balancesOf(state));
+  });
+
+  app.post("/:id/pay/link", async (c) => {
+    const state = ledgerOr404(c);
+    if (!state) return notFound(c);
+    const f = await c.req.formData();
+    return dialogAct(c, state, f, "payment.link_set", { id: String(f.get("request") ?? ""), link: String(f.get("link") ?? "").trim() }, balancesOf(state));
+  });
+
+  app.post("/:id/pay/cancel", async (c) => {
+    const state = ledgerOr404(c);
+    if (!state) return notFound(c);
+    const f = await c.req.formData();
+    return dialogAct(c, state, f, "payment.cancelled", { id: String(f.get("request") ?? "") }, balancesOf(state));
+  });
+
+  // "I paid" by the payer (it waits) or "Received" by the asker (it counts at once): a repayment
+  // of the request's whole amount.
+  app.post("/:id/pay/paid", async (c) => {
+    const state = ledgerOr404(c);
+    if (!state) return notFound(c);
+    const f = await c.req.formData();
+    const r = state.requests.get(String(f.get("request") ?? ""));
+    if (!r) return back(c, ownPage(f, "back", state, balancesOf(state)), { err: tr(c)("error.notfound") });
+    const data = {
+      id: newId(),
+      request: r.id,
+      kind: "payment",
+      title: "",
+      date: today(),
+      currency: state.currency,
+      amount: r.amount,
+      rate: null,
+      payers: [{ member: r.from, amount: r.amount }],
+      split: { mode: "exact", parts: [{ member: r.to, value: r.amount }] },
+      category: null,
+      note: null,
+      photo: null,
+    };
+    return dialogAct(c, state, f, "entry.created", data, balancesOf(state));
+  });
+
+  app.post("/:id/pay/received", async (c) => {
+    const state = ledgerOr404(c);
+    if (!state) return notFound(c);
+    const f = await c.req.formData();
+    return dialogAct(c, state, f, "settlement.confirmed", { id: String(f.get("entry") ?? "") }, balancesOf(state));
+  });
+
+  app.post("/:id/pay/notreceived", async (c) => {
+    const state = ledgerOr404(c);
+    if (!state) return notFound(c);
+    const f = await c.req.formData();
+    const message = String(f.get("message") ?? "").trim();
+    return dialogAct(c, state, f, "settlement.disputed", { id: String(f.get("entry") ?? ""), message: message || null }, balancesOf(state));
   });
 
   // "Add it" on a due card adds the rule's entry for that day at once, as the app does.
@@ -807,6 +888,188 @@ function DeleteRequestCard({ c, state, here }: { c: WebCtx; state: LedgerState; 
   );
 }
 
+/** A card under "Paying back": a request still open, or a repayment that waits for its receiver. */
+type PayCardItem = { kind: "open"; request: PayRequest } | { kind: "waiting"; entry: EntryState };
+
+/**
+ * The cards for the person reading, as the app's payCards: open requests they asked or must pay,
+ * oldest first, then repayments that wait for them or that they are waiting on.
+ */
+function payCards(state: LedgerState, me: string): PayCardItem[] {
+  const open = [...state.requests.values()]
+    .filter((r) => requestStatus(state, r) === "open" && (r.from === me || r.to === me))
+    .sort((a, b) => (a.at < b.at ? -1 : 1))
+    .map((request) => ({ kind: "open" as const, request }));
+  const waiting = sortedEntries(state)
+    .filter((e) => {
+      const v = current(e);
+      return e.waiting && !e.voided && v.kind === "payment" && (v.payers[0]?.member === me || v.split.parts[0]?.member === me);
+    })
+    .map((entry) => ({ kind: "waiting" as const, entry }));
+  return [...open, ...waiting];
+}
+
+/** A link this old may have expired: a Tikkie lasts 14 days. */
+const LINK_DAYS = 14;
+
+/** A known site's letter on its own colour, as the app's SiteBadge; a warning sign for any other. */
+const SITE_BADGES: Record<string, [string, string]> = {
+  tikkie: ["T", "#4b3fce"],
+  rabobank: ["R", "#000099"],
+  ing: ["I", "#cc4e00"],
+  abnamro: ["A", "#00716b"],
+  bunq: ["b", "#1f6fb2"],
+  revolut: ["R", "#191c1f"],
+};
+
+function SiteBadge({ site }: { site: { key: string } | null }) {
+  const b = site ? SITE_BADGES[site.key] : undefined;
+  return b ? (
+    <span class="site-badge" style={`background:${b[1]}`} aria-hidden="true">
+      {b[0]}
+    </span>
+  ) : (
+    <span class="site-badge unknown" aria-hidden="true">
+      <Icon d={icons.warningAmber} size={20} />
+    </span>
+  );
+}
+
+/** One request or waiting repayment, for the person reading it, as the app's PayCardView. */
+function PayCard({ x, card }: { x: TabCtx; card: PayCardItem }) {
+  const { c, state, t, locale, me, ro } = x;
+  const store = c.get("store");
+  const here = c.req.url;
+  const name = (mid: string | undefined) => (mid ? memberName(store, state, mid) : "?");
+  const head = (avatar: string, title: string, sub: string, amount: string) => (
+    <div class="pay-head">
+      <Avatar name={avatar} size={40} />
+      <span class="pay-head-text">
+        <span class="pay-title">{title}</span>
+        <span class="pay-sub">{sub}</span>
+      </span>
+      <span class="pay-amount">{amount}</span>
+    </div>
+  );
+  const note = (text: string, message: string | null, cls: string) => (
+    <div class={`pay-note ${cls}`} role="note">
+      <Icon d={icons.errorOutline} size={20} />
+      <span>
+        <strong>{text}</strong>
+        {message && <span class="pay-message">"{message}"</span>}
+      </span>
+    </div>
+  );
+  if (card.kind === "open") {
+    const r = card.request;
+    const asker = r.to === me;
+    const site = paySite(r.link);
+    const old = r.linkAt !== null && (Date.now() - Date.parse(r.linkAt)) / 86_400_000 >= LINK_DAYS;
+    const iban = (() => {
+      const m = state.members.find((y) => y.id === r.to);
+      return m?.user ? (store.user(m.user)?.iban ?? null) : null;
+    })();
+    // What the open requests ask together, against what is owed now (nothing, without a suggestion).
+    const pair = settle(state).find((y) => y.from === r.from && y.to === r.to);
+    const over = asker && requestedSum(state, r.from, r.to) > (pair?.amount ?? 0);
+    const added = r.linkAt ? t(old ? "pay.link.old" : "pay.link.added", { date: mediumDate(r.linkAt, locale) }) : "";
+    return (
+      <section class="pay-card" data-pay={r.id}>
+        {head(
+          name(asker ? r.from : r.to),
+          asker ? t("pay.asked", { name: name(r.from) }) : t("pay.asks", { name: name(r.to) }),
+          t("pay.asked.on", { date: mediumDate(r.at, locale) }),
+          format(r.amount, state.currency, locale),
+        )}
+        {over && note(t("pay.ask.over", { name: name(r.from) }), null, "pay-over")}
+        {r.notReceived &&
+          note(asker ? t("pay.notreceived.mine") : t("pay.notreceived.note", { name: name(r.to) }), r.notReceived.message, "pay-not")}
+        {r.link && (
+          <div class="pay-site">
+            <SiteBadge site={site} />
+            <span class="pay-site-text">
+              {site ? <span class="pay-site-name">{site.name}</span> : <span class="pay-site-name unknown">{t("pay.link.unknown")}</span>}
+              {/* An unknown site shows where the link goes, to check before paying. */}
+              <span class={old ? "pay-site-sub old" : "pay-site-sub"}>{site ? added : `${new URL(r.link).hostname} · ${added}`}</span>
+            </span>
+          </div>
+        )}
+        {!asker && <span class="pay-iban">{iban ? `${t("settle.iban", { name: name(r.to) })}: ${prettyIban(iban)}` : t("settle.noiban", { name: name(r.to) })}</span>}
+        {!ro && (
+          <div class="settle-actions">
+            {asker ? (
+              <>
+                <a class="btn filled pay-got" href={openHref(here, "gotit", { r: r.id })}>
+                  <Icon d={icons.check} size={18} />
+                  {t("pay.received")}
+                </a>
+                <a class="btn tonal pay-link" href={openHref(here, "link", { r: r.id })}>
+                  <Icon d={icons.link} size={18} />
+                  {t(r.link ? "pay.link.change" : "pay.link.add")}
+                </a>
+                <a class="btn text pay-cancel" href={openHref(here, "cancelreq", { r: r.id })}>
+                  {t("pay.cancel")}
+                </a>
+              </>
+            ) : (
+              <>
+                {/* The link itself, never through a redirect, so the bank's own app opens it. */}
+                {r.link && (
+                  <a class="btn filled pay-open" href={r.link} target="_blank" rel="noopener noreferrer" hx-boost="false">
+                    <Icon d={icons.openInNew} size={18} />
+                    {t("pay.pay")}
+                  </a>
+                )}
+                <a class={r.link ? "btn tonal pay-ipaid" : "btn filled pay-ipaid"} href={openHref(here, "ipaid", { r: r.id })}>
+                  <Icon d={icons.check} size={18} />
+                  {t("pay.ipaid")}
+                </a>
+                {iban && (
+                  <button class="btn tonal" type="button" data-copy={iban} data-copied={t("copied")}>
+                    <Icon d={icons.contentCopy} size={18} />
+                    {t("settle.copyiban")}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  }
+  const e = card.entry;
+  const v = current(e);
+  const payer = v.payers[0]?.member;
+  const receiver = v.split.parts[0]?.member;
+  const mine = receiver === me;
+  return (
+    <section class="pay-card" data-pay={e.id}>
+      {head(
+        name(mine ? payer : receiver),
+        mine ? t("pay.check", { name: name(payer) }) : t("pay.waiting", { name: name(receiver) }),
+        mine ? t("pay.check.sub") : t("pay.waiting.sub", { name: name(receiver) }),
+        format(v.amount, v.currency, locale),
+      )}
+      {mine && !ro && (
+        <div class="settle-actions">
+          <form method="post" action={`/l/${state.id}/pay/received`}>
+            <input type="hidden" name="entry" value={e.id} />
+            <input type="hidden" name="back" value={pathOf(here)} />
+            <button class="btn filled pay-received" type="submit">
+              <Icon d={icons.check} size={18} />
+              {t("pay.received")}
+            </button>
+          </form>
+          <a class="btn tonal pay-notreceived" href={openHref(here, "notreceived", { e: e.id })}>
+            <Icon d={icons.close} size={18} />
+            {t("pay.notreceived")}
+          </a>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function eff(state: LedgerState, e: EntryState) {
   return entryEffects(state, current(e));
 }
@@ -833,7 +1096,9 @@ function payerLine(x: TabCtx, e: EntryState): string {
   const { c, state, t } = x;
   const store = c.get("store");
   const v = current(e);
+  if (e.notReceived) return t("pay.notreceived");
   if (e.voided) return t("entry.deleted");
+  if (e.waiting) return t("pay.waiting", { name: memberName(store, state, v.split.parts[0]?.member) });
   // An untitled payment or loan already reads "Anna to Bob"; say what kind it is instead.
   if (!v.title && (v.kind === "payment" || v.kind === "transfer")) return t("kind." + v.kind);
   const names = v.payers.map((p) => memberName(store, state, p.member)).join(", ");
@@ -875,8 +1140,11 @@ function EntriesTab(x: TabCtx) {
                   </span>
                   <span class="li-end">
                     <span class="li-amount">{format(v.amount, v.currency, locale)}</span>
+                    {/* A repayment that waits counts in no balance yet. */}
                     {!e.voided &&
-                      (mine === 0 ? (
+                      (e.waiting ? (
+                        <TagPill>{t("pay.waiting.tag")}</TagPill>
+                      ) : mine === 0 ? (
                         <span class="not-involved">{t("entry.notinvolved")}</span>
                       ) : (
                         <MoneyPill small text={signedMoney(mine, state.currency, locale)} amount={mine} />
@@ -909,8 +1177,17 @@ async function BalancesTab(x: TabCtx) {
   });
   const othersNoIban = noIban.filter((mid) => mid !== me).map((mid) => memberName(store, state, mid));
   const shown = state.members.filter((m) => !m.left || (bal.get(m.id) ?? 0) !== 0);
+  const cards = payCards(state, me);
   return (
     <>
+      {cards.length > 0 && (
+        <>
+          <SectionHeader>{t("pay.section")}</SectionHeader>
+          {cards.map((card) => (
+            <PayCard x={x} card={card} />
+          ))}
+        </>
+      )}
       <SectionHeader>{t("balances.title")}</SectionHeader>
       <div class="list">
         {shown.map((m) => {
@@ -951,10 +1228,24 @@ async function BalancesTab(x: TabCtx) {
             <span class="settle-line">{text}</span>
             {iban && <span class="settle-iban">{prettyIban(iban)}</span>}
             <div class="settle-actions">
-              {!ro && (
+              {/* The person owed asks, or says it came in; the payer says they paid; anyone else
+                  marks it, and the receiver confirms. */}
+              {!ro && y.to === me && (
+                <>
+                  <a class="btn filled pay-ask" href={openHref(c.req.url, "ask", { i: String(i) })}>
+                    <Icon d={icons.requestQuote} size={18} />
+                    {t("pay.ask")}
+                  </a>
+                  <a class="btn tonal mark-paid" href={openHref(c.req.url, "paid", { i: String(i) })}>
+                    <Icon d={icons.check} size={18} />
+                    {t("pay.received")}
+                  </a>
+                </>
+              )}
+              {!ro && y.to !== me && (
                 <a class="btn filled mark-paid" href={openHref(c.req.url, "paid", { i: String(i) })}>
                   <Icon d={icons.check} size={18} />
-                  {t("settle.mark")}
+                  {t(y.from === me ? "pay.ipaid" : "settle.mark")}
                 </a>
               )}
               {iban && (

@@ -5,10 +5,10 @@
 // rule's menu and stopping it, adding a member, a member's menu, leaving, and deleting an entry.
 // The ledger page draws the one its address names.
 
-import { balances, type LedgerState, memberOfUser, settle } from "../domain";
+import { balances, type LedgerState, memberOfUser, receiverOf, requestStatus, settle } from "../domain";
 import type { Locale, T } from "../i18n";
-import { format } from "../money";
-import { categoryList, memberName } from "../present";
+import { digits, format, parseAmount, plain } from "../money";
+import { categoryList, memberName, requestedSum } from "../present";
 import type { Store } from "../store";
 import { closeHref, ConfirmDialog, Dialog, DialogActions, type MenuItem, Menu, openHref, Sheet, TextInputDialog } from "./dialogs";
 import { Avatar, Badge, Icon, icons } from "./layout";
@@ -47,7 +47,7 @@ export async function LedgerDialog(x: DialogCtx) {
   const { t, locale, store, state, here, query } = x;
   const dialog = query("dialog");
   if (!dialog) return null;
-  const close = closeHref(here, ["i", "m", "rule", "cat"]);
+  const close = closeHref(here, ["i", "m", "rule", "cat", "r", "e"]);
   const ro = state.archived;
   const id = state.id;
   const member = state.members.find((m) => m.id === query("m"));
@@ -249,17 +249,180 @@ export async function LedgerDialog(x: DialogCtx) {
       const list = settle(state);
       const s = list[Number(query("i") ?? 0)] ?? list[0];
       if (!s) return null;
+      // The payer says they paid and the receiver confirms; the receiver's own counts at once;
+      // anyone else's waits for the receiver too.
+      const me = memberOfUser(state, x.user)?.id;
+      const amount = format(s.amount, state.currency, locale);
+      const [title, text, confirm] =
+        s.from === me
+          ? [t("pay.paid.title", { name: mname(s.to) }), t("pay.paid.text", { name: mname(s.to), amount }), t("pay.ipaid")]
+          : s.to === me
+            ? [t("pay.got.title", { amount, name: mname(s.from) }), t("pay.got.text"), t("pay.received")]
+            : [t("settle.mark.title"), t("settle.mark.text", { from: mname(s.from), to: mname(s.to), amount }), t("settle.mark")];
       return (
         <ConfirmDialog
           t={t}
           close={close}
           icon={icons.handshake}
-          title={t("settle.mark.title")}
-          text={t("settle.mark.text", { from: mname(s.from), to: mname(s.to), amount: format(s.amount, state.currency, locale) })}
-          confirm={t("settle.mark")}
+          title={title}
+          text={text}
+          confirm={confirm}
           action={`/l/${id}/settle`}
           fields={{ from: s.from, to: s.to, amount: String(s.amount), ...back }}
         />
+      );
+    }
+    case "ask": {
+      if (ro) return null;
+      const list = settle(state);
+      const s = list[Number(query("i") ?? 0)];
+      if (!s || s.to !== memberOfUser(state, x.user)?.id) return null;
+      const name = mname(s.from);
+      const requested = requestedSum(state, s.from, s.to);
+      const typedAmount = was("amount", plain(s.amount, state.currency));
+      const typed = parseAmount(typedAmount, state.currency);
+      // Together with the open ones, more than they owe: allowed, but said. The script redoes this as one types.
+      const over = typed !== null && requested + typed > s.amount;
+      // A refused link shows under the link; anything else under the amount.
+      const linkErr = err === t("pay.link.invalid") ? err : undefined;
+      const amountErr = err && !linkErr ? err : undefined;
+      return (
+        <Dialog t={t} close={close} icon={icons.requestQuote} title={t("pay.ask.title", { name })} class="pay-ask-dialog">
+          <p class="dialog-text">{t("pay.ask.owes", { name, amount: format(s.amount, state.currency, locale) })}</p>
+          <form method="post" action={`/l/${id}/pay/ask`} id="dialog-form" class="dialog-fields" autocomplete="off">
+            <BackFields />
+            <input type="hidden" name="from" value={s.from} />
+            <label class={amountErr ? "field invalid" : "field"}>
+              <span>{t("pay.amount")}</span>
+              <input
+                name="amount"
+                inputmode="decimal"
+                required
+                value={typedAmount}
+                data-pay-amount
+                data-owed={String(s.amount)}
+                data-requested={String(requested)}
+                data-digits={String(digits(state.currency))}
+              />
+              {amountErr && <small class="supporting">{amountErr}</small>}
+            </label>
+            <label class={linkErr ? "field invalid" : "field"}>
+              <span>{t("pay.link")}</span>
+              <input name="link" type="url" inputmode="url" maxlength={1000} placeholder="https://tikkie.me/…" value={was("link", "")} autocapitalize="none" spellcheck={false} />
+              <small class="supporting">{linkErr ?? t("pay.link.help")}</small>
+            </label>
+          </form>
+          <p class="pay-ask-over" data-pay-over hidden={!over}>
+            {t("pay.ask.over", { name })}
+          </p>
+          <DialogActions t={t} close={close} confirm={t("pay.ask.send")} form="dialog-form" />
+        </Dialog>
+      );
+    }
+    case "link":
+    case "cancelreq":
+    case "ipaid":
+    case "gotit": {
+      const r = state.requests.get(query("r") ?? "");
+      if (!r || ro || requestStatus(state, r) !== "open") return null;
+      const me = memberOfUser(state, x.user)?.id;
+      const amount = format(r.amount, state.currency, locale);
+      if (dialog === "ipaid")
+        return r.from !== me ? null : (
+          <ConfirmDialog
+            t={t}
+            close={close}
+            icon={icons.handshake}
+            title={t("pay.paid.title", { name: mname(r.to) })}
+            text={t("pay.paid.text", { name: mname(r.to), amount })}
+            confirm={t("pay.ipaid")}
+            action={`/l/${id}/pay/paid`}
+            fields={{ request: r.id, ...back }}
+          />
+        );
+      if (r.to !== me) return null;
+      if (dialog === "gotit")
+        return (
+          <ConfirmDialog
+            t={t}
+            close={close}
+            icon={icons.handshake}
+            title={t("pay.got.title", { amount, name: mname(r.from) })}
+            text={t("pay.got.text")}
+            confirm={t("pay.received")}
+            action={`/l/${id}/pay/paid`}
+            fields={{ request: r.id, ...back }}
+          />
+        );
+      if (dialog === "cancelreq")
+        return (
+          <ConfirmDialog
+            t={t}
+            close={close}
+            icon={icons.close}
+            destructive
+            title={t("pay.cancel.title")}
+            text={t("pay.cancel.text", { name: mname(r.from) })}
+            confirm={t("pay.cancel")}
+            action={`/l/${id}/pay/cancel`}
+            fields={{ request: r.id, ...back }}
+          />
+        );
+      return (
+        <TextInputDialog
+          t={t}
+          close={close}
+          icon={icons.link}
+          title={t("pay.link.title")}
+          label={t("pay.link.label")}
+          name="link"
+          type="url"
+          value={was("link", r.link ?? "")}
+          error={err}
+          supporting={t("pay.link.help")}
+          maxlength={1000}
+          verbatim
+          action={`/l/${id}/pay/link`}
+          fields={{ request: r.id, ...back }}
+        />
+      );
+    }
+    // Received and Not received on a repayment that waits for this person; a notification's
+    // buttons open these too.
+    case "received":
+    case "notreceived": {
+      const e = state.entries.get(query("e") ?? "");
+      if (!e || ro || !e.waiting || e.voided) return null;
+      const v = e.versions[e.versions.length - 1];
+      if (receiverOf(state, v) !== x.user) return null;
+      const payer = mname(v.payers[0].member);
+      if (dialog === "received")
+        return (
+          <ConfirmDialog
+            t={t}
+            close={close}
+            icon={icons.handshake}
+            title={t("pay.got.title", { amount: format(v.amount, v.currency, locale), name: payer })}
+            text={t("pay.got.text")}
+            confirm={t("pay.received")}
+            action={`/l/${id}/pay/received`}
+            fields={{ entry: e.id, ...back }}
+          />
+        );
+      return (
+        <Dialog t={t} close={close} icon={icons.close} destructive title={t("pay.not.title")} class="pay-not-dialog">
+          <p class="dialog-text">{t("pay.not.text", { name: payer })}</p>
+          <form method="post" action={`/l/${id}/pay/notreceived`} id="dialog-form" class="dialog-fields" autocomplete="off">
+            <BackFields />
+            <input type="hidden" name="entry" value={e.id} />
+            <label class={err ? "field invalid" : "field"}>
+              <span>{t("pay.not.message")}</span>
+              <input name="message" maxlength={500} value={was("message", "")} />
+              {err && <small class="supporting">{err}</small>}
+            </label>
+          </form>
+          <DialogActions t={t} close={close} confirm={t("pay.notreceived")} destructive form="dialog-form" />
+        </Dialog>
       );
     }
     case "qr": {

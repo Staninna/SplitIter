@@ -5003,3 +5003,139 @@ a.cat-chip.editable:focus-visible {
 .sheet-text.error {
   color: var(--md-error);
 }
+
+/* ---- Paying back: the app's PayCardView, a column 20 px in with 12 px between its parts ---- */
+.pay-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 4px 16px;
+  padding: 20px;
+  border-radius: var(--shape-xl);
+  background: var(--md-surface-container);
+}
+
+.pay-card .settle-actions {
+  margin-top: 0;
+}
+
+.pay-head {
+  display: flex;
+  align-items: center;
+}
+
+.pay-head-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 8px 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.pay-title {
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0.15px;
+  font-weight: 500;
+}
+
+.pay-sub,
+.pay-iban {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.25px;
+  color: var(--md-on-surface-variant);
+}
+
+.pay-amount {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Not received, or asking more than the debt: read before paying. */
+.pay-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--shape-m);
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.25px;
+}
+
+.pay-note > span {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.pay-note strong {
+  font-weight: 600;
+}
+
+.pay-site {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* A known site's letter on its own colour; drawn, not its logo. */
+.site-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  color: #fff;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 700;
+}
+
+.site-badge.unknown {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.pay-site-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pay-site-name {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.1px;
+  font-weight: 500;
+}
+
+.pay-site-name.unknown,
+.pay-site-sub.old {
+  color: var(--md-error);
+}
+
+.pay-site-sub {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  color: var(--md-on-surface-variant);
+}
+
+.pay-ask-over {
+  margin: 12px 0 0;
+  color: var(--md-error);
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.25px;
+  font-weight: 600;
+}
