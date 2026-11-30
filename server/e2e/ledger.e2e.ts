@@ -1,0 +1,794 @@
+// Home, ledgers and everything in them: new ledgers, entries (add, edit, delete, restore, every
+// kind and split), repeating entries, settling, members, stats, archive. Each change is checked on
+// the page right after it lands, after a reload, and in the API.
+
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import type { Page } from "playwright-core";
+import { translator } from "../src/i18n";
+import { format } from "../src/money";
+import { click, DIRECT, eventually, flash, GROUP, PHOTO_ENTRY, type Session, startWorld, TEST_MS, text, type World } from "./harness";
+
+setDefaultTimeout(TEST_MS);
+const en = translator("en");
+
+let w: World;
+let s: Session;
+
+beforeAll(async () => {
+  w = await startWorld();
+});
+afterAll(async () => {
+  await w?.stop();
+});
+afterEach(async () => {
+  const errors = s?.errors.splice(0) ?? [];
+  await s?.context.close();
+  expect(errors).toEqual([]);
+});
+
+const state = (id: string, token = w.alex.token) => w.api(token, "GET", `/api/ledgers/${id}`);
+const eur = (minor: number, cur = "EUR") => format(minor, cur, "en");
+
+async function nowAndAfterReload(p: Page, check: () => Promise<void>) {
+  await check();
+  await p.reload();
+  await check();
+}
+
+/** Makes a group ledger through the API, for tests that need a clean one. */
+async function ledger(name: string, guests: string[] = ["Cleo", "Dan"], withBea = true) {
+  const id = `e2e-${crypto.randomUUID()}`;
+  const members = [
+    { id: `${id}-alex`, name: "Alex", user: w.alex.id },
+    ...(withBea ? [{ id: `${id}-bea`, name: "Bea", user: w.bea.id }] : []),
+    ...guests.map((g, i) => ({ id: `${id}-g${i}`, name: g, user: null })),
+  ];
+  await w.api(w.alex.token, "POST", `/api/ledgers/${id}/events`, {
+    id: crypto.randomUUID(),
+    type: "ledger.created",
+    data: { kind: "group", name, currency: "EUR", members },
+  });
+  return { id, m: members.map((x) => x.id) };
+}
+
+/** Posts an entry through the API. */
+async function entry(ledgerId: string, data: Record<string, unknown>) {
+  const id = crypto.randomUUID();
+  await w.api(w.alex.token, "POST", `/api/ledgers/${ledgerId}/events`, {
+    id: crypto.randomUUID(),
+    type: "entry.created",
+    data: { id, kind: "expense", title: "Thing", date: "2026-11-20", currency: "EUR", rate: null, category: null, note: null, photo: null, ...data },
+  });
+  return id;
+}
+
+/** Sets the entry form's payers to exactly these members. */
+async function setToggles(p: Page, field: string, want: string[]) {
+  for (const input of await p.locator(`input.toggle-input[name="${field}"]`).all()) {
+    const id = (await input.getAttribute("value"))!;
+    const on = await input.isChecked();
+    if (on !== want.includes(id)) await p.click(`label[for="${field}-${id}"]`);
+  }
+}
+
+async function setSplit(p: Page, mode: "equal" | "shares" | "exact", parts: Record<string, string | true>) {
+  await p.click(`label.seg:has(input[name="split_mode"][value="${mode}"])`);
+  for (const box of await p.locator('.split-rows input[type="checkbox"]').all()) {
+    const mid = (await box.getAttribute("name"))!.slice(3);
+    const v = parts[mid];
+    if (v === undefined) await box.uncheck();
+    else {
+      await box.check();
+      if (mode === "shares") await p.fill(`input[name="share_${mid}"]`, String(v));
+      if (mode === "exact") await p.fill(`input[name="exact_${mid}"]`, String(v));
+    }
+  }
+}
+
+const save = (p: Page) => click(p, ".form-bar button[type=submit]");
+
+/** Opens the dialog, sheet or menu behind a link, and checks it is the one asked for. */
+async function openDialog(p: Page, selector: string, dialog: string) {
+  await click(p, selector);
+  expect(new URL(p.url()).searchParams.get("dialog")).toBe(dialog);
+  expect(await p.locator(".dialog-layer").count()).toBe(1);
+}
+
+const confirmDialog = (p: Page) => click(p, ".dialog-actions button[type=submit]");
+
+describe("home", () => {
+  test("shows the ledgers, balances and people the server computed", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto("/");
+    const ledgers = (await w.api(w.alex.token, "GET", "/api/ledgers")) as any[];
+    const rows = p.locator("main .list > a.list-item");
+    expect(await rows.count()).toBe(ledgers.filter((l) => !l.archived).length);
+    for (const l of ledgers.filter((x) => !x.archived)) {
+      const row = p.locator(`main a.list-item[href="/l/${l.id}"]`);
+      expect(await text(p, `main a.list-item[href="/l/${l.id}"] .li-title`)).toBe(l.name);
+      expect(await row.locator(".pill").innerText()).toBe(l.balance === 0 ? "✓" : eur(Math.abs(l.balance), l.currency));
+    }
+    const totals = (await w.api(w.alex.token, "GET", "/api/people/totals")) as any[];
+    expect(await text(p, ".home-hero .hero-amount")).toBe(eur(Math.abs(totals[0].amount), totals[0].currency));
+    const people = (await w.api(w.alex.token, "GET", "/api/people")) as any[];
+    expect(await p.locator(".person-card").count()).toBe(people.length);
+    for (const person of people) {
+      const card = p.locator(".person-card", { has: p.locator(".person-name", { hasText: person.name }) });
+      expect(await card.locator(".person-amount").first().innerText()).toBe(eur(Math.abs(person.totals[0].amount), person.totals[0].currency));
+    }
+  });
+
+  test("the profile and admin buttons lead there", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto("/");
+    await click(p, ".top-actions a.profile-btn");
+    expect(new URL(p.url()).pathname).toBe("/me");
+    await click(p, ".top-bar .nav-icon");
+    await click(p, '.top-actions a[href="/admin"]');
+    expect(new URL(p.url()).pathname).toBe("/admin");
+  });
+});
+
+describe("new ledger", () => {
+  test("a group with an account and guests", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto("/");
+    await click(p, ".fab");
+    expect(new URL(p.url()).pathname).toBe("/new");
+    await p.fill('input[name="name"]', "Flat");
+    await p.selectOption('select[name="currency"]', "GBP");
+    await p.check(`input[name="users"][value="${w.bea.id}"]`);
+    await p.fill('textarea[name="guests"]', "Cleo\nDan");
+    // Both names stay in sight, none scrolled away in a one-line field.
+    expect(await p.locator('textarea[name="guests"]').evaluate((t) => t.scrollHeight <= t.clientHeight + 1)).toBe(true);
+    await click(p, ".create-btn");
+    const id = new URL(p.url()).pathname.split("/").pop()!;
+    expect(new URL(p.url()).pathname).toBe(`/l/${id}`);
+    await nowAndAfterReload(p, async () => expect(await text(p, ".top-title")).toBe("Flat"));
+    const st = await state(id);
+    expect(st.currency).toBe("GBP");
+    expect(st.members.map((m: any) => m.name)).toEqual(["Alex", "Bea", "Cleo", "Dan"]);
+    expect(st.members.map((m: any) => m.user)).toEqual([w.alex.id, w.bea.id, null, null]);
+    await p.goto("/");
+    expect(await p.locator(`main a.list-item[href="/l/${id}"]`).count()).toBe(1);
+  });
+
+  test("a one-on-one with nobody picked says why and keeps the form", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto("/new?kind=direct");
+    await p.selectOption('select[name="currency"]', "USD");
+    await click(p, ".create-btn");
+    expect((await flash(p)).err).toBe(en("new.with.need"));
+    expect(await text(p, ".segmented .seg.active")).toBe(en("new.direct"));
+    expect(await p.inputValue('select[name="currency"]')).toBe("USD");
+  });
+});
+
+describe("entries", () => {
+  test("add an equal expense; the list, balances and API agree", async () => {
+    const L = await ledger("Dinner club");
+    const [alex, bea, cleo, dan] = L.m;
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}`);
+    await click(p, ".fab");
+    expect(new URL(p.url()).pathname).toBe(`/l/${L.id}/add`);
+    await p.fill('input[name="amount"]', "30.00");
+    await p.fill('input[name="title"]', "Pizza");
+    await p.click('label.chip:has(input[name="category"][value="eating_out"])');
+    await save(p);
+    expect(new URL(p.url()).pathname).toBe(`/l/${L.id}`);
+    await nowAndAfterReload(p, async () => {
+      expect(await text(p, "main a.list-item.entry .li-title")).toBe("Pizza");
+      expect(await text(p, "main a.list-item.entry .li-amount")).toBe(eur(3000));
+      expect(await text(p, ".ledger-hero .hero-amount")).toBe(eur(2250));
+    });
+    const st = await state(L.id);
+    const e = st.entries[0];
+    expect(e).toMatchObject({ title: "Pizza", amount: 3000, category: "eating_out", payers: [{ member: alex, amount: 3000 }] });
+    expect(e.split).toEqual({ mode: "equal", parts: [alex, bea, cleo, dan].map((member) => ({ member, value: 1 })) });
+    await click(p, `.tabs a[href="/l/${L.id}?tab=balances"]`);
+    for (const m of st.members) {
+      const row = p.locator("main .list .list-item", { has: p.locator(".name", { hasText: m.name }) });
+      expect(await row.locator(".pill").innerText()).toBe(m.balance === 0 ? en("bal.zero") : (m.balance > 0 ? "+" : "") + eur(m.balance));
+    }
+  });
+
+  test("edit an entry to shares; the form shows what is stored", async () => {
+    const L = await ledger("Edits");
+    const [alex, bea, cleo, dan] = L.m;
+    const eid = await entry(L.id, { amount: 4000, payers: [{ member: alex, amount: 4000 }], split: { mode: "equal", parts: L.m.map((member) => ({ member, value: 1 })) } });
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}/e/${eid}`);
+    await click(p, `.top-actions a[href="/l/${L.id}/e/${eid}/edit"]`);
+    await p.fill('input[name="amount"]', "50");
+    await p.fill('input[name="title"]', "Groceries");
+    await setSplit(p, "shares", { [alex]: "2", [bea]: "1", [cleo]: "1" });
+    await save(p);
+    expect(new URL(p.url()).pathname).toBe(`/l/${L.id}/e/${eid}`);
+    await nowAndAfterReload(p, async () => {
+      expect(await text(p, ".entry-hero .hero-amount")).toBe(eur(5000));
+      expect(await p.locator("ol.list li.version").count()).toBe(2);
+    });
+    const e = (await state(L.id)).entries.find((x: any) => x.id === eid);
+    expect(e.split).toEqual({ mode: "shares", parts: [ { member: alex, value: 2 }, { member: bea, value: 1 }, { member: cleo, value: 1 } ] });
+    expect(e.version).toBe(2);
+    // The edit form opens on what was stored.
+    await p.goto(`/l/${L.id}/e/${eid}/edit`);
+    expect(await p.inputValue('input[name="amount"]')).toBe("50.00");
+    expect(await p.isChecked('input[name="split_mode"][value="shares"]')).toBe(true);
+    expect(await p.inputValue(`input[name="share_${alex}"]`)).toBe("2");
+    expect(await p.isChecked(`input[name="in_${dan}"]`)).toBe(false);
+    expect(await p.isChecked(`input[name="in_${bea}"]`)).toBe(true);
+  });
+
+  test("exact amounts and two payers; the form shows what is stored", async () => {
+    const L = await ledger("Exact");
+    const [alex, bea, cleo] = L.m;
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}/add`);
+    await p.fill('input[name="amount"]', "20");
+    await p.fill('input[name="title"]', "Tickets");
+    await setToggles(p, "payer", [alex, bea]);
+    await p.fill(`input[name="pay_${alex}"]`, "12");
+    await p.fill(`input[name="pay_${bea}"]`, "8");
+    await setSplit(p, "exact", { [alex]: "5", [bea]: "5", [cleo]: "10" });
+    await save(p);
+    expect((await flash(p)).err).toBeNull();
+    const e = (await state(L.id)).entries[0];
+    expect(e.payers).toEqual([ { member: alex, amount: 1200 }, { member: bea, amount: 800 } ]);
+    expect(e.split).toEqual({ mode: "exact", parts: [ { member: alex, value: 500 }, { member: bea, value: 500 }, { member: cleo, value: 1000 } ] });
+    await p.goto(`/l/${L.id}/e/${e.id}/edit`);
+    expect(await p.isChecked('input[name="split_mode"][value="exact"]')).toBe(true);
+    expect(await p.inputValue(`input[name="exact_${cleo}"]`)).toBe("10.00");
+    expect(await p.isChecked(`input#payer-${bea}`)).toBe(true);
+    expect(await p.inputValue(`input[name="pay_${bea}"]`)).toBe("8.00");
+  });
+
+  test("a form error says why and keeps what was typed", async () => {
+    const L = await ledger("Errors");
+    const [alex, bea, cleo] = L.m;
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}/add`);
+    await p.fill('input[name="amount"]', "20");
+    await p.fill('input[name="title"]', "Lunch");
+    await p.fill('textarea[name="note"]', "at the station");
+    await setSplit(p, "exact", { [alex]: "5", [bea]: "5", [cleo]: "5" });
+    await save(p);
+    expect((await flash(p)).err).toBe(en("form.err.exact"));
+    expect(await p.inputValue('input[name="amount"]')).toBe("20");
+    expect(await p.inputValue('input[name="title"]')).toBe("Lunch");
+    expect(await p.inputValue('textarea[name="note"]')).toBe("at the station");
+    expect(await p.isChecked('input[name="split_mode"][value="exact"]')).toBe(true);
+    expect(await p.inputValue(`input[name="exact_${cleo}"]`)).toBe("5");
+    expect((await state(L.id)).entries.length).toBe(0);
+  });
+
+  test("delete and restore", async () => {
+    const L = await ledger("Deletes");
+    const eid = await entry(L.id, { amount: 1000, payers: [{ member: L.m[0], amount: 1000 }], split: { mode: "equal", parts: L.m.map((member) => ({ member, value: 1 })) } });
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}/e/${eid}`);
+    // Deleting asks first, as in the app.
+    await openDialog(p, ".top-actions a.delete-entry", "delete");
+    expect(await text(p, ".dialog-title")).toBe(en("entry.delete.title"));
+    await confirmDialog(p);
+    await nowAndAfterReload(p, async () => {
+      expect(await p.locator(".entry-hero .hero-amount.voided").count()).toBe(1);
+      expect(await p.locator(`form[action="/l/${L.id}/e/${eid}/restore"]`).count()).toBe(1);
+    });
+    expect((await state(L.id)).entries[0].voided).toBe(true);
+    await p.goto(`/l/${L.id}`);
+    expect(await p.locator("a.list-item.entry.voided").count()).toBe(1);
+    expect(await text(p, ".ledger-hero")).toContain(en("hero.zero"));
+    await p.goto(`/l/${L.id}/e/${eid}`);
+    await click(p, `form[action="/l/${L.id}/e/${eid}/restore"] button`);
+    await nowAndAfterReload(p, async () => expect(await p.locator(".entry-hero .hero-amount.voided").count()).toBe(0));
+    expect((await state(L.id)).entries[0].voided).toBe(false);
+  });
+
+  test("a cancelled delete deletes nothing", async () => {
+    const L = await ledger("Keep");
+    const eid = await entry(L.id, { amount: 1000, payers: [{ member: L.m[0], amount: 1000 }], split: { mode: "equal", parts: L.m.map((member) => ({ member, value: 1 })) } });
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}/e/${eid}`);
+    await openDialog(p, ".top-actions a.delete-entry", "delete");
+    await click(p, ".dialog-actions a.btn");
+    expect(await p.locator(".dialog-layer").count()).toBe(0);
+    expect(await p.locator(".entry-hero .hero-amount.voided").count()).toBe(0);
+    // The scrim closes it too.
+    await openDialog(p, ".top-actions a.delete-entry", "delete");
+    await click(p, ".dialog-layer .scrim");
+    expect(await p.locator(".dialog-layer").count()).toBe(0);
+    expect((await state(L.id)).entries[0].voided).toBe(false);
+  });
+
+  test("income, a loan and a payment", async () => {
+    const L = await ledger("Kinds");
+    const [alex, bea, cleo] = L.m;
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    for (const kind of ["income", "transfer", "payment"] as const) {
+      await p.goto(`/l/${L.id}/add`);
+      await p.click(`label.seg:has(input[name="kind"][value="${kind}"])`);
+      await p.fill('input[name="amount"]', "9");
+      if (kind === "income") {
+        await p.fill('input[name="title"]', "Deposit");
+      } else {
+        await p.click(`label[for="from-${bea}"]`);
+        await p.click(`label[for="to-${cleo}"]`);
+      }
+      await save(p);
+      expect((await flash(p)).err).toBeNull();
+    }
+    const st = await state(L.id);
+    const by = (k: string) => st.entries.find((e: any) => e.kind === k);
+    expect(by("income")).toMatchObject({ title: "Deposit", amount: 900, payers: [{ member: alex, amount: 900 }] });
+    for (const k of ["transfer", "payment"]) {
+      expect(by(k)).toMatchObject({ amount: 900, payers: [{ member: bea, amount: 900 }], split: { mode: "exact", parts: [{ member: cleo, value: 900 }] }, category: null });
+    }
+    // The edit form of a loan opens with its two people picked.
+    await p.goto(`/l/${L.id}/e/${by("transfer").id}/edit`);
+    expect(await p.isChecked('input[name="kind"][value="transfer"]')).toBe(true);
+    expect(await p.isChecked(`input#from-${bea}`)).toBe(true);
+    expect(await p.isChecked(`input#to-${cleo}`)).toBe(true);
+  });
+
+  test("another currency needs a rate and converts on the server", async () => {
+    const L = await ledger("Abroad");
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}/add`);
+    expect(await p.isVisible(".rate-field")).toBe(false);
+    await p.selectOption('select[name="currency"]', "USD");
+    await eventually(async () => expect(await p.isVisible(".rate-field")).toBe(true));
+    await p.fill('input[name="amount"]', "10");
+    await p.fill('input[name="title"]', "Taxi");
+    await p.fill('input[name="rate"]', "0.9");
+    await save(p);
+    expect((await flash(p)).err).toBeNull();
+    const e = (await state(L.id)).entries[0];
+    expect(e).toMatchObject({ currency: "USD", amount: 1000, rate: "0.9", converted: 900 });
+    await p.goto(`/l/${L.id}/e/${e.id}/edit`);
+    expect(await p.inputValue('select[name="currency"]')).toBe("USD");
+    expect(await p.inputValue('input[name="rate"]')).toBe("0.9");
+    expect(await p.isVisible(".rate-field")).toBe(true);
+  });
+
+  test("a new category from the form", async () => {
+    const L = await ledger("Cats");
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}/add`);
+    expect(await p.isVisible(".new-category")).toBe(false);
+    await p.click('label.chip:has(input[name="category"][value="__new"])');
+    expect(await p.isVisible(".new-category")).toBe(true);
+    await p.fill('input[name="cat_emoji"]', "🐶");
+    await p.fill('input[name="cat_name"]', "Dog");
+    await p.fill('input[name="amount"]', "12");
+    await p.fill('input[name="title"]', "Food");
+    await save(p);
+    const st = await state(L.id);
+    const cat = st.categories.find((c: any) => c.name === "Dog");
+    expect(cat).toMatchObject({ emoji: "🐶", builtin: false });
+    expect(st.entries[0].category).toBe(cat.id);
+    await p.goto(`/l/${L.id}/e/${st.entries[0].id}/edit`);
+    expect(await p.isChecked(`input[name="category"][value="${cat.id}"]`)).toBe(true);
+  });
+
+  test("a receipt photo uploads with the entry", async () => {
+    const L = await ledger("Photos");
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    const shot = await p.screenshot({ type: "jpeg", quality: 70 });
+    await p.goto(`/l/${L.id}/add`);
+    await p.setInputFiles(".photo-input", { name: "receipt.jpg", mimeType: "image/jpeg", buffer: shot });
+    await eventually(async () => expect(await p.locator(".photo-preview img").count()).toBe(1));
+    expect(await p.isVisible(".photo-remove")).toBe(true);
+    await p.fill('input[name="amount"]', "5");
+    await p.fill('input[name="title"]', "Coffee");
+    await save(p);
+    const e = (await state(L.id)).entries[0];
+    expect(e.photo).toBeTruthy();
+    await p.goto(`/l/${L.id}/e/${e.id}`);
+    await eventually(async () => expect(await p.locator(".photo img").evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0));
+    // Removing it in the edit form stores a version without it.
+    await p.goto(`/l/${L.id}/e/${e.id}/edit`);
+    expect(await p.locator(".photo-preview img").count()).toBe(1);
+    await p.click(".photo-remove");
+    await save(p);
+    expect((await state(L.id)).entries[0].photo).toBeNull();
+  });
+
+  test("the photo entry shows its photo and history", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${GROUP}/e/${PHOTO_ENTRY}`);
+    expect(await p.locator(".photo img").count()).toBe(1);
+    await eventually(async () => expect(await p.locator(".photo img").evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0));
+    expect(await p.locator("ol.list li.version").count()).toBe(2);
+    expect(await text(p, ".note")).toBe("Tip included");
+  });
+});
+
+describe("repeating entries", () => {
+  test("an entry saved with a repeat makes a rule", async () => {
+    const L = await ledger("Rent");
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}/add`);
+    await p.fill('input[name="amount"]', "800");
+    await p.fill('input[name="title"]', "Rent");
+    await p.click("details.repeat > summary");
+    await p.selectOption('select[name="repeat"]', "month");
+    await p.check('input[name="repeat_mode"][value="confirm"]');
+    await save(p);
+    const st = await state(L.id);
+    expect(st.rules).toHaveLength(1);
+    expect(st.rules[0]).toMatchObject({ mode: "confirm", every: "month", interval: 1, stopped: false });
+    expect(st.entries[0]).toMatchObject({ rule: st.rules[0].id, occurrence: st.entries[0].date });
+    await p.goto(`/l/${L.id}?tab=recurring`);
+    expect(await text(p, `#rule-${st.rules[0].id} .li-title .name`)).toBe("Rent");
+  });
+
+  test("a rule on its own, edited and stopped", async () => {
+    const L = await ledger("Subscriptions");
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}?tab=recurring`);
+    await click(p, "#new-rule a");
+    await p.fill('input[name="amount"]', "15");
+    await p.fill('input[name="title"]', "Music");
+    await p.fill('input[name="repeat_interval"]', "2");
+    await p.selectOption('select[name="repeat"]', "week");
+    await save(p);
+    expect(new URL(p.url()).search).toBe("?tab=recurring");
+    let st = await state(L.id);
+    expect(st.rules[0]).toMatchObject({ mode: "auto", every: "week", interval: 2 });
+    const rid = st.rules[0].id;
+    // The rule's menu, as in the app: Edit and Stop.
+    await openDialog(p, `#rule-${rid} a.rule-menu`, "rule");
+    await click(p, `.dropdown a.dropdown-item[href="/l/${L.id}/rules/${rid}/edit"]`);
+    // The form opens on the stored schedule.
+    expect(await p.inputValue('input[name="repeat_interval"]')).toBe("2");
+    expect(await p.inputValue('select[name="repeat"]')).toBe("week");
+    expect(await p.isChecked('input[name="repeat_mode"][value="auto"]')).toBe(true);
+    await p.check('input[name="repeat_mode"][value="confirm"]');
+    await p.fill('input[name="amount"]', "17");
+    await save(p);
+    st = await state(L.id);
+    expect(st.rules[0]).toMatchObject({ id: rid, mode: "confirm", interval: 2, template: { amount: 1700 } });
+    await p.goto(`/l/${L.id}/rules/${rid}/edit`);
+    expect(await p.isChecked('input[name="repeat_mode"][value="confirm"]')).toBe(true);
+    expect(await p.inputValue('input[name="amount"]')).toBe("17.00");
+    await p.goto(`/l/${L.id}?tab=recurring`);
+    // Tapping the row edits it too.
+    await click(p, `#rule-${rid}`);
+    expect(new URL(p.url()).pathname).toBe(`/l/${L.id}/rules/${rid}/edit`);
+    await p.goto(`/l/${L.id}?tab=recurring`);
+    await openDialog(p, `#rule-${rid} a.rule-menu`, "rule");
+    await openDialog(p, ".dropdown a.dropdown-item.danger", "stop");
+    await confirmDialog(p);
+    expect(new URL(p.url()).searchParams.get("tab")).toBe("recurring");
+    await nowAndAfterReload(p, async () => {
+      expect(await text(p, `#rule-${rid}`)).toContain(en("rule.stopped"));
+      expect(await p.locator(`#rule-${rid} a.rule-menu`).count()).toBe(0);
+    });
+    expect((await state(L.id)).rules[0].stopped).toBe(true);
+  });
+
+  test("a due entry: add it, and skip another", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${GROUP}`);
+    expect(await text(p, ".due-card .due-title")).toBe(en("due.question", { title: "Cleaning" }));
+    await click(p, ".due-card a.btn");
+    expect(await p.inputValue('input[name="title"]')).toBe("Cleaning");
+    expect(await p.inputValue('input[name="amount"]')).toBe("80.00");
+    await save(p);
+    await nowAndAfterReload(p, async () => expect(await p.locator(".due-card").count()).toBe(0));
+    let st = await state(GROUP);
+    expect(st.due).toEqual([]);
+    expect(st.entries.find((e: any) => e.title === "Cleaning")).toMatchObject({ rule: "pixel-rule-cleaning", occurrence: "2026-11-28" });
+
+    // A second rule that asks, due today, skipped.
+    const L = await ledger("Skips");
+    await w.api(w.alex.token, "POST", `/api/ledgers/${L.id}/events`, {
+      id: crypto.randomUUID(),
+      type: "rule.created",
+      data: {
+        id: "e2e-rule-water",
+        mode: "confirm",
+        every: "month",
+        interval: 1,
+        start: "2026-10-28",
+        end: null,
+        template: { kind: "expense", title: "Water", currency: "EUR", amount: 3000, rate: null, payers: [{ member: L.m[0], amount: 3000 }], split: { mode: "equal", parts: L.m.map((member) => ({ member, value: 1 })) }, category: "bills", note: null, photo: null },
+      },
+    });
+    await p.goto(`/l/${L.id}`);
+    expect(await p.locator(".due-card").count()).toBe(1);
+    await click(p, ".due-card form button");
+    await nowAndAfterReload(p, async () => expect(await p.locator(".due-card").count()).toBe(0));
+    st = await state(L.id);
+    expect(st.due).toEqual([]);
+    expect(st.entries).toEqual([]);
+  });
+});
+
+describe("settle up", () => {
+  test("mark a suggested payment as paid", async () => {
+    const L = await ledger("Settle");
+    const [alex] = L.m;
+    await entry(L.id, { amount: 4000, payers: [{ member: alex, amount: 4000 }], split: { mode: "equal", parts: L.m.map((member) => ({ member, value: 1 })) } });
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}`);
+    await click(p, ".ledger-hero a.hero-btn");
+    expect(new URL(p.url()).search).toBe("?tab=balances");
+    const before = (await state(L.id)).settle;
+    expect(await p.locator(".settle-card").count()).toBe(before.length);
+    expect(await text(p, ".settle-card .settle-amount")).toBe(eur(before[0].amount));
+    await openDialog(p, ".settle-card a.mark-paid", "paid");
+    expect(await text(p, ".dialog-title")).toBe(en("settle.mark.title"));
+    await confirmDialog(p);
+    expect(new URL(p.url()).searchParams.get("tab")).toBe("balances");
+    await nowAndAfterReload(p, async () => expect(await p.locator(".settle-card").count()).toBe(before.length - 1));
+    const st = await state(L.id);
+    expect(st.settle).toHaveLength(before.length - 1);
+    expect(st.entries[0]).toMatchObject({ kind: "payment", amount: before[0].amount, payers: [{ member: before[0].from }], split: { parts: [{ member: before[0].to }] } });
+  });
+
+  test("the IBAN and QR code of who gets paid", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${GROUP}?tab=balances`);
+    const st = await state(GROUP);
+    const toAlex = st.settle.filter((x: any) => x.to === "m-alex");
+    expect(await p.locator(".settle-card .settle-iban").count()).toBeGreaterThanOrEqual(toAlex.length);
+    expect(toAlex.length).toBeGreaterThan(0);
+    const i = st.settle.findIndex((x: any) => x.to === "m-alex");
+    await openDialog(p, `.settle-card a.payment-qr[href$="i=${i}"]`, "qr");
+    expect(await p.locator(".qr-dialog .qr-card svg").count()).toBe(1);
+    expect(await text(p, ".qr-dialog .qr-amount")).toBe(eur(st.settle[i].amount));
+  });
+});
+
+describe("members", () => {
+  const names = (p: Page) => p.locator(".members-list .li-title .name").allInnerTexts();
+  const member = (st: any, id: string) => st.members.find((m: any) => m.id === id);
+
+  test("add an account with one tap, leave at zero and rejoin", async () => {
+    const L = await ledger("Joiners", [], false);
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}?tab=members`);
+    await openDialog(p, "#add-member a", "add");
+    await click(p, `.sheet form:has(input[name="user"][value="${w.bea.id}"]) button`);
+    let st = await state(L.id);
+    const bea = st.members.find((m: any) => m.user === w.bea.id);
+    expect(bea).toBeTruthy();
+    await nowAndAfterReload(p, async () => expect(await names(p)).toContain("Bea"));
+
+    await openDialog(p, `#member-${bea.id} a.member-menu`, "member");
+    await openDialog(p, ".dropdown a.dropdown-item.danger", "leave");
+    expect(await text(p, ".dialog-title")).toBe(en("member.remove.title", { name: "Bea" }));
+    await confirmDialog(p);
+    st = await state(L.id);
+    expect(member(st, bea.id).left).toBe(true);
+    await nowAndAfterReload(p, async () => expect(await p.locator(`#member-${bea.id} .tag-pill`, { hasText: en("member.left") }).count()).toBe(1));
+
+    await openDialog(p, `#member-${bea.id} a.member-menu`, "member");
+    await click(p, ".dropdown form button.dropdown-item");
+    expect(member(await state(L.id), bea.id).left).toBe(false);
+    await nowAndAfterReload(p, async () => expect(await p.locator(`#member-${bea.id} .tag-pill`, { hasText: en("member.left") }).count()).toBe(0));
+  });
+
+  test("leaving with a balance is not offered", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    const st = await state(GROUP);
+    const owing = st.members.find((m: any) => m.balance !== 0);
+    await p.goto(`/l/${GROUP}?tab=members`);
+    await openDialog(p, `#member-${owing.id} a.member-menu`, "member");
+    expect(await p.locator(".dropdown .dropdown-item.danger.disabled").count()).toBe(1);
+    // Not even by address.
+    await p.goto(`/l/${GROUP}?tab=members&dialog=leave&m=${owing.id}`);
+    expect(await p.locator(".dialog-layer").count()).toBe(0);
+  });
+});
+
+describe("tabs", () => {
+  test("stats ranges show the server's totals", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${GROUP}?tab=stats`);
+    const all = await w.api(w.alex.token, "GET", `/api/ledgers/${GROUP}/stats`);
+    expect(await text(p, ".stat-amount")).toBe(eur(all.total));
+    expect(await text(p, ".stats-range .seg.active")).toBe(en("stats.range.all"));
+    await click(p, `.stats-range a[href="/l/${GROUP}?tab=stats&from=2026-11-01"]`);
+    const month = await w.api(w.alex.token, "GET", `/api/ledgers/${GROUP}/stats?from=2026-11-01`);
+    await nowAndAfterReload(p, async () => {
+      expect(await text(p, ".stats-range .seg.active")).toBe(en("stats.range.month"));
+      expect(await text(p, ".stat-amount")).toBe(eur(month.total));
+    });
+    await click(p, `.stats-range a[href="/l/${GROUP}?tab=stats&range=custom"]`);
+    await p.fill('.filters input[name="from"]', "2026-11-02");
+    await p.fill('.filters input[name="to"]', "2026-11-04");
+    await click(p, ".filters button[type=submit]");
+    const range = await w.api(w.alex.token, "GET", `/api/ledgers/${GROUP}/stats?from=2026-11-02&to=2026-11-04`);
+    await nowAndAfterReload(p, async () => {
+      expect(await text(p, ".stats-range .seg.active")).toBe(en("stats.custom"));
+      expect(await p.inputValue('.filters input[name="from"]')).toBe("2026-11-02");
+      expect(await p.inputValue('.filters input[name="to"]')).toBe("2026-11-04");
+      expect(await text(p, ".stat-amount")).toBe(eur(range.total));
+    });
+  });
+
+  test("every tab renders and marks itself", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${GROUP}`);
+    for (const tab of ["balances", "stats", "recurring", "members", "activity", "entries"]) {
+      await click(p, `.tabs a[href="/l/${GROUP}?tab=${tab}"]`);
+      expect(await text(p, ".tabs .tab.active")).toBe(en("tab." + tab));
+    }
+    const st = await state(GROUP);
+    await click(p, `.tabs a[href="/l/${GROUP}?tab=activity"]`);
+    expect(await p.locator("main ol.activity > li").count()).toBe(st.activity.length);
+  });
+});
+
+describe("ledger settings", () => {
+  test("the top bar's menu has the app's items", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${GROUP}?tab=balances`);
+    await openDialog(p, ".top-actions a.icon-btn", "menu");
+    expect((await p.locator(".dropdown .dropdown-item").allInnerTexts()).map((x) => x.trim())).toEqual([
+      en("more.rename"),
+      en("more.categories"),
+      en("more.archive"),
+      en("more.export.csv"),
+      en("more.export.json"),
+    ]);
+    // The page under it stays the tab it was opened on; the scrim closes it.
+    expect(await text(p, ".tabs .tab.active")).toBe(en("tab.balances"));
+    await click(p, ".dialog-layer .scrim");
+    expect(new URL(p.url()).search).toBe("?tab=balances");
+  });
+
+  test("rename from the menu", async () => {
+    const L = await ledger("Old name");
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}?tab=members`);
+    await openDialog(p, ".top-actions a.icon-btn", "menu");
+    await openDialog(p, `.dropdown a.dropdown-item[href*="dialog=rename"]`, "rename");
+    expect(await p.inputValue('.dialog input[name="name"]')).toBe("Old name");
+    await p.fill('.dialog input[name="name"]', "New name");
+    await confirmDialog(p);
+    // Back on the tab it was opened from.
+    expect(new URL(p.url()).search).toBe("?tab=members");
+    await nowAndAfterReload(p, async () => {
+      expect(await text(p, ".top-title")).toBe("New name");
+      expect(await p.title()).toContain("New name");
+    });
+    expect((await state(L.id)).name).toBe("New name");
+    await p.goto("/");
+    expect(await p.locator(`a[href="/l/${L.id}"]`, { hasText: "New name" }).count()).toBe(1);
+
+    // A blank name is refused in the dialog, which keeps what was typed.
+    await p.goto(`/l/${L.id}?dialog=rename`);
+    await p.fill('.dialog input[name="name"]', "   ");
+    await confirmDialog(p);
+    expect(await p.locator(".dialog .field.invalid .supporting").count()).toBe(1);
+    expect(await p.inputValue('.dialog input[name="name"]')).toBe("   ");
+    expect((await state(L.id)).name).toBe("New name");
+  });
+
+  test("add a category from the categories sheet", async () => {
+    const L = await ledger("Cats");
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}`);
+    await openDialog(p, ".top-actions a.icon-btn", "menu");
+    await openDialog(p, `.dropdown a.dropdown-item[href*="dialog=categories"]`, "categories");
+    await p.fill('.sheet input[name="emoji"]', "🎸");
+    await p.fill('.sheet input[name="name"]', "Music");
+    await click(p, ".sheet form button[type=submit]");
+    // The sheet stays open with the new one in it, as in the app.
+    await nowAndAfterReload(p, async () => {
+      expect(new URL(p.url()).searchParams.get("dialog")).toBe("categories");
+      expect(await p.locator(".sheet .cat-chip", { hasText: "Music" }).count()).toBe(1);
+      expect(await text(p, ".sheet .cat-chip:has-text('Music') .badge")).toBe("🎸");
+    });
+    expect((await state(L.id)).categories.some((c: any) => c.name === "Music" && c.emoji === "🎸")).toBe(true);
+    // The entry form offers it.
+    await p.goto(`/l/${L.id}/add`);
+    expect(await p.locator(".category-chips label", { hasText: "Music" }).count()).toBe(1);
+  });
+
+  test("archive asks first; unarchive from the notice and from the menu", async () => {
+    const L = await ledger("Archive me");
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}`);
+    await openDialog(p, ".top-actions a.icon-btn", "menu");
+    await openDialog(p, `.dropdown a.dropdown-item[href*="dialog=archive"]`, "archive");
+    await confirmDialog(p);
+    await nowAndAfterReload(p, async () => {
+      expect(await text(p, "#tab-body .notice")).toContain(en("archived"));
+      expect(await p.locator(".fab").count()).toBe(0);
+    });
+    expect((await state(L.id)).archived).toBe(true);
+    // Read-only: no rename in the menu.
+    await openDialog(p, ".top-actions a.icon-btn", "menu");
+    expect(await p.locator(`.dropdown a.dropdown-item[href*="dialog=rename"]`).count()).toBe(0);
+    await click(p, ".dropdown form button.dropdown-item");
+    await nowAndAfterReload(p, async () => expect(await p.locator(".fab").count()).toBe(1));
+    expect((await state(L.id)).archived).toBe(false);
+
+    await w.api(w.alex.token, "POST", `/api/ledgers/${L.id}/events`, { id: crypto.randomUUID(), type: "ledger.archived", data: {} });
+    await p.goto("/");
+    expect(await p.locator(`details.archived a[href="/l/${L.id}"]`).count()).toBe(1);
+    await p.goto(`/l/${L.id}`);
+    await click(p, `#tab-body .notice form[action="/l/${L.id}/unarchive"] button`);
+    await nowAndAfterReload(p, async () => expect(await p.locator(".fab").count()).toBe(1));
+    expect((await state(L.id)).archived).toBe(false);
+  });
+
+  test("the exports download from the menu", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    for (const ext of ["csv", "json"]) {
+      await p.goto(`/l/${GROUP}?dialog=menu`);
+      const [dl] = await Promise.all([p.waitForEvent("download"), p.click(`.dropdown a[href="/api/ledgers/${GROUP}/export.${ext}"]`)]);
+      expect(dl.suggestedFilename()).toContain(ext);
+    }
+  });
+
+  test("a one-on-one has no rename and no leave", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${DIRECT}?dialog=menu`);
+    expect(await p.locator(`.dropdown a[href*="dialog=rename"]`).count()).toBe(0);
+    await p.goto(`/l/${DIRECT}?dialog=rename`);
+    expect(await p.locator(".dialog-layer").count()).toBe(0);
+    await p.goto(`/l/${DIRECT}?tab=members`);
+    expect(await p.locator("#add-member, a.member-menu").count()).toBe(0);
+  });
+
+  test("the more page is gone; its address shows the entries", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${GROUP}?tab=more`);
+    expect(await text(p, ".tabs .tab.active")).toBe(en("tab.entries"));
+  });
+});
+
+describe("live", () => {
+  test("another person's change shows on an open page, title included", async () => {
+    const L = await ledger("Live one");
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${L.id}`);
+    await p.waitForTimeout(500);
+    await w.api(w.bea.token, "POST", `/api/ledgers/${L.id}/events`, { id: crypto.randomUUID(), type: "ledger.updated", data: { name: "Live two" } });
+    await entry(L.id, { title: "Ice cream", amount: 800, payers: [{ member: L.m[1], amount: 800 }], split: { mode: "equal", parts: L.m.map((member) => ({ member, value: 1 })) } });
+    await eventually(async () => expect(await text(p, "main a.list-item.entry .li-title")).toBe("Ice cream"));
+    await eventually(async () => expect(await text(p, ".top-title")).toBe("Live two"));
+    await eventually(async () => expect(await p.title()).toContain("Live two"));
+  });
+});
+
+

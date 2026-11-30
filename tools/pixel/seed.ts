@@ -13,6 +13,13 @@ const PHOTO = "pixel-photo-receipt";
 export interface Seeded {
   /** A new pairing link for Alex, the admin both sides sign in as. A new link ends the last one. */
   invite: () => Promise<string>;
+  /** The same for Bea, the normal user. */
+  inviteBea: () => Promise<string>;
+  /** The API devices the seed paired: Alex (admin) and Bea, with their account IDs. */
+  alex: { token: string; id: string };
+  bea: { token: string; id: string };
+  /** The group with Alex and Bea in it, when the seed made one. */
+  group: string | null;
 }
 
 type Payers = [string, number][];
@@ -56,7 +63,14 @@ export function createAccounts(serverDir: string, env: Record<string, string>, c
   };
 }
 
-export async function seed(base: string, links: { alex: string; bea: string }, locale: "en" | "nl", receipt: Uint8Array): Promise<Seeded> {
+/** `group` adds an admin group with both accounts in it, for the admin screens. */
+export async function seed(
+  base: string,
+  links: { alex: string; bea: string },
+  locale: "en" | "nl",
+  receipt: Uint8Array,
+  opts: { group?: boolean } = {},
+): Promise<Seeded> {
   const call = async (token: string | null, method: string, path: string, body?: unknown, type = "application/json") => {
     const headers: Record<string, string> = { "content-type": type };
     if (token) headers.authorization = `Bearer ${token}`;
@@ -75,7 +89,12 @@ export async function seed(base: string, links: { alex: string; bea: string }, l
   const alex = await pair(links.alex, "Laptop");
   const bea = await pair(links.bea, "Pixel 8a");
   await call(alex.token, "PATCH", "/api/me", { iban: "NL91ABNA0417164300", locale });
-  await call(bea.token, "PATCH", "/api/me", { iban: "NL44RABO0123456789", locale: "en" });
+  await call(bea.token, "PATCH", "/api/me", { iban: "NL44RABO0123456789", locale });
+  let group: string | null = null;
+  if (opts.group) {
+    group = ((await call(alex.token, "POST", "/api/admin/groups", { name: "Friends" })) as { id: string }).id;
+    for (const user of [alex.user.id, bea.user.id]) await call(alex.token, "POST", `/api/admin/groups/${group}/users`, { user });
+  }
 
   let n = 0;
   const post = (token: string, ledger: string, type: string, data: object) =>
@@ -137,5 +156,11 @@ export async function seed(base: string, links: { alex: string; bea: string }, l
   await d(alex.token, "pixel-d-concert", entry("transfer", "Concert tickets", "2026-11-16", 4500, [["d-alex", 4500]], to("d-bea", 4500), null));
   await d(bea.token, "pixel-d-back", entry("payment", "", "2026-11-18", 4500, [["d-bea", 4500]], to("d-alex", 4500), null));
 
-  return { invite: async () => ((await call(alex.token, "POST", "/api/me/invite")) as { url: string }).url };
+  return {
+    invite: async () => ((await call(alex.token, "POST", "/api/me/invite")) as { url: string }).url,
+    inviteBea: async () => ((await call(bea.token, "POST", "/api/me/invite")) as { url: string }).url,
+    alex: { token: alex.token, id: alex.user.id },
+    bea: { token: bea.token, id: bea.user.id },
+    group,
+  };
 }

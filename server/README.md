@@ -6,7 +6,32 @@ The JSON API and the website, on Bun. `SPEC.md` in the repo root describes both.
 bun install
 bun test
 bunx tsc --noEmit
+bun run e2e
 ```
+
+## The website, end to end
+
+`bun run e2e` drives the website in Chrome (`/usr/bin/google-chrome`, or `CHROME=...`) through
+`playwright-core`. `e2e/run.ts` runs each file in `e2e/` in a bun process of its own; each starts
+its own server from this folder on a free port, with a scratch data folder, the clock started at 28
+Nov 2026 12:00 (`e2e/clock.ts`) and the pixel fixture (`tools/pixel/seed.ts`: Alex the admin, Bea,
+the ski trip and a settled one-on-one), then walks the site as a 412 px wide phone. `smoke.e2e.ts`
+also crawls every page at desktop width. On this laptop, run it through the heavy queue:
+
+```sh
+~/code/android-apps/heavy.sh run splititer -- bun run e2e
+~/code/android-apps/heavy.sh run splititer -- bun e2e/run.ts settings admin    # some files
+```
+
+A browser action waits up to 150 s and a test up to 10 minutes, since a swapping laptop can stall
+Chrome for a minute. While working on a test, `E2E_ACTION_MS=20000 E2E_TEST_MS=180000` makes a
+failing one give up sooner.
+
+Every test that changes something checks the page right after the change lands, again after a
+reload, and the server's copy through the API or the database. A test also fails on any script
+error, console error or failed request on its pages. Headless Chrome has no push service, so the
+browser's push subscription is a stand-in (`FAKE_PUSH` in `e2e/harness.ts`); what the page sends to
+the server is real.
 
 ## Dependencies and licences
 
@@ -25,6 +50,7 @@ the licences are listed here. Add a line when you add a dependency.
   "@types/bun": "^1.4.5",                          // MIT
   "@types/qrcode": "^1.5.6",                       // MIT
   "@types/web-push": "^3.6.4",                     // MIT
+  "playwright-core": "^1.65.1",                    // Apache-2.0, drives Chrome for e2e/
   "typescript": "^7.0.2"                           // Apache-2.0
 }
 ```

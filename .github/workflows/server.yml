@@ -1,13 +1,13 @@
-# Server checks: typecheck, tests, and a Docker build, on every push and pull request that
-# touches the server.
+# Server checks: typecheck, tests, the website's end-to-end suite in Chrome, and a Docker build,
+# on every push and pull request that touches the server.
 name: Server
 
 on:
   push:
     branches: [main]
-    paths: ["server/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "tools/pixel/seed.ts", ".github/workflows/server.yml"]
   pull_request:
-    paths: ["server/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "tools/pixel/seed.ts", ".github/workflows/server.yml"]
 
 jobs:
   check:
@@ -26,4 +26,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bunx tsc --noEmit
       - run: bun test
+      # The runner image ships Chrome at /usr/bin/google-chrome, which the suite drives.
+      - run: bun run e2e
       - run: docker build -t splititer:ci .

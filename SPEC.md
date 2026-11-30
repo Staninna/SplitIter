@@ -379,7 +379,8 @@ phone language.
 - `GET /healthz` for Uptime Kuma.
 - The NAS builds the image from this repo: `deploy/deploy.sh` pulls `main` into
   `/srv/stacks/splititer/src`, rebuilds and restarts, and waits for the health check. CI runs the
-  typecheck, tests and a Docker build on every push that touches `server/`.
+  typecheck, tests, the website's end-to-end suite (`server/e2e/`, in Chrome) and a Docker build on
+  every push that touches `server/`.
 - Admin CLI in the container: `bun run cli create-admin|create-user <name> [--email e]`,
   `invite`, `set-email`, `reset-link`, `users`, `backup`.
 - Android releases: a push to `main` that touches `android/` releases a signed APK tagged
