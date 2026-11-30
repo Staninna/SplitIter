@@ -119,8 +119,18 @@ document.documentElement.classList.add("js");
     const locale = form.dataset.locale === "nl" ? "nl-NL" : "en-IE";
     const cur = () => form.elements.currency.value;
     const digitsOf = (c) => new Intl.NumberFormat("en", { style: "currency", currency: c }).resolvedOptions().maximumFractionDigits;
-    const fmt = (minor, c) =>
-      new Intl.NumberFormat(locale, { style: "currency", currency: c }).format(minor / 10 ** digitsOf(c));
+    // Always a no-break space between the currency and the number, as the server writes amounts.
+    const NUM = ["integer", "group", "decimal", "fraction", "minusSign", "plusSign"];
+    const fmt = (minor, c) => {
+      const parts = new Intl.NumberFormat(locale, { style: "currency", currency: c }).formatToParts(minor / 10 ** digitsOf(c));
+      return parts
+        .map((p, i) => {
+          const n = parts[i + 1];
+          const touch = n && ((p.type === "currency" && NUM.includes(n.type)) || (NUM.includes(p.type) && p.type !== "minusSign" && n.type === "currency"));
+          return touch ? p.value + "\u00a0" : p.value;
+        })
+        .join("");
+    };
 
     // Rate: shown when the entry currency differs; pre-filled from the ECB, still editable.
     const rateField = $(".rate-field", form);
@@ -498,19 +508,31 @@ document.documentElement.classList.add("js");
     if (source || document.body.dataset.signedIn !== "1" || !("EventSource" in window)) return;
     source = new EventSource("/api/stream");
     source.addEventListener("ledger", (e) => {
-      const { ledger } = JSON.parse(e.data);
+      const { ledger, deleted } = JSON.parse(e.data);
       const main = $("#main");
       if (!main) return;
       const here = main.dataset.ledger;
       const onHome = location.pathname === "/";
       if (here !== ledger && !onHome) return;
-      // Leave pages with a form being filled in alone.
-      if ($("#entry-form") || document.activeElement?.matches("input, textarea, select")) return;
+      // This page's own request is on its way (often the change this event is about): what it
+      // leads to is newer than a reload of the address it left.
+      if ($(".htmx-request")) return;
+      // A ledger everyone agreed to delete is gone: its page goes home.
+      if (deleted && here === ledger) return location.assign("/");
+      // Leave pages with a form or a dialog being filled in alone.
+      if ($("#entry-form") || $(".dialog-layer") || document.activeElement?.matches("input, textarea, select")) return;
       // The whole page, as a boosted link swaps it: the top bar's title, the FAB and the tab title
       // change with the ledger too.
-      if (window.htmx) htmx.ajax("GET", location.pathname + location.search, { target: "body", swap: "innerHTML" });
+      if (!window.htmx) return;
+      refreshing = true;
+      htmx.ajax("GET", location.pathname + location.search, { target: "body", swap: "innerHTML" }).finally(() => (refreshing = false));
     });
   }
+  // A ledger deleted between the event and the reload: the page goes home all the same.
+  let refreshing = false;
+  document.addEventListener("htmx:responseError", (e) => {
+    if (refreshing && e.detail.xhr.status === 404 && $("#main")?.dataset.ledger) location.assign("/");
+  });
 
   // ---- the page's head follows the account -----------------------------------------------------------
   // A boosted link or a live refresh swaps the body only, and the head holds what the account

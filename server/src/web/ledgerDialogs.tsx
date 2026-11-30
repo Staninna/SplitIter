@@ -1,15 +1,16 @@
 /** @jsxImportSource hono/jsx */
 // The ledger's dialogs, sheets and menus, as the app's LedgerScreen and MembersAndRules.kt have
-// them: the top bar's menu (rename, categories, archive, export), marking a payment, the payment
-// QR, a rule's menu and stopping it, adding a member, a member's menu, renaming and linking a
-// guest, leaving, and deleting an entry. The ledger page draws the one its address names.
+// them: the top bar's menu (rename, categories, archive, delete, export), a category's edit and
+// remove dialogs, asking and agreeing to delete the ledger, marking a payment, the payment QR, a
+// rule's menu and stopping it, adding a member, a member's menu, leaving, and deleting an entry.
+// The ledger page draws the one its address names.
 
 import { balances, type LedgerState, memberOfUser, settle } from "../domain";
 import type { Locale, T } from "../i18n";
 import { format } from "../money";
 import { categoryList, memberName } from "../present";
 import type { Store } from "../store";
-import { closeHref, ConfirmDialog, Dialog, type MenuItem, Menu, openHref, Sheet, TextInputDialog } from "./dialogs";
+import { closeHref, ConfirmDialog, Dialog, DialogActions, type MenuItem, Menu, openHref, Sheet, TextInputDialog } from "./dialogs";
 import { Avatar, Badge, Icon, icons } from "./layout";
 import { NobodyToPick } from "./routes";
 
@@ -46,7 +47,7 @@ export async function LedgerDialog(x: DialogCtx) {
   const { t, locale, store, state, here, query } = x;
   const dialog = query("dialog");
   if (!dialog) return null;
-  const close = closeHref(here, ["i", "m", "rule"]);
+  const close = closeHref(here, ["i", "m", "rule", "cat"]);
   const ro = state.archived;
   const id = state.id;
   const member = state.members.find((m) => m.id === query("m"));
@@ -70,6 +71,8 @@ export async function LedgerDialog(x: DialogCtx) {
       items.push(ro ? { label: t("more.unarchive"), icon: icons.unarchive, post: { action: `/l/${id}/unarchive`, fields: back } } : { label: t("more.archive"), icon: icons.inventory2, href: openHref(close, "archive") });
       items.push({ label: t("more.export.csv"), icon: icons.tableChart, href: `/api/ledgers/${id}/export.csv`, download: true });
       items.push({ label: t("more.export.json"), icon: icons.dataObject, href: `/api/ledgers/${id}/export.json`, download: true });
+      // While a request is open its card on the page answers it.
+      if (!state.deleteRequest) items.push({ label: t("more.delete"), icon: icons.delete, href: openHref(close, "delete"), destructive: true });
       return <Menu t={t} close={close} items={items} />;
     }
     case "rename":
@@ -92,14 +95,26 @@ export async function LedgerDialog(x: DialogCtx) {
       return (
         <Sheet t={t} close={close} title={t("more.categories")}>
           <div class="sheet-chips">
-            {categoryList(state, locale).map((cat) => (
-              <span class="cat-chip">
-                <Badge shape="cookie4Sided" tone="secondary" size={32}>
-                  {cat.emoji}
-                </Badge>
-                <span>{cat.name}</span>
-              </span>
-            ))}
+            {categoryList(state, locale)
+              .filter((cat) => !cat.removed)
+              .map((cat) => {
+                const inner = (
+                  <>
+                    <Badge shape="cookie4Sided" tone="secondary" size={32}>
+                      {cat.emoji}
+                    </Badge>
+                    <span>{cat.name}</span>
+                  </>
+                );
+                // The ledger's own ones open to change or remove, as in the app.
+                return cat.builtin || ro ? (
+                  <span class="cat-chip">{inner}</span>
+                ) : (
+                  <a class="cat-chip editable" href={openHref(close, "category-edit", { cat: cat.id })} data-category={cat.id}>
+                    {inner}
+                  </a>
+                );
+              })}
           </div>
           {!ro && (
             <form method="post" action={`/l/${id}/categories`} class="sheet-form">
@@ -126,6 +141,85 @@ export async function LedgerDialog(x: DialogCtx) {
           )}
         </Sheet>
       );
+    case "category-edit":
+    case "category-remove": {
+      const cat = state.categories.find((y) => y.id === query("cat") && !y.removed);
+      if (!cat || ro) return null;
+      const sheet = openHref(close, "categories");
+      const fields = { back: sheet, here: pathOf(here) };
+      if (dialog === "category-remove")
+        return (
+          <ConfirmDialog
+            t={t}
+            close={openHref(close, "category-edit", { cat: cat.id })}
+            icon={icons.delete}
+            destructive
+            title={t("category.remove.title", { name: `${cat.emoji} ${cat.name}` })}
+            text={t("category.remove.text")}
+            confirm={t("category.remove.button")}
+            action={`/l/${id}/categories/${cat.id}`}
+            fields={{ action: "remove", ...fields }}
+          />
+        );
+      return (
+        <Dialog t={t} close={sheet} icon={icons.category} title={t("category.edit")} class="category-dialog">
+          <form method="post" action={`/l/${id}/categories/${cat.id}`} id="dialog-form" class="dialog-fields" autocomplete="off">
+            <input type="hidden" name="back" value={fields.back} />
+            <input type="hidden" name="here" value={fields.here} />
+            <div class="field-row">
+              <label class="field emoji-field">
+                <span>{t("category.emoji")}</span>
+                <input name="emoji" maxlength={16} placeholder="🏷️" value={was("emoji", cat.emoji)} />
+              </label>
+              <label class={err ? "field grow invalid" : "field grow"}>
+                <span>{t("new.name")}</span>
+                <input name="name" required maxlength={40} value={was("name", cat.name)} autofocus />
+                {err && <small class="supporting">{err}</small>}
+              </label>
+            </div>
+            <a class="btn text danger category-remove" href={openHref(close, "category-remove", { cat: cat.id })}>
+              <Icon d={icons.delete} size={18} />
+              {t("category.remove")}
+            </a>
+          </form>
+          <DialogActions t={t} close={sheet} confirm={t("save")} form="dialog-form" />
+        </Dialog>
+      );
+    }
+    case "delete":
+    case "delete-agree": {
+      const r = state.deleteRequest;
+      const asking = dialog === "delete";
+      // Asking needs no open request; agreeing needs one this person still has to answer.
+      if (asking ? !!r : !r || r.agreed.has(x.user)) return null;
+      const bal = balances(state);
+      const open = state.members.filter((m) => (bal.get(m.id) ?? 0) !== 0);
+      return (
+        <ConfirmDialog
+          t={t}
+          close={close}
+          icon={icons.delete}
+          destructive
+          title={t(asking ? "delete.ask.title" : "delete.agree.title")}
+          text={t(asking ? "delete.ask.text" : "delete.agree.text")}
+          confirm={t(asking ? "delete.ask.button" : "delete.agree")}
+          action={`/l/${id}/delete`}
+          fields={{ action: asking ? "ask" : "agree", request: r?.id ?? "", ...back }}
+        >
+          {open.length > 0 && (
+            <div class="delete-open" role="note">
+              <p class="delete-open-title">{t("delete.open")}</p>
+              <ul>
+                {open.map((m) => {
+                  const b = bal.get(m.id)!;
+                  return <li>{t(b > 0 ? "delete.getsback" : "delete.owes", { name: mname(m.id), amount: format(Math.abs(b), state.currency, locale) })}</li>;
+                })}
+              </ul>
+            </div>
+          )}
+        </ConfirmDialog>
+      );
+    }
     case "archive":
       if (ro) return null;
       return (
@@ -212,7 +306,6 @@ export async function LedgerDialog(x: DialogCtx) {
           {users.length === 0 && <NobodyToPick t={t} />}
           {addable.length > 0 && (
             <>
-              <h3 class="sheet-subtitle">{t("member.add.user")}</h3>
               <div class="person-buttons">
                 {addable.map((y) => (
                   <form method="post" action={`/l/${id}/members`}>
@@ -227,19 +320,8 @@ export async function LedgerDialog(x: DialogCtx) {
               </div>
             </>
           )}
-          <form method="post" action={`/l/${id}/members`} class="sheet-form">
-            <BackFields />
-            <h3 class="sheet-subtitle">{t("member.add.guest")}</h3>
-            <label class={err ? "field invalid" : "field"}>
-              <span>{t("new.name")}</span>
-              <input name="guest" required maxlength={60} value={was("guest", "")} />
-              {err && <small class="supporting">{err}</small>}
-            </label>
-            <button class="btn filled wide" type="submit">
-              <Icon d={icons.personAdd} size={18} />
-              {t("member.add.guest.button")}
-            </button>
-          </form>
+          {users.length > 0 && addable.length === 0 && <p class="sheet-text">{t("member.add.none")}</p>}
+          {err && <p class="sheet-text error">{err}</p>}
         </Sheet>
       );
     }
@@ -248,10 +330,6 @@ export async function LedgerDialog(x: DialogCtx) {
       const bal = balances(state).get(member.id) ?? 0;
       const self = member.id === memberOfUser(state, x.user)?.id;
       const items: MenuItem[] = [];
-      if (!member.user && !member.left) {
-        items.push({ label: t("more.rename"), icon: icons.edit, href: openHref(close, "rename-member", { m: member.id }) });
-        items.push({ label: t("more.link"), icon: icons.link, href: openHref(close, "link", { m: member.id }) });
-      }
       if (state.kind === "group" && !member.left)
         items.push({
           label: t(self ? "more.leave" : "member.remove"),
@@ -262,53 +340,6 @@ export async function LedgerDialog(x: DialogCtx) {
         });
       if (member.left) items.push({ label: t("more.rejoin"), icon: icons.undo, post: { action: `/l/${id}/members/${member.id}`, fields: { action: "rejoin", ...back } } });
       return <Menu t={t} close={close} items={items} anchor={`member-menu-${member.id}`} />;
-    }
-    case "rename-member":
-      if (!member || member.user || member.left || ro) return null;
-      return (
-        <TextInputDialog
-          t={t}
-          close={close}
-          title={t("member.rename")}
-          label={t("new.name")}
-          name="name"
-          value={was("name", member.name)}
-          error={err}
-          action={`/l/${id}/members/${member.id}`}
-          fields={{ action: "rename", ...back }}
-        />
-      );
-    case "link": {
-      if (!member || member.user || member.left || ro) return null;
-      const users = store.pickable(x.user);
-      const linkable = users.filter((y) => !state.members.some((m) => m.user === y.id));
-      return (
-        <Sheet t={t} close={close} title={t("member.link.title", { name: member.name })}>
-          <p class="sheet-text">{t("member.link.text")}</p>
-          {users.length === 0 ? (
-            <NobodyToPick t={t} />
-          ) : linkable.length === 0 ? (
-            <p class="sheet-text">{t("member.link.none")}</p>
-          ) : (
-            <div class="list">
-              {linkable.map((y) => (
-                <form method="post" action={`/l/${id}/members/${member.id}`} class="row-form">
-                  <input type="hidden" name="action" value="link" />
-                  <BackFields />
-                  <input type="hidden" name="user" value={y.id} />
-                  <button class="list-item one-line" type="submit">
-                    <Avatar name={y.name} id={y.id} size={40} />
-                    <span class="li-main">
-                      <span class="li-title">{y.name}</span>
-                    </span>
-                    <Icon d={icons.link} />
-                  </button>
-                </form>
-              ))}
-            </div>
-          )}
-        </Sheet>
-      );
     }
     case "leave": {
       if (!member || member.left || state.kind !== "group" || ro) return null;

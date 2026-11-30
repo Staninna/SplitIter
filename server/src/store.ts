@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   apply,
   type Context,
+  deleteAgreed,
   DomainError,
   isActiveMember,
   type LedgerState,
@@ -52,7 +53,8 @@ export interface Group {
 
 /**
  * An account's colour, the same on the website and every device: the default theme, a seed colour
- * (six hex digits), or the full light and dark role maps a phone read from its wallpaper.
+ * (six hex digits), or phone colours, the full light and dark role maps a phone read from its
+ * wallpaper.
  */
 export type Colour =
   | { mode: "default" }
@@ -214,6 +216,15 @@ export class Store {
           ORDER BY COALESCE(d.last_seen_at, d.created_at) DESC LIMIT 1)`);
       })();
     }
+    if (!cols.has("colour_mode")) {
+      // Phone colours stay stored while a seed is in use, so either side can switch back to them.
+      // colour_mode says which one shows: 'seed' (accent, or the default when it is null) or
+      // 'system'. Before, storing one wiped the other, so the stored one is the one in use.
+      this.db.transaction(() => {
+        this.db.exec("ALTER TABLE users ADD COLUMN colour_mode TEXT NOT NULL DEFAULT 'seed'");
+        this.db.exec("UPDATE users SET colour_mode = 'system' WHERE system_colours IS NOT NULL");
+      })();
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS user_groups (
         id TEXT PRIMARY KEY,
@@ -248,7 +259,7 @@ export class Store {
   // ---- users -------------------------------------------------------------------------------
 
   private userRow = (r: any): User => {
-    const { password_hash, accent: _a, system_colours: _s, system_device: _d, ...rest } = r;
+    const { password_hash, accent: _a, system_colours: _s, system_device: _d, colour_mode: _m, ...rest } = r;
     return { ...rest, email: r.email ?? null, alias: r.alias ?? null, has_password: !!password_hash, admin: !!r.admin, disabled: !!r.disabled };
   };
 
@@ -463,25 +474,52 @@ export class Store {
 
   // ---- the account's colour ----------------------------------------------------------------
 
+  /** The colour the account shows now. */
   colour(userId: string): Colour {
-    const r = this.db.query("SELECT accent, system_colours, system_device FROM users WHERE id = ?").get(userId) as any;
-    if (r?.system_colours) {
+    const r = this.db.query("SELECT accent, system_colours, system_device, colour_mode FROM users WHERE id = ?").get(userId) as any;
+    if (r?.colour_mode === "system" && r.system_colours) {
       const { light, dark } = JSON.parse(r.system_colours);
       return { mode: "system", light, dark, device: r.system_device ?? null };
     }
     return r?.accent ? { mode: "seed", accent: r.accent } : { mode: "default" };
   }
 
-  /** A seed colour (six hex digits, checked by the caller) for the whole account; null is the default. */
-  setSeed(userId: string, accent: string | null) {
-    this.db.query("UPDATE users SET accent = ?, system_colours = NULL, system_device = NULL WHERE id = ?").run(accent, userId);
+  /** The seed the account keeps, also while phone colours show; null for the default. */
+  seed(userId: string): string | null {
+    return ((this.db.query("SELECT accent FROM users WHERE id = ?").get(userId) as any)?.accent as string) ?? null;
   }
 
-  /** Wallpaper role maps (checked by the caller) a phone sent, for the whole account. */
-  setSystemColours(userId: string, light: Record<string, string>, dark: Record<string, string>, deviceId: string) {
+  /**
+   * The phone colours the account keeps, used or not: the device that sent them and their light
+   * primary, for a swatch. Null when no phone sent any.
+   */
+  phoneColours(userId: string): { device: string | null; primary: string } | null {
+    const r = this.db.query("SELECT system_colours, system_device FROM users WHERE id = ?").get(userId) as any;
+    if (!r?.system_colours) return null;
+    return { device: r.system_device ?? null, primary: JSON.parse(r.system_colours).light?.primary ?? "#000000" };
+  }
+
+  /** Shows a seed colour (six hex digits, checked by the caller); null is the default. Phone colours stay stored. */
+  setSeed(userId: string, accent: string | null) {
+    this.db.query("UPDATE users SET accent = ?, colour_mode = 'seed' WHERE id = ?").run(accent, userId);
+  }
+
+  /**
+   * Stores the wallpaper role maps (checked by the caller) a phone sent. `select` true shows them;
+   * "auto" shows them only when the account has no colour of its own yet: no seed and no phone
+   * colours before these. Otherwise the colour in use stays.
+   */
+  setSystemColours(userId: string, light: Record<string, string>, dark: Record<string, string>, deviceId: string, select: true | "auto" = true) {
+    const r = this.db.query("SELECT accent, system_colours FROM users WHERE id = ?").get(userId) as any;
+    const show = select === true || (!r?.accent && !r?.system_colours);
     this.db
-      .query("UPDATE users SET accent = NULL, system_colours = ?, system_device = ? WHERE id = ?")
+      .query(`UPDATE users SET system_colours = ?, system_device = ?${show ? ", colour_mode = 'system'" : ""} WHERE id = ?`)
       .run(JSON.stringify({ light, dark }), deviceId, userId);
+  }
+
+  /** Shows the stored phone colours again. False when no phone sent any. */
+  selectSystemColours(userId: string): boolean {
+    return this.db.query("UPDATE users SET colour_mode = 'system' WHERE id = ? AND system_colours IS NOT NULL").run(userId).changes > 0;
   }
 
   /** A device's name even after it was revoked, to say where system colours came from. */
@@ -619,6 +657,11 @@ export class Store {
       .all(userId) as Device[];
   }
 
+  /** Renames one of the account's own devices that is still signed in. */
+  renameDevice(id: string, userId: string, name: string): boolean {
+    return this.db.query("UPDATE devices SET name = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL").run(name, id, userId).changes > 0;
+  }
+
   revokeDevice(id: string, userId?: string): boolean {
     const q = userId
       ? this.db.query("UPDATE devices SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL").run(now(), id, userId)
@@ -650,7 +693,8 @@ export class Store {
       .query("INSERT INTO events (id, ledger, user, at, type, data) VALUES (?, ?, ?, ?, ?, ?)")
       .run(ev.id, ledgerId, user, at, ev.type, JSON.stringify(data));
     const stored: StoredEvent = { seq: Number(r.lastInsertRowid), id: ev.id, ledger: ledgerId, user, at, type: ev.type, data };
-    this.ledgers.set(ledgerId, apply(state, stored));
+    const next = apply(state, stored);
+    this.ledgers.set(ledgerId, next);
     for (const fn of this.listeners) {
       try {
         fn(ledgerId, stored);
@@ -658,7 +702,25 @@ export class Store {
         console.error("listener failed", e);
       }
     }
+    // The last agreement to delete the ledger, or the last holdout leaving, deletes it.
+    if (next.deleteRequest && deleteAgreed(next, this.ctx())) {
+      const rid = next.deleteRequest.id;
+      this.append(ledgerId, { id: derivedId(`deleted:${ledgerId}:${rid}`), type: "ledger.deleted", data: {} }, "system", { system: true });
+    }
     return { seq: stored.seq, duplicate: false };
+  }
+
+  /** Ledgers everyone agreed to delete, for the admin CLI. */
+  deletedLedgers(): LedgerState[] {
+    return [...this.ledgers.values()].filter((l) => l.deleted);
+  }
+
+  /** Brings a deleted ledger back for its members, with a new event. Admin CLI only. */
+  restoreLedger(id: string): boolean {
+    const l = this.ledgers.get(id);
+    if (!l?.deleted) return false;
+    this.append(id, { id: newId(), type: "ledger.restored", data: {} }, "system", { system: true });
+    return true;
   }
 
   events(ledgerId: string): StoredEvent[] {

@@ -9,7 +9,7 @@ import { derivedId, type Store } from "./store";
 export function runAutoRules(store: Store, day = today()): number {
   let added = 0;
   for (const state of store.ledgers.values()) {
-    if (state.archived) continue;
+    if (state.archived || state.deleted) continue;
     for (const r of state.rules.values()) {
       if (r.mode !== "auto") continue;
       for (const o of dueOccurrences(r, day)) {

@@ -7,6 +7,7 @@ import {
   categoryOf,
   converted,
   current,
+  deleteVoters,
   displayName,
   dueOccurrences,
   effects,
@@ -36,11 +37,15 @@ export function ledgerName(store: Store, state: LedgerState, user: string): stri
   return other ? memberName(store, state, other.id) : displayName(state, user);
 }
 
+/**
+ * Every category the ledger knows, removed ones included so old entries keep their name and
+ * emoji. Pickers leave out the removed ones (`removed`), except the one an entry has already.
+ */
 export function categoryList(state: LedgerState, locale: Locale) {
   const t = translator(locale);
   return [
-    ...BUILTIN_CATEGORIES.map((c) => ({ id: c.id, name: t("cat." + c.id), emoji: c.emoji, builtin: true })),
-    ...state.categories.map((c) => ({ id: c.id, name: c.name, emoji: c.emoji, builtin: false })),
+    ...BUILTIN_CATEGORIES.map((c) => ({ id: c.id, name: t("cat." + c.id), emoji: c.emoji, builtin: true, removed: false })),
+    ...state.categories.map((c) => ({ id: c.id, name: c.name, emoji: c.emoji, builtin: false, removed: c.removed })),
   ];
 }
 
@@ -125,7 +130,12 @@ export function describe(store: Store, state: LedgerState, ev: StoredEvent, loca
     case "member.rejoined":
       return t("act." + ev.type, { a, name: memberName(store, state, d.id) });
     case "category.added":
-      return t("act.category.added", { a, name: `${d.emoji} ${d.name}` });
+    case "category.updated":
+      return t("act." + ev.type, { a, name: `${d.emoji} ${d.name}` });
+    case "category.removed": {
+      const c = state.categories.find((x) => x.id === d.id);
+      return t("act.category.removed", { a, name: c ? `${c.emoji} ${c.name}` : "?" });
+    }
     case "entry.created": {
       if (d.kind === "payment" || d.kind === "transfer") {
         return t("act.entry.created." + d.kind, {
@@ -197,6 +207,7 @@ export function ledgerJson(store: Store, state: LedgerState, user: string, local
       };
     }),
     entries: sortedEntries(state).map((e) => entryJson(store, state, e, locale)),
+    delete_request: deleteRequestJson(store, state),
     settle: settle(state),
     rules: [...state.rules.values()].map((r) => ({
       id: r.id,
@@ -218,6 +229,24 @@ export function ledgerJson(store: Store, state: LedgerState, user: string, local
       type: ev.type,
       text: describe(store, state, ev, locale),
     })),
+  };
+}
+
+/**
+ * The open request to delete the ledger: who asked (a member ID) and when, who agreed and whose
+ * answer is still missing. Null when nobody asked.
+ */
+export function deleteRequestJson(store: Store, state: LedgerState) {
+  const r = state.deleteRequest;
+  if (!r) return null;
+  const memberOf = (u: string) => memberOfUser(state, u)?.id ?? null;
+  const voters = deleteVoters(state, store.ctx());
+  return {
+    id: r.id,
+    by: memberOf(r.by),
+    at: r.at,
+    agreed: voters.filter((u) => r.agreed.has(u)).map(memberOf).filter((m): m is string => !!m),
+    waiting: voters.filter((u) => !r.agreed.has(u)).map(memberOf).filter((m): m is string => !!m),
   };
 }
 

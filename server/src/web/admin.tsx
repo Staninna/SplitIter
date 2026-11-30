@@ -582,11 +582,14 @@ export function adminRoutes() {
           if (email && !EMAIL.test(email)) return refuse(t("admin.email.invalid"));
           const other = email ? store.userByEmail(email) : null;
           if (other && other.id !== u.id) return refuse(t("admin.email.taken"));
+          // Someone with a password signs in with an email or an alias; keep at least one.
+          if (!email && !u.alias && u.has_password) return refuse(t("admin.signin.keep"));
           store.setEmail(u.id, email);
           return back(c, to, { ok: t("me.saved") });
         }
         case "alias": {
           const typed = String(f.get("alias") ?? "");
+          if (!typed.trim() && !u.email && u.has_password) return refused(c, userPage(c, { field: "alias", value: typed, err: t("admin.signin.keep") }));
           try {
             store.setAlias(u.id, typed.trim() || null);
           } catch (e) {

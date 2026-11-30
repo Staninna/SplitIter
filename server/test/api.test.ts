@@ -54,9 +54,13 @@ async function pair(name: string, admin = false) {
   return { token: r.json.token as string, id: u.id };
 }
 
+/** An account without a device, as members once were guests. */
+let cleoId = "";
+
 beforeAll(async () => {
   ({ token: anna, id: annaId } = await pair("Anna", true));
   ({ token: bob, id: bobId } = await pair("Bob"));
+  cleoId = store.createUser("Cleo", false).id;
 });
 
 describe("api", () => {
@@ -77,7 +81,7 @@ describe("api", () => {
         members: [
           { id: "ma", name: "Anna", user: annaId },
           { id: "mb", name: "Bob", user: bobId },
-          { id: "mc", name: "Cleo", user: null },
+          { id: "mc", name: "Cleo", user: cleoId },
         ],
       },
     });
@@ -152,6 +156,8 @@ describe("api", () => {
     const g = store.createGroup("Totals");
     store.addToGroup(g.id, miaId);
     store.addToGroup(g.id, noahId);
+    const pimId = store.createUser("Pim", false).id;
+    store.addToGroup(g.id, pimId);
     expect((await call("GET", "/api/people/totals", mia)).json).toEqual([]);
 
     let n = 0;
@@ -173,12 +179,12 @@ describe("api", () => {
         photo: null,
       });
 
-    // Noah and the guest Pim each owe Mia 30 euros; Mia owes Noah 5 euros elsewhere and 20 dollars.
+    // Noah and Pim each owe Mia 30 euros; Mia owes Noah 5 euros elsewhere and 20 dollars.
     await post(mia, "tot-eur", "ledger.created", {
       kind: "group",
       name: "Dinners",
       currency: "EUR",
-      members: [{ id: "m", name: "Mia", user: miaId }, { id: "n", name: "Noah", user: noahId }, { id: "p", name: "Pim", user: null }],
+      members: [{ id: "m", name: "Mia", user: miaId }, { id: "n", name: "Noah", user: noahId }, { id: "p", name: "Pim", user: pimId }],
     });
     await spend("tot-eur", mia, "EUR", 9000, "m", ["m", "n", "p"]);
     await post(noah, "tot-direct", "ledger.created", {
@@ -277,7 +283,7 @@ describe("api", () => {
   test("one colour per account: default, a seed, or system colours from a phone", async () => {
     const second = store.createInvite(annaId);
     const other = (await call("POST", "/api/pair", undefined, { token: second, device_name: "tablet" })).json.token as string;
-    expect((await call("GET", "/api/me/accent", anna)).json).toEqual({ mode: "default", accent: null, light: null, dark: null, device: null });
+    expect((await call("GET", "/api/me/accent", anna)).json).toEqual({ mode: "default", accent: null, light: null, dark: null, device: null, seed: null, phone: null });
 
     // A seed is the account's, so every device of Anna gets it.
     const r = await call("PUT", "/api/me/accent", anna, { accent: "#1E88E5" });
@@ -324,10 +330,32 @@ describe("api", () => {
     for (const body of bad) expect((await call("PUT", "/api/me/accent/system", anna, body)).status).toBe(422);
     expect((await call("GET", "/api/me/accent", anna)).json.light.primary).toBe("#3a5f8c");
 
-    // A seed from any device replaces system colours.
-    expect((await call("PUT", "/api/me/accent", other, { accent: "d81b60" })).json).toMatchObject({ mode: "seed", device: null });
-    expect((await call("GET", "/api/me/accent", anna)).json.mode).toBe("seed");
+    // A seed from any device shows instead; the phone colours stay stored, to switch back to.
+    const seeded = (await call("PUT", "/api/me/accent", other, { accent: "d81b60" })).json;
+    expect(seeded).toMatchObject({ mode: "seed", accent: "d81b60", seed: "d81b60", device: null, phone: { name: "test", current: false, primary: "#3a5f8c" } });
+    expect((await call("GET", "/api/me/accent", anna)).json).toMatchObject({ mode: "seed", phone: { name: "test", current: true } });
+    // The phone sends new colours as its wallpaper changes; they don't take over from the seed.
+    const quiet = await call("PUT", "/api/me/accent/system", anna, { light: wallpaper("#445566"), dark, select: false });
+    expect(quiet.json).toMatchObject({ mode: "seed", accent: "d81b60", phone: { primary: "#445566" } });
+    // Back to them from anywhere, the website or a phone, without a wallpaper at hand.
+    const back = await call("PUT", "/api/me/accent", other, { mode: "system" });
+    expect(back.json).toMatchObject({ mode: "system", accent: null, seed: "d81b60", device: { name: "test", current: false } });
+    expect(back.json.light.primary).toBe("#445566");
+    // An app from 0.4 sends them to use them.
+    await call("PUT", "/api/me/accent", anna, { accent: "d81b60" });
+    expect((await call("PUT", "/api/me/accent/system", anna, { light, dark })).json.mode).toBe("system");
     await call("PUT", "/api/me/accent", anna, { accent: null });
+    expect((await call("GET", "/api/me/accent", anna)).json).toMatchObject({ mode: "default", seed: null, phone: { primary: "#3a5f8c" } });
+
+    // An account with no colour of its own yet takes the first phone colours sent; one without
+    // phone colours can't switch to them.
+    const zed = await pair("Zed");
+    const none = await call("PUT", "/api/me/accent", zed.token, { mode: "system" });
+    expect(none.status).toBe(409);
+    expect(none.json.error).toBe("no_phone_colours");
+    expect((await call("PUT", "/api/me/accent/system", zed.token, { light, dark, select: false })).json.mode).toBe("system");
+    await call("PUT", "/api/me/accent", zed.token, { accent: null });
+    expect((await call("PUT", "/api/me/accent/system", zed.token, { light, dark, select: false })).json.mode).toBe("default");
 
     // The palette needs no token and caches for good.
     const p = await call("GET", "/api/theme/1e88e5");
@@ -359,7 +387,7 @@ describe("api", () => {
     dev("old", u.id, "2025-01-01T00:00:00Z", "795548");
     dev("plain-phone", plain.id, "2026-11-29T00:00:00Z", null);
     // Back to how a 0.2 database looks: no colour columns on users.
-    for (const col of ["accent", "system_colours", "system_device"]) s.db.exec(`ALTER TABLE users DROP COLUMN ${col}`);
+    for (const col of ["accent", "system_colours", "system_device", "colour_mode"]) s.db.exec(`ALTER TABLE users DROP COLUMN ${col}`);
     s.db.close();
 
     const after = new Store(d);
@@ -480,10 +508,10 @@ describe("groups", () => {
     expect(refused.status).toBe(403);
     expect(refused.json.error).toBe("not_visible");
     expect(store.ledgers.has("groups-refused")).toBe(false);
-    // Nor add her later, nor link a guest to her.
+    // Nor add her later. Guests are gone, so there is no guest to link to her either.
     expect((await post(shared, lena.token, { id: crypto.randomUUID(), type: "member.added", data: { id: "n", name: "Noor", user: noor.id } })).status).toBe(403);
-    expect((await post(shared, lena.token, { id: crypto.randomUUID(), type: "member.added", data: { id: "guest", name: "Guest", user: null } })).status).toBe(201);
-    expect((await post(shared, lena.token, { id: crypto.randomUUID(), type: "member.linked", data: { id: "guest", user: noor.id } })).status).toBe(403);
+    expect((await post(shared, lena.token, { id: crypto.randomUUID(), type: "member.added", data: { id: "guest", name: "Guest", user: null } })).status).toBe(422);
+    expect((await post(shared, lena.token, { id: crypto.randomUUID(), type: "member.linked", data: { id: "l", user: noor.id } })).status).toBe(422);
     expect(store.ledgers.get(shared)!.members.some((m) => m.user === noor.id)).toBe(false);
 
     // An admin can put Noor in with Lena. From then on they work together in that ledger as before.
@@ -681,9 +709,20 @@ describe("sign-in names and setup", () => {
     // Keeping your own alias is fine; dropping your only sign-in name is not.
     expect((await call("PATCH", "/api/me", v.token, { alias: "VERA" })).status).toBe(200);
     expect((await call("PATCH", "/api/me", v.token, { alias: null })).json.error).toBe("name_required");
-    // Admins set and clear it, as with email.
+    // Admins set and clear it, as with email, but someone with a password keeps one of the two.
     expect((await call("POST", `/api/admin/users/${v.id}`, anna, { alias: "vera.v" })).json.alias).toBe("vera.v");
-    expect((await call("POST", `/api/admin/users/${v.id}`, anna, { alias: null })).json.alias).toBeNull();
+    const alone = await call("POST", `/api/admin/users/${v.id}`, anna, { alias: null });
+    expect(alone.status).toBe(422);
+    expect(alone.json.error).toBe("name_required");
+    expect(alone.json.message).toContain("password");
+    expect(store.user(v.id)!.alias).toBe("vera.v");
+    expect((await call("POST", `/api/admin/users/${v.id}`, anna, { email: null, alias: null })).status).toBe(422);
+    expect((await call("POST", `/api/admin/users/${v.id}`, anna, { email: "vera@example.org", alias: null })).json).toMatchObject({ alias: null, email: "vera@example.org" });
+    expect((await call("POST", `/api/admin/users/${v.id}`, anna, { email: null })).status).toBe(422);
+    // Without a password there is nothing to sign in to yet, so both may go.
+    const x = store.createUser("Xan", false);
+    store.setEmail(x.id, "xan@example.org");
+    expect((await call("POST", `/api/admin/users/${x.id}`, anna, { email: null })).json.email).toBeNull();
   });
 
   test("an account with a password skips setup, also on a new pairing link", async () => {
@@ -825,5 +864,152 @@ describe("invites", () => {
     expect(after.pendingInvite(u.id)).toBeNull();
     expect(after.cancelInvite(u.id)).toBe(true);
     expect(after.inviteUser(token)).toBeNull();
+  });
+});
+
+describe("phone colours, kept apart from the colour in use", () => {
+  test("a 0.4 database: whoever had system colours keeps showing them", () => {
+    const d = mkdtempSync(join(tmpdir(), "splititer-colour-mode-"));
+    const s = new Store(d);
+    const sys = s.createUser("Sys", false);
+    const seed = s.createUser("Seed", false);
+    const light = wallpaper("#123456");
+    s.setSystemColours(sys.id, light, light, "phone-1");
+    s.setSeed(seed.id, "1e88e5");
+    s.db.exec("ALTER TABLE users DROP COLUMN colour_mode");
+    s.db.close();
+    const after = new Store(d);
+    expect(after.colour(sys.id)).toMatchObject({ mode: "system", device: "phone-1" });
+    expect(after.colour(seed.id)).toEqual({ mode: "seed", accent: "1e88e5" });
+    expect(after.phoneColours(seed.id)).toBeNull();
+    after.db.close();
+  });
+});
+
+describe("devices", () => {
+  test("people name their own devices", async () => {
+    const mine = (await call("GET", "/api/me/devices", bob)).json as any[];
+    const me = mine.find((d) => d.current);
+    const r = await call("PATCH", `/api/me/devices/${me.id}`, bob, { name: "  Bob's Pixel  " });
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ id: me.id, name: "Bob's Pixel", current: true });
+    expect((await call("GET", "/api/me/devices", bob)).json.find((d: any) => d.id === me.id).name).toBe("Bob's Pixel");
+    expect((await call("PATCH", `/api/me/devices/${me.id}`, bob, { name: " " })).status).toBe(422);
+    expect((await call("PATCH", `/api/me/devices/${me.id}`, bob, { name: "x".repeat(81) })).status).toBe(422);
+    // Not someone else's.
+    const annas = (await call("GET", "/api/me/devices", anna)).json[0];
+    expect((await call("PATCH", `/api/me/devices/${annas.id}`, bob, { name: "Mine now" })).status).toBe(404);
+  });
+});
+
+describe("categories and deleting a ledger", () => {
+  let n = 0;
+  const ev = (ledger: string, token: string, type: string, data: unknown) => call("POST", `/api/ledgers/${ledger}/events`, token, { id: `del-${++n}`, type, data });
+  const expense = (id: string, category: string | null, amount = 3000) => ({
+    id,
+    kind: "expense",
+    title: "Taxi",
+    date: "2026-11-20",
+    currency: "EUR",
+    amount,
+    rate: null,
+    payers: [{ member: "a", amount }],
+    split: { mode: "equal", parts: [{ member: "a", value: 1 }, { member: "b", value: 1 }, { member: "c", value: 1 }] },
+    category,
+    note: null,
+    photo: null,
+  });
+
+  test("a category of the ledger's own changes or goes, and old entries keep it", async () => {
+    const L = "cats";
+    await ev(L, anna, "ledger.created", { kind: "group", name: "Cats", currency: "EUR", members: [{ id: "a", name: "Anna", user: annaId }, { id: "b", name: "Bob", user: bobId }, { id: "c", name: "Cleo", user: cleoId }] });
+    expect((await ev(L, anna, "category.added", { id: "k", name: "Taxi", emoji: "🚕" })).status).toBe(201);
+    expect((await ev(L, bob, "entry.created", expense("e1", "k"))).status).toBe(201);
+    expect((await ev(L, bob, "category.updated", { id: "k", name: "Cabs", emoji: "🚖" })).status).toBe(201);
+    expect((await ev(L, bob, "category.updated", { id: "groceries", name: "Food", emoji: "🍞" })).status).toBe(404);
+    expect((await ev(L, anna, "category.removed", { id: "k" })).status).toBe(201);
+    const state = (await call("GET", `/api/ledgers/${L}`, anna)).json;
+    expect(state.categories.find((c: any) => c.id === "k")).toEqual({ id: "k", name: "Cabs", emoji: "🚖", builtin: false, removed: true });
+    expect(state.categories.find((c: any) => c.id === "groceries").removed).toBe(false);
+    expect(state.entries[0].category).toBe("k");
+    expect(state.activity.slice(0, 2).map((a: any) => a.text)).toEqual(["Anna removed the category 🚖 Cabs", "Bob changed the category to 🚖 Cabs"]);
+    const refused = await ev(L, bob, "entry.created", expense("e2", "k"));
+    expect(refused.status).toBe(422);
+    const stats = (await call("GET", `/api/ledgers/${L}/stats`, anna)).json;
+    expect(stats.by_category[0]).toMatchObject({ category: "k", name: "Cabs", emoji: "🚖" });
+  });
+
+  test("everyone agrees, then the ledger is gone everywhere, and the CLI brings it back", async () => {
+    const L = "doomed";
+    await ev(L, anna, "ledger.created", { kind: "group", name: "Doomed", currency: "EUR", members: [{ id: "a", name: "Anna", user: annaId }, { id: "b", name: "Bob", user: bobId }, { id: "c", name: "Cleo", user: cleoId }] });
+    // Open balances don't stop it; the clients show them as a warning.
+    await ev(L, anna, "entry.created", expense("x", null, 9000));
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9]);
+    expect((await call("PUT", `/api/photos/doomed-photo?ledger=${L}`, anna, jpeg, { "content-type": "image/jpeg" })).status).toBe(201);
+    const before = (await call("GET", "/api/people/totals", bob)).json;
+
+    expect((await ev(L, bob, "ledger.delete_requested", { id: "req" })).status).toBe(201);
+    let state = (await call("GET", `/api/ledgers/${L}`, anna)).json;
+    expect(state.delete_request).toMatchObject({ id: "req", by: "b", agreed: ["b"], waiting: ["a", "c"] });
+    expect(state.activity[0].text).toBe("Bob asked to delete this ledger");
+    expect((await ev(L, anna, "ledger.delete_requested", { id: "req2" })).status).toBe(409);
+    expect((await ev(L, anna, "ledger.deleted", {})).status).toBe(422);
+
+    // Cleo has no device; an account that can't answer still counts until it is disabled.
+    expect((await ev(L, anna, "ledger.delete_confirmed", { id: "req" })).status).toBe(201);
+    state = (await call("GET", `/api/ledgers/${L}`, anna)).json;
+    expect(state.delete_request).toMatchObject({ agreed: ["a", "b"], waiting: ["c"] });
+    const cleo = store.createInvite(cleoId);
+    const cleoToken = (await call("POST", "/api/pair", undefined, { token: cleo, device_name: "cleo" }, { "cf-connecting-ip": "10.9.0.1" })).json.token as string;
+    await store.setPassword(cleoId, "cleos-password");
+    const seq = store.lastSeq();
+    expect((await ev(L, cleoToken, "ledger.delete_confirmed", { id: "req" })).status).toBe(201);
+    // The server appended ledger.deleted itself, as SplitIter.
+    const last = store.events(L).at(-1)!;
+    expect(last).toMatchObject({ type: "ledger.deleted", user: "system" });
+    expect(last.seq).toBe(seq + 2);
+
+    for (const token of [anna, bob, cleoToken]) {
+      expect((await call("GET", `/api/ledgers/${L}`, token)).status).toBe(404);
+      expect(((await call("GET", "/api/ledgers", token)).json as any[]).some((l) => l.id === L)).toBe(false);
+      expect((await call("GET", `/api/ledgers/${L}/stats`, token)).status).toBe(404);
+      expect((await call("GET", `/api/ledgers/${L}/export.json`, token)).status).toBe(404);
+      expect((await call("GET", "/api/photos/doomed-photo", token)).status).toBe(404);
+      expect(((await call("GET", "/api/changes?since=0", token)).json.items as any[]).some((i) => i.ledger === L)).toBe(false);
+    }
+    expect((await ev(L, anna, "entry.created", expense("y", null))).status).toBe(404);
+    // Totals leave it out: Bob owed 30 euros in it.
+    const after = (await call("GET", "/api/people/totals", bob)).json;
+    const eur = (t: any[]) => t.find((x) => x.currency === "EUR")?.amount ?? 0;
+    expect(eur(after)).toBe(eur(before) + 3000);
+    // The data stays in the log.
+    expect(store.events(L).map((e) => e.type)).toEqual(["ledger.created", "entry.created", "ledger.delete_requested", "ledger.delete_confirmed", "ledger.delete_confirmed", "ledger.deleted"]);
+
+    expect(store.deletedLedgers().map((l) => l.id)).toContain(L);
+    expect(store.restoreLedger(L)).toBe(true);
+    expect(store.restoreLedger(L)).toBe(false);
+    state = (await call("GET", `/api/ledgers/${L}`, bob)).json;
+    expect(state.delete_request).toBeNull();
+    expect(state.activity[0].text).toBe("An admin brought this ledger back");
+    expect(eur((await call("GET", "/api/people/totals", bob)).json)).toBe(eur(before));
+  });
+
+  test("one 'keep it' ends the request, and so does the asker", async () => {
+    const L = "kept";
+    await ev(L, anna, "ledger.created", { kind: "direct", name: "", currency: "EUR", members: [{ id: "a", name: "Anna", user: annaId }, { id: "b", name: "Bob", user: bobId }] });
+    await ev(L, anna, "ledger.delete_requested", { id: "r1" });
+    expect((await ev(L, anna, "ledger.delete_declined", { id: "r1" })).status).toBe(422);
+    expect((await ev(L, bob, "ledger.delete_cancelled", { id: "r1" })).status).toBe(403);
+    expect((await ev(L, bob, "ledger.delete_declined", { id: "r1" })).status).toBe(201);
+    expect((await call("GET", `/api/ledgers/${L}`, anna)).json.delete_request).toBeNull();
+    await ev(L, anna, "ledger.delete_requested", { id: "r2" });
+    expect((await ev(L, anna, "ledger.delete_cancelled", { id: "r2" })).status).toBe(201);
+    // A late answer to an ended request is refused.
+    expect((await ev(L, bob, "ledger.delete_confirmed", { id: "r2" })).status).toBe(404);
+    expect((await call("GET", `/api/ledgers/${L}`, bob)).status).toBe(200);
+    // Someone alone in a ledger deletes it by asking.
+    await ev("solo", anna, "ledger.created", { kind: "group", name: "Solo", currency: "EUR", members: [{ id: "a", name: "Anna", user: annaId }] });
+    await ev("solo", anna, "ledger.delete_requested", { id: "s" });
+    expect((await call("GET", "/api/ledgers/solo", anna)).status).toBe(404);
   });
 });

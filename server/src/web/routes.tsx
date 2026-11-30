@@ -622,15 +622,6 @@ export function web() {
             </div>
             {others.length === 0 && <NobodyToPick t={t} />}
           </FormCard>
-          <FormCard title={t("new.guests")} class="only-group">
-            <p class="t-body-s card-help">{t("new.guests.help")}</p>
-            <label class="field round guest-field">
-              <span>{t("new.name")}</span>
-              <textarea name="guests" rows={1}>
-                {was("guests")}
-              </textarea>
-            </label>
-          </FormCard>
           <FormCard title={t("new.with")} class="only-direct">
             {others.length === 0 && <NobodyToPick t={t} />}
             <div class="toggles">
@@ -638,10 +629,6 @@ export function web() {
                 <AvatarToggle name={o.name} label={o.name} input="radio" field="with" value={o.id} checked={was("with") === o.id} />
               ))}
             </div>
-            <label class="field round">
-              <span>{t("new.with.guest")}</span>
-              <input name="guest" maxlength={60} value={was("guest")} autocomplete="off" />
-            </label>
           </FormCard>
           <div class="form-bar">
             <button class="btn filled wide create-btn" type="submit">
@@ -670,19 +657,11 @@ export function web() {
         const o = store.user(String(id));
         if (o && !o.disabled && o.id !== u.id) members.push({ id: newId(), name: o.name, user: o.id });
       }
-      for (const g of String(f.get("guests") ?? "").split(/\r?\n/)) {
-        const name = g.trim();
-        if (name) members.push({ id: newId(), name: name.slice(0, 60), user: null });
-      }
     } else {
       const w = String(f.get("with") ?? "");
       const o = w ? store.user(w) : null;
-      if (o && !o.disabled && o.id !== u.id) members.push({ id: newId(), name: o.name, user: o.id });
-      else {
-        const g = String(f.get("guest") ?? "").trim();
-        if (!g) return refuse(tr(c)("new.with.need"));
-        members.push({ id: newId(), name: g.slice(0, 60), user: null });
-      }
+      if (!o || o.disabled || o.id === u.id) return refuse(tr(c)("new.with.need"));
+      members.push({ id: newId(), name: o.name, user: o.id });
     }
     const id = newId();
     try {
@@ -705,7 +684,12 @@ export function web() {
       // Without script, changing the colour picker doesn't select its radio button, so a changed
       // picker counts as choosing it.
       const pick = custom && custom !== String(f.get("custom_was") ?? custom) ? "custom" : String(f.get("accent") ?? "");
-      // With system colours on no swatch starts checked; saving without a pick keeps them.
+      // Phone colours: the ones a phone sent, shown again. A browser can't read a wallpaper.
+      if (pick === "system") {
+        if (!c.get("store").selectSystemColours(c.get("user").id)) return back(c, "/me#colour", { err: t("me.colour.phone.none") });
+        return back(c, "/me#colour", { ok: t("me.colour.saved") });
+      }
+      // With phone colours on and no phone swatch sent, saving without a pick keeps them.
       if (f.get("accent") === null && pick !== "custom") return back(c, "/me#colour");
       if (pick) {
         accent = normAccent(pick === "custom" ? custom : pick);
@@ -783,6 +767,16 @@ export function web() {
     if (rateLimited("selfinvite:" + c.get("user").id, 10)) return back(c, "/me", { err: tr(c)("login.slow") });
     const token = c.get("store").createInvite(c.get("user").id, "pair");
     return c.redirect(`/me?link=${encodeURIComponent(pairingUrl(c.get("config").publicUrl, token))}#pair`, 303);
+  });
+
+  app.post("/me/devices/:id/rename", async (c) => {
+    const t = tr(c);
+    const typed = String((await c.req.formData()).get("name") ?? "");
+    const name = typed.trim();
+    const id = c.req.param("id");
+    if (name.length < 1 || name.length > 80) return refused(c, profilePage(c, { dialog: "device", device: id, value: typed, err: t("me.device.name.invalid") }));
+    c.get("store").renameDevice(id, c.get("user").id, name);
+    return back(c, "/me", { ok: t("me.saved") });
   });
 
   app.post("/me/devices/:id/revoke", (c) => {

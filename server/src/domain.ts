@@ -87,6 +87,21 @@ export interface Category {
   id: string;
   name: string;
   emoji: string;
+  /** A removed category can't be picked any more; entries that have it keep showing it. */
+  removed: boolean;
+}
+
+/**
+ * An open request to delete the ledger. Every active member with an account must agree; the asker
+ * agrees by asking. One "keep it", or the asker cancelling, ends it. No time limit.
+ */
+export interface DeleteRequest {
+  id: string;
+  /** The account that asked. */
+  by: string;
+  at: string;
+  /** The accounts that agreed, the asker included. */
+  agreed: Set<string>;
 }
 
 export interface LedgerState {
@@ -99,6 +114,9 @@ export interface LedgerState {
   entries: Map<string, EntryState>;
   rules: Map<string, Rule>;
   categories: Category[];
+  deleteRequest: DeleteRequest | null;
+  /** Deleted by everyone's agreement: hidden from everyone, kept in the log, restorable from the CLI. */
+  deleted: boolean;
   seq: number;
   createdBy: string;
   createdAt: string;
@@ -169,25 +187,45 @@ export function memberOfUser(state: LedgerState, user: string): Member | undefin
   return state.members.find((m) => m.user === user);
 }
 
+/** Whether `user` sees the ledger: a linked member who has not left, of a ledger not deleted. */
 export function isActiveMember(state: LedgerState, user: string): boolean {
+  if (state.deleted) return false;
   const m = memberOfUser(state, user);
   return !!m && !m.left;
 }
 
+/** The accounts that must agree to delete the ledger: members with an active account who have not left. */
+export function deleteVoters(state: LedgerState, ctx: Pick<Context, "userActive">): string[] {
+  return state.members.filter((m) => m.user && !m.left && ctx.userActive(m.user)).map((m) => m.user!);
+}
+
+/** Whether every account that must agree to the open request has agreed. */
+export function deleteAgreed(state: LedgerState, ctx: Pick<Context, "userActive">): boolean {
+  const r = state.deleteRequest;
+  return !!r && deleteVoters(state, ctx).every((u) => r.agreed.has(u));
+}
+
+/** A category a new entry may pick: built in, or the ledger's own and not removed. */
 function categoryExists(state: LedgerState, c: string): boolean {
-  return BUILTIN_IDS.has(c) || state.categories.some((x) => x.id === c);
+  return BUILTIN_IDS.has(c) || state.categories.some((x) => x.id === c && !x.removed);
+}
+
+function customCategory(state: LedgerState, c: string): Category | undefined {
+  return state.categories.find((x) => x.id === c);
 }
 
 /**
  * Checks and normalises an entry. `allowed` are the members an entry may name: active members for
  * new entries; for revisions also the members the previous version named (they may have left).
+ * `keepCategory` is a removed category the entry may still have: the one the previous version or
+ * the rule's template had.
  */
 function checkEntry(
   state: LedgerState,
   raw: any,
   ctx: Context,
   allowed: Set<string>,
-  opts: { needDate: boolean },
+  opts: { needDate: boolean; keepCategory?: string | null },
 ): Entry {
   if (!raw || typeof raw !== "object") fail("invalid", "entry missing");
   const kind = raw.kind as Kind;
@@ -249,7 +287,7 @@ function checkEntry(
   let category: string | null = null;
   if (raw.category !== null && raw.category !== undefined && raw.category !== "") {
     category = id(raw.category, "category");
-    if (!categoryExists(state, category)) fail("invalid", "no such category");
+    if (!categoryExists(state, category) && category !== opts.keepCategory) fail("invalid", "no such category");
   }
   const note = optStr(raw.note, "note", 2000);
   let photo: string | null = null;
@@ -317,10 +355,12 @@ export function validate(
     const name = kind === "group" ? str(d.name, "name", 1, 100) : "";
     if (!isCurrency(d.currency)) fail("invalid", "currency must be an ISO 4217 code");
     if (!Array.isArray(d.members)) fail("invalid", "members missing");
+    // Guests (members without an account) are gone; old ones still replay.
     const members = (d.members as any[]).map((m) => {
       const u = m?.user ?? null;
-      if (u !== null && (typeof u !== "string" || !ctx.userActive(u))) fail("invalid", "unknown user");
-      return { id: id(m?.id, "member id"), name: str(m?.name, "member name", 1, 60), user: u as string | null };
+      if (u === null) fail("invalid", "every member needs an account");
+      if (typeof u !== "string" || !ctx.userActive(u)) fail("invalid", "unknown user");
+      return { id: id(m?.id, "member id"), name: str(m?.name, "member name", 1, 60), user: u as string };
     });
     if (members.length < 1 || members.length > 100) fail("invalid", "a ledger needs members");
     if (kind === "direct" && members.length !== 2) fail("invalid", "a direct ledger has exactly two members");
@@ -334,7 +374,47 @@ export function validate(
 
   if (!state) fail("not_found", "no such ledger", 404);
   const s = state as LedgerState;
+  if (s.deleted && ev.type !== "ledger.restored") fail("not_found", "no such ledger", 404);
   if (!opts.system && !isActiveMember(s, user)) fail("forbidden", "you are not a member of this ledger", 403);
+  const req = s.deleteRequest;
+  const requestId = () => {
+    const rid = id(d.id, "request id");
+    if (!req || req.id !== rid) fail("not_found", "this request to delete the ledger is over", 404);
+    return rid;
+  };
+
+  // Deleting works on an archived ledger too.
+  switch (ev.type) {
+    case "ledger.delete_requested":
+      if (req) fail("exists", "someone asked to delete this ledger already", 409);
+      return { id: id(d.id, "request id") };
+    case "ledger.delete_confirmed": {
+      const rid = requestId();
+      if (req!.agreed.has(user)) fail("invalid", "you agreed already");
+      return { id: rid };
+    }
+    case "ledger.delete_declined": {
+      const rid = requestId();
+      if (req!.by === user) fail("invalid", "you asked; cancel the request instead");
+      return { id: rid };
+    }
+    case "ledger.delete_cancelled": {
+      const rid = requestId();
+      if (req!.by !== user) fail("forbidden", "only the person who asked can cancel", 403);
+      return { id: rid };
+    }
+    case "ledger.deleted":
+      // The server appends it once everyone agreed.
+      if (!opts.system) fail("invalid", "ask everyone to agree instead");
+      if (!deleteAgreed(s, ctx)) fail("invalid", "not everyone agreed");
+      return { request: req!.id };
+    case "ledger.restored":
+      // From the admin CLI only.
+      if (!opts.system) fail("invalid", "unknown event type ledger.restored");
+      if (!s.deleted) fail("invalid", "ledger is not deleted");
+      return {};
+  }
+
   if (s.archived && ev.type !== "ledger.unarchived") fail("archived", "this ledger is archived");
   const isGroup = s.kind === "group";
 
@@ -352,28 +432,17 @@ export function validate(
       const mid = id(d.id, "member id");
       if (member(s, mid)) fail("exists", "member ID taken", 409);
       const u = d.user ?? null;
-      if (u !== null) {
-        if (typeof u !== "string" || !ctx.userActive(u)) fail("invalid", "unknown user");
-        if (memberOfUser(s, u)) fail("exists", "that user is already a member");
-        mayPick(ctx, user, u);
-      }
-      if (s.members.length >= 100) fail("invalid", "a ledger has at most 100 members");
-      return { id: mid, name: str(d.name, "name", 1, 60), user: u };
-    }
-    case "member.renamed": {
-      const m = member(s, id(d.id, "member id")) ?? fail("not_found", "no such member", 404);
-      if (m.user) fail("invalid", "only guests can be renamed here; users rename themselves");
-      return { id: m.id, name: str(d.name, "name", 1, 60) };
-    }
-    case "member.linked": {
-      const m = member(s, id(d.id, "member id")) ?? fail("not_found", "no such member", 404);
-      if (m.user) fail("invalid", "member is already linked to an account");
-      const u = d.user;
+      if (u === null) fail("invalid", "every member needs an account");
       if (typeof u !== "string" || !ctx.userActive(u)) fail("invalid", "unknown user");
       if (memberOfUser(s, u)) fail("exists", "that user is already a member");
       mayPick(ctx, user, u);
-      return { id: m.id, user: u };
+      if (s.members.length >= 100) fail("invalid", "a ledger has at most 100 members");
+      return { id: mid, name: str(d.name, "name", 1, 60), user: u };
     }
+    // Guests are gone: nothing renames or links one any more. Old events of both still replay.
+    case "member.renamed":
+    case "member.linked":
+      return fail("invalid", "guests are no longer supported");
     case "member.left": {
       if (!isGroup) fail("invalid", "you can't leave a direct ledger; archive it");
       const m = member(s, id(d.id, "member id")) ?? fail("not_found", "no such member", 404);
@@ -392,12 +461,24 @@ export function validate(
       if (s.categories.length >= 100) fail("invalid", "at most 100 custom categories");
       return { id: cid, name: str(d.name, "name", 1, 40), emoji: str(d.emoji || "🏷️", "emoji", 1, 16) };
     }
+    // The ledger's own categories change name and emoji or go; built-in ones stay as they are.
+    case "category.updated": {
+      const c = customCategory(s, id(d.id, "category id"));
+      if (!c || c.removed) fail("not_found", "no such category", 404);
+      return { id: c!.id, name: str(d.name, "name", 1, 40), emoji: str(d.emoji || "🏷️", "emoji", 1, 16) };
+    }
+    case "category.removed": {
+      const c = customCategory(s, id(d.id, "category id"));
+      if (!c || c.removed) fail("not_found", "no such category", 404);
+      return { id: c!.id };
+    }
     case "entry.created": {
       const eid = id(d.id, "entry id");
       if (s.entries.has(eid)) fail("exists", "entry ID taken", 409);
-      const entry = checkEntry(s, d, ctx, activeMembers(s), { needDate: true });
-      if (d.rule) {
-        const r = s.rules.get(id(d.rule, "rule")) ?? fail("not_found", "no such rule", 404);
+      const rule = d.rule ? (s.rules.get(id(d.rule, "rule")) ?? fail("not_found", "no such rule", 404)) : null;
+      const entry = checkEntry(s, d, ctx, activeMembers(s), { needDate: true, keepCategory: rule?.template.category });
+      if (rule) {
+        const r = rule;
         if (!isDate(d.occurrence) || !isOccurrence(r.start, r.every, r.interval, d.occurrence))
           fail("invalid", "occurrence is not a date of this rule");
         if (r.fired.has(d.occurrence)) fail("exists", "this occurrence is already added", 409);
@@ -413,7 +494,7 @@ export function validate(
       const allowed = activeMembers(s);
       for (const p of prev.payers) allowed.add(p.member);
       for (const p of prev.split.parts) allowed.add(p.member);
-      const entry = checkEntry(s, d, ctx, allowed, { needDate: true });
+      const entry = checkEntry(s, d, ctx, allowed, { needDate: true, keepCategory: prev.category });
       entry.rule = prev.rule;
       entry.occurrence = prev.occurrence;
       return { id: e.id, ...entry };
@@ -438,7 +519,10 @@ export function validate(
         if (existing!.stopped) fail("invalid", "rule is stopped");
       }
       const sched = checkSchedule(d);
-      const t = checkEntry(s, { ...d.template, date: sched.start }, ctx, activeMembers(s), { needDate: true });
+      const t = checkEntry(s, { ...d.template, date: sched.start }, ctx, activeMembers(s), {
+        needDate: true,
+        keepCategory: existing?.template.category,
+      });
       const { date: _d, rule: _r, occurrence: _o, ...template } = t;
       return { id: rid, ...sched, template };
     }
@@ -474,6 +558,8 @@ export function apply(state: LedgerState | null, ev: StoredEvent): LedgerState {
       entries: new Map(),
       rules: new Map(),
       categories: [],
+      deleteRequest: null,
+      deleted: false,
       seq: ev.seq,
       createdBy: ev.user,
       createdAt: ev.at,
@@ -510,7 +596,33 @@ export function apply(state: LedgerState | null, ev: StoredEvent): LedgerState {
       m().left = false;
       break;
     case "category.added":
-      s.categories.push({ id: d.id, name: d.name, emoji: d.emoji });
+      s.categories.push({ id: d.id, name: d.name, emoji: d.emoji, removed: false });
+      break;
+    case "category.updated": {
+      const c = s.categories.find((x) => x.id === d.id)!;
+      c.name = d.name;
+      c.emoji = d.emoji;
+      break;
+    }
+    case "category.removed":
+      s.categories.find((x) => x.id === d.id)!.removed = true;
+      break;
+    case "ledger.delete_requested":
+      s.deleteRequest = { id: d.id, by: ev.user, at: ev.at, agreed: new Set([ev.user]) };
+      break;
+    case "ledger.delete_confirmed":
+      s.deleteRequest?.agreed.add(ev.user);
+      break;
+    case "ledger.delete_declined":
+    case "ledger.delete_cancelled":
+      s.deleteRequest = null;
+      break;
+    case "ledger.deleted":
+      s.deleted = true;
+      s.deleteRequest = null;
+      break;
+    case "ledger.restored":
+      s.deleted = false;
       break;
     case "entry.created": {
       const { id: eid, ...entry } = d;
@@ -669,7 +781,7 @@ export function displayName(state: LedgerState, forUser: string): string {
 export function categoryOf(state: LedgerState, c: string | null) {
   if (!c) return null;
   const b = BUILTIN_CATEGORIES.find((x) => x.id === c);
-  if (b) return { id: b.id, name: null as string | null, emoji: b.emoji, builtin: true };
+  if (b) return { id: b.id, name: null as string | null, emoji: b.emoji, builtin: true, removed: false };
   const x = state.categories.find((y) => y.id === c);
-  return x ? { id: x.id, name: x.name as string | null, emoji: x.emoji, builtin: false } : null;
+  return x ? { id: x.id, name: x.name as string | null, emoji: x.emoji, builtin: false, removed: x.removed } : null;
 }

@@ -38,7 +38,7 @@ const group = () =>
         members: [
           { id: "a", name: "Anna", user: "u1" },
           { id: "b", name: "Bob", user: "u2" },
-          { id: "c", name: "Cleo", user: null },
+          { id: "c", name: "Cleo", user: "u3" },
         ],
       },
     },
@@ -210,7 +210,7 @@ describe("ledger", () => {
     expect(bad(expense({ split: { mode: "exact", parts: [{ member: "a", value: 1 }] } }))).toBe("invalid");
     expect(bad(expense({ currency: "USD" }))).toBe("invalid");
     expect(bad(expense({ member: "zz", payers: [{ member: "zz", amount: 1000 }] }))).toBe("invalid");
-    expect(bad(expense(), "u3")).toBe("forbidden");
+    expect(bad(expense(), "u4")).toBe("forbidden");
     expect(bad(expense({ kind: "transfer", split: { mode: "exact", parts: [{ member: "b", value: 1000 }] } }))).toBeNull();
   });
 
@@ -228,6 +228,127 @@ describe("ledger", () => {
         },
       ]),
     ).toThrow();
+  });
+});
+
+describe("guests are gone", () => {
+  const code = (fn: () => unknown) => {
+    try {
+      fn();
+      return null;
+    } catch (e) {
+      return (e as DomainError).code;
+    }
+  };
+
+  test("nothing makes, renames or links a guest any more", () => {
+    const created = (members: any[]) => () => validate(null, "L", { id: "z", type: "ledger.created", data: { kind: "group", name: "T", currency: "EUR", members } }, "u1", ctx);
+    expect(code(created([{ id: "a", name: "A", user: "u1" }, { id: "g", name: "Guest", user: null }]))).toBe("invalid");
+    const s = group();
+    expect(code(() => validate(s, "L", { id: "z", type: "member.added", data: { id: "g", name: "Guest", user: null } }, "u1", ctx))).toBe("invalid");
+    expect(code(() => validate(s, "L", { id: "z", type: "member.renamed", data: { id: "c", name: "C" } }, "u1", ctx))).toBe("invalid");
+    expect(code(() => validate(s, "L", { id: "z", type: "member.linked", data: { id: "c", user: "u3" } }, "u1", ctx))).toBe("invalid");
+  });
+
+  test("old guest events still replay", () => {
+    // As stored before guests went: a guest made, renamed, given an expense, then linked.
+    const at = "2026-01-01T10:00:00Z";
+    const evs: StoredEvent[] = [
+      { seq: 1, id: "o1", ledger: "O", user: "u1", at, type: "ledger.created", data: { kind: "group", name: "Old", currency: "EUR", members: [{ id: "a", name: "Anna", user: "u1" }, { id: "g", name: "Gus", user: null }] } },
+      { seq: 2, id: "o2", ledger: "O", user: "u1", at, type: "member.added", data: { id: "h", name: "Hal", user: null } },
+      { seq: 3, id: "o3", ledger: "O", user: "u1", at, type: "member.renamed", data: { id: "g", name: "Guus" } },
+      { seq: 4, id: "o4", ledger: "O", user: "u1", at, type: "entry.created", data: { ...expense({ id: "x" }), split: { mode: "equal", parts: [{ member: "a", value: 1 }, { member: "g", value: 1 }] } } },
+      { seq: 5, id: "o5", ledger: "O", user: "u1", at, type: "member.linked", data: { id: "g", user: "u2" } },
+    ];
+    let s: LedgerState | null = null;
+    for (const e of evs) s = apply(s, e);
+    expect(s!.members.map((m) => [m.id, m.name, m.user])).toEqual([
+      ["a", "Anna", "u1"],
+      ["g", "Guus", "u2"],
+      ["h", "Hal", null],
+    ]);
+    expect(balances(s!).get("g")).toBe(-500);
+  });
+});
+
+describe("categories", () => {
+  const added = () => run([{ type: "category.added", data: { id: "k1", name: "Ski", emoji: "⛷️" } }], group());
+
+  test("the ledger's own ones change name and emoji, built-in ones don't", () => {
+    const s = run([{ type: "category.updated", data: { id: "k1", name: "Skiing", emoji: "🎿" } }], added());
+    expect(s.categories).toEqual([{ id: "k1", name: "Skiing", emoji: "🎿", removed: false }]);
+    expect(() => validate(s, "L", { id: "z", type: "category.updated", data: { id: "groceries", name: "Food", emoji: "🍞" } }, "u1", ctx)).toThrow();
+    expect(() => validate(s, "L", { id: "z", type: "category.updated", data: { id: "k1", name: "", emoji: "🎿" } }, "u1", ctx)).toThrow();
+  });
+
+  test("a removed one stays on its entries, can't be picked anew, and goes once", () => {
+    let s = run([{ type: "entry.created", data: expense({ id: "old", category: "k1" }) }], added());
+    s = run([{ type: "category.removed", data: { id: "k1" } }], s);
+    expect(s.categories[0].removed).toBe(true);
+    expect(() => validate(s, "L", { id: "z", type: "entry.created", data: expense({ id: "new", category: "k1" }) }, "u1", ctx)).toThrow("no such category");
+    // Editing the old entry keeps its category.
+    s = run([{ type: "entry.revised", data: expense({ id: "old", category: "k1", title: "Lift" }) }], s);
+    expect(s.entries.get("old")!.versions[1].category).toBe("k1");
+    // Another entry can't move to it.
+    s = run([{ type: "entry.created", data: expense({ id: "other", category: "groceries" }) }], s);
+    expect(() => validate(s, "L", { id: "z", type: "entry.revised", data: expense({ id: "other", category: "k1" }) }, "u1", ctx)).toThrow();
+    expect(() => validate(s, "L", { id: "z", type: "category.removed", data: { id: "k1" } }, "u1", ctx)).toThrow();
+    expect(() => validate(s, "L", { id: "z", type: "category.updated", data: { id: "k1", name: "Ski", emoji: "⛷️" } }, "u1", ctx)).toThrow();
+  });
+
+  test("a rule whose category went keeps adding entries with it", () => {
+    let s = run(
+      [{ type: "rule.created", data: { id: "r", mode: "auto", every: "month", interval: 1, start: "2026-11-01", end: null, template: { ...expense({ category: "k1" }), id: undefined, date: undefined } } }],
+      added(),
+    );
+    s = run([{ type: "category.removed", data: { id: "k1" } }], s);
+    s = run([{ type: "entry.created", data: expense({ id: "auto", category: "k1", rule: "r", occurrence: "2026-12-01" }) }], s);
+    expect(s.entries.get("auto")!.versions[0].category).toBe("k1");
+  });
+});
+
+describe("deleting a ledger", () => {
+  const code = (fn: () => unknown) => {
+    try {
+      fn();
+      return null;
+    } catch (e) {
+      return (e as DomainError).code;
+    }
+  };
+  const ev = (s: LedgerState, type: string, data: any, user: string) => () => validate(s, "L", { id: "z", type, data }, user, ctx);
+
+  test("everyone with an account agrees; the asker counts", () => {
+    let s = run([{ type: "ledger.delete_requested", data: { id: "q" }, user: "u1" }], group());
+    expect([...s.deleteRequest!.agreed]).toEqual(["u1"]);
+    expect(code(ev(s, "ledger.delete_requested", { id: "q2" }, "u2"))).toBe("exists");
+    expect(code(ev(s, "ledger.delete_confirmed", { id: "q" }, "u1"))).toBe("invalid");
+    expect(code(ev(s, "ledger.delete_confirmed", { id: "other" }, "u2"))).toBe("not_found");
+    // Only the server deletes, and only once everyone agreed.
+    expect(code(ev(s, "ledger.deleted", {}, "u1"))).toBe("invalid");
+    expect(code(() => validate(s, "L", { id: "z", type: "ledger.deleted", data: {} }, "system", ctx, { system: true }))).toBe("invalid");
+    s = run([{ type: "ledger.delete_confirmed", data: { id: "q" }, user: "u2" }, { type: "ledger.delete_confirmed", data: { id: "q" }, user: "u3" }], s);
+    expect(validate(s, "L", { id: "z", type: "ledger.deleted", data: {} }, "system", ctx, { system: true })).toEqual({ request: "q" });
+  });
+
+  test("one 'keep it' or the asker cancelling ends it", () => {
+    const asked = run([{ type: "ledger.delete_requested", data: { id: "q" }, user: "u1" }], group());
+    expect(code(ev(asked, "ledger.delete_declined", { id: "q" }, "u1"))).toBe("invalid");
+    expect(code(ev(asked, "ledger.delete_cancelled", { id: "q" }, "u2"))).toBe("forbidden");
+    expect(code(ev(group(), "ledger.delete_declined", { id: "q" }, "u2"))).toBe("not_found");
+    const kept = run([{ type: "ledger.delete_requested", data: { id: "k" }, user: "u1" }, { type: "ledger.delete_declined", data: { id: "k" }, user: "u3" }], group());
+    expect(kept.deleteRequest).toBeNull();
+    const cancelled = run([{ type: "ledger.delete_requested", data: { id: "c" }, user: "u2" }, { type: "ledger.delete_cancelled", data: { id: "c" }, user: "u2" }], group());
+    expect(cancelled.deleteRequest).toBeNull();
+  });
+
+  test("works on an archived ledger, and a deleted one takes nothing more", () => {
+    let s = run([{ type: "ledger.archived", data: {} }, { type: "ledger.delete_requested", data: { id: "q" } }], group());
+    for (const u of ["u2", "u3"]) s = run([{ type: "ledger.delete_confirmed", data: { id: "q" }, user: u }], s);
+    s = apply(s, { seq: 999, id: "d", ledger: "L", user: "system", at: "2026-11-02T10:00:00Z", type: "ledger.deleted", data: { request: "q" } });
+    expect(s.deleted).toBe(true);
+    expect(code(ev(s, "entry.created", expense({ id: "late" }), "u1"))).toBe("not_found");
+    expect(code(() => validate(s, "L", { id: "z", type: "ledger.restored", data: {} }, "system", ctx, { system: true }))).toBeNull();
   });
 });
 

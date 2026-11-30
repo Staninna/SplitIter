@@ -94,10 +94,13 @@ export function ConfirmDialog(p: {
   boost?: boolean;
   /** The dismiss button's words, when "Cancel" would read as the action itself. */
   cancel?: string;
+  /** More under the text, such as a warning. */
+  children?: Child;
 }) {
   return (
     <Dialog t={p.t} close={p.close} icon={p.icon} destructive={p.destructive} title={p.title}>
       {p.text && <p class="dialog-text">{p.text}</p>}
+      {p.children}
       <form method="post" action={p.action} id="dialog-form" hx-boost={p.boost === false ? "false" : undefined}>
         {Object.entries(p.fields ?? {}).map(([k, v]) => (
           <input type="hidden" name={k} value={v} />

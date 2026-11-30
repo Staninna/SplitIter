@@ -20,27 +20,38 @@ import {
 import { entryHistory, exportCsv, exportJson, ledgerJson, ledgerName, ledgerSummary, people, peopleTotals, stats } from "./present";
 import { rateFor } from "./rates";
 import { statusOf, type Store, type User } from "./store";
+import { translator } from "./i18n";
 import { checkRoles, money, normAccent, palette, SEED } from "./theme";
+
+const tr = (c: { get: (k: "locale") => any }) => translator(c.get("locale"));
 
 export const pairingUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/$/, "")}/invite/${token}`;
 export const resetUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/$/, "")}/reset/${token}`;
 
 /**
  * The account's colour for a client to render as-is: `light` and `dark` hold every role, money
- * colours included, for a seed and for system colours; both are null for the default theme.
- * `device` says which device sent system colours, and `current` whether that is the caller.
+ * colours included, for a seed and for phone colours; both are null for the default theme.
+ * `device` says which device sent the phone colours in use, and `current` whether that is the
+ * caller. `seed` is the seed the account keeps whatever shows, and `phone` the device whose phone
+ * colours it keeps, with their light primary for a swatch, also while a seed shows, so a client
+ * can offer them; null when no phone sent any.
  */
 export function colourJson(store: Store, userId: string, deviceId: string | null) {
   const c = store.colour(userId);
-  if (c.mode === "default") return { mode: c.mode, accent: null, light: null, dark: null, device: null };
+  const stored = store.phoneColours(userId);
+  const source = (id: string | null) => (id ? { id, name: store.deviceName(id) ?? "?", current: id === deviceId } : null);
+  const phone = stored ? { ...(source(stored.device) ?? { id: "", name: "?", current: false }), primary: stored.primary } : null;
+  const keep = { seed: store.seed(userId), phone };
+  if (c.mode === "default") return { mode: c.mode, accent: null, light: null, dark: null, device: null, ...keep };
   if (c.mode === "seed")
-    return { mode: c.mode, accent: c.accent, light: palette("#" + c.accent, false), dark: palette("#" + c.accent, true), device: null };
+    return { mode: c.mode, accent: c.accent, light: palette("#" + c.accent, false), dark: palette("#" + c.accent, true), device: null, ...keep };
   return {
     mode: c.mode,
     accent: null,
     light: { ...c.light, ...money(false) },
     dark: { ...c.dark, ...money(true) },
-    device: c.device ? { id: c.device, name: store.deviceName(c.device) ?? "?", current: c.device === deviceId } : null,
+    device: source(c.device),
+    ...keep,
   };
 }
 
@@ -223,6 +234,18 @@ export function api() {
     return c.json(store.devices(u.id).map((x) => ({ ...x, accent, current: x.id === d.id })));
   });
 
+  // A name of the caller's own choosing for one of their devices ("Stan's Pixel").
+  app.patch("/me/devices/:id", async (c) => {
+    const b = await c.req.json().catch(() => ({}));
+    const name = typeof b?.name === "string" ? b.name.trim() : "";
+    if (name.length < 1 || name.length > 80) return c.json({ error: "invalid", message: "name must be 1 to 80 characters" }, 422);
+    const store = c.get("store");
+    const u = c.get("user");
+    if (!store.renameDevice(c.req.param("id"), u.id, name)) return c.json({ error: "not_found", message: "no such device" }, 404);
+    const d = store.devices(u.id).find((x) => x.id === c.req.param("id"))!;
+    return c.json({ ...d, current: d.id === c.get("device").id });
+  });
+
   app.delete("/me/devices/:id", (c) => {
     const ok = c.get("store").revokeDevice(c.req.param("id"), c.get("user").id);
     return ok ? c.json({ ok: true }) : c.json({ error: "not_found", message: "no such device" }, 404);
@@ -231,9 +254,16 @@ export function api() {
   // The account's colour, the same on the website and every device.
   app.get("/me/accent", (c) => c.json(colourJson(c.get("store"), c.get("user").id, c.get("device").id)));
 
-  // A seed colour for the account, as POST /me/accent sets it on the website. It replaces system colours.
+  // A seed colour for the account, as POST /me/accent sets it on the website; the phone colours stay
+  // stored. `{mode: "system"}` shows the stored phone colours again, without a phone at hand.
   app.put("/me/accent", async (c) => {
     const b = await c.req.json().catch(() => ({}));
+    const store = c.get("store");
+    if (b?.mode === "system") {
+      if (!store.selectSystemColours(c.get("user").id))
+        return c.json({ error: "no_phone_colours", message: tr(c)("me.colour.phone.none") }, 409);
+      return c.json(colourJson(store, c.get("user").id, c.get("device").id));
+    }
     let accent: string | null = null;
     if (b?.accent !== null && b?.accent !== undefined && b?.accent !== "") {
       accent = normAccent(String(b.accent));
@@ -241,12 +271,13 @@ export function api() {
     }
     // The default seed is the default theme, saved as no accent.
     if (accent === SEED.slice(1).toLowerCase()) accent = null;
-    const store = c.get("store");
     store.setSeed(c.get("user").id, accent);
     return c.json(colourJson(store, c.get("user").id, c.get("device").id));
   });
 
-  // System colours: the light and dark role maps this phone read from its wallpaper.
+  // Phone colours: the light and dark role maps this phone read from its wallpaper. `select: false`
+  // only stores them (the app sends them whenever they change), and shows them only when the
+  // account has no colour of its own yet. Apps from 0.4 leave `select` out: they send them to use them.
   app.put("/me/accent/system", async (c) => {
     const b = await c.req.json().catch(() => ({}));
     const light = checkRoles(b?.light);
@@ -254,7 +285,7 @@ export function api() {
     if (!light || !dark)
       return c.json({ error: "invalid", message: "light and dark must each hold every colour role as #rrggbb, and nothing else" }, 422);
     const store = c.get("store");
-    store.setSystemColours(c.get("user").id, light, dark, c.get("device").id);
+    store.setSystemColours(c.get("user").id, light, dark, c.get("device").id, b?.select === false ? "auto" : true);
     return c.json(colourJson(store, c.get("user").id, c.get("device").id));
   });
 
@@ -487,7 +518,9 @@ export function api() {
           continue;
         }
         const ev = queue.shift()!;
-        await stream.writeSSE({ event: "ledger", data: JSON.stringify(ev) });
+        // A ledger everyone agreed to delete is gone: pages of it go home instead of reloading.
+        const deleted = !!c.get("store").ledgers.get(ev.ledger)?.deleted;
+        await stream.writeSSE({ event: "ledger", data: JSON.stringify({ ...ev, deleted }) });
       }
       off();
     });
@@ -583,6 +616,10 @@ export function api() {
     if (typeof b.name === "string" && b.name.trim()) patch.name = b.name.trim().slice(0, 60);
     if (typeof b.admin === "boolean") patch.admin = b.admin;
     if (typeof b.disabled === "boolean") patch.disabled = b.disabled;
+    // Someone with a password signs in with an email or an alias; keep at least one.
+    const email = b.email !== undefined ? (b.email ? String(b.email).trim() : null) : u.email;
+    const alias = b.alias !== undefined ? (b.alias ? String(b.alias).trim() : null) : u.alias;
+    if (u.has_password && !email && !alias) return c.json({ error: "name_required", message: tr(c)("admin.signin.keep") }, 422);
     try {
       // Admins never set passwords; they hand out a reset link (POST /users/:id/reset).
       if (b.email !== undefined) store.setEmail(u.id, b.email ? String(b.email) : null);

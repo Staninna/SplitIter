@@ -36,6 +36,7 @@ const req = async (method: string, path: string, form?: Record<string, string | 
 describe("website", () => {
   const stan = store.createUser("Stan", true);
   const anna = store.createUser("Anna", false);
+  const cleo = store.createUser("Cleo", false);
   store.setEmail(stan.id, "stan@example.org");
 
   test("signed out pages redirect to sign-in", async () => {
@@ -89,7 +90,7 @@ describe("website", () => {
       const r = await req("GET", p);
       expect({ p, status: r.status }).toEqual({ p, status: 200 });
     }
-    const made = await req("POST", "/new", { kind: "group", name: "Ski", currency: "EUR", users: [anna.id], guests: "Cleo\n" });
+    const made = await req("POST", "/new", { kind: "group", name: "Ski", currency: "EUR", users: [anna.id, cleo.id] });
     expect(made.status).toBe(303);
     ledgerId = made.location!.split("/").pop()!;
     for (const tab of ["entries", "balances", "activity", "stats", "more"]) {
@@ -208,6 +209,96 @@ describe("website", () => {
     expect(state.entries.size).toBe(before + 1);
     const { runAutoRules } = await import("../src/jobs");
     expect(runAutoRules(store)).toBe(0);
+  });
+
+  test("a category of the ledger's own opens to change or remove", async () => {
+    const state = store.ledgers.get(ledgerId)!;
+    const cat = state.categories[0];
+    const sheet = (await req("GET", `/l/${ledgerId}?dialog=categories`)).text;
+    expect(sheet).toContain(`href="/l/${ledgerId}?dialog=category-edit&amp;cat=${cat.id}"`);
+    // Built-in ones don't open.
+    expect(sheet).not.toContain("cat=groceries");
+    const dialog = (await req("GET", `/l/${ledgerId}?dialog=category-edit&cat=${cat.id}`)).text;
+    expect(dialog).toContain(`value="${cat.name}"`);
+    const back = `/l/${ledgerId}?dialog=categories`;
+    // A refused one stays in its dialog with what was typed.
+    const blank = await req("POST", `/l/${ledgerId}/categories/${cat.id}`, { name: " ", emoji: "🎿", back, here: `/l/${ledgerId}?dialog=category-edit&cat=${cat.id}` });
+    expect(blank.location).toBeNull();
+    expect(blank.text).toContain('value="🎿"');
+    const saved = await req("POST", `/l/${ledgerId}/categories/${cat.id}`, { name: "Lift pass", emoji: "🎿", back, here: back });
+    expect(saved.location).toBe(back);
+    expect(state.categories[0]).toMatchObject({ name: "Lift pass", emoji: "🎿", removed: false });
+    const [s0] = state.members.map((m) => m.id);
+    const entryId = crypto.randomUUID();
+    store.append(
+      ledgerId,
+      {
+        id: crypto.randomUUID(),
+        type: "entry.created",
+        data: { id: entryId, kind: "expense", title: "Lift", date: "2026-11-21", currency: "EUR", amount: 300, rate: null, payers: [{ member: s0, amount: 300 }], split: { mode: "equal", parts: [{ member: s0, value: 1 }] }, category: cat.id, note: null, photo: null },
+      },
+      state.members[0].user!,
+    );
+    const removed = await req("POST", `/l/${ledgerId}/categories/${cat.id}`, { action: "remove", back, here: back });
+    expect(removed.location).toBe(back);
+    expect(state.categories[0].removed).toBe(true);
+    expect((await req("GET", back)).text).not.toContain("Lift pass");
+    // It is gone from a new entry's picker, and stays on the entry that has it.
+    expect((await req("GET", `/l/${ledgerId}/add`)).text).not.toContain("Lift pass");
+    expect((await req("GET", `/l/${ledgerId}/e/${entryId}/edit`)).text).toContain("Lift pass");
+  });
+
+  test("deleting a ledger takes everyone, then it is gone from the website", async () => {
+    const state = store.ledgers.get(ledgerId)!;
+    const [, a, c] = state.members.map((m) => m.user!);
+    const ask = (await req("GET", `/l/${ledgerId}?dialog=delete`)).text;
+    // Open balances show as a warning.
+    expect(ask).toContain("Not everyone is settled up:");
+    expect((await req("POST", `/l/${ledgerId}/delete`, { action: "ask", back: `/l/${ledgerId}` })).location).toBe(`/l/${ledgerId}`);
+    const r = state.deleteRequest!;
+    let page = (await req("GET", `/l/${ledgerId}?tab=stats`)).text;
+    expect(page).toContain("You asked to delete this ledger");
+    expect(page).toContain("1 of 3 agreed. Waiting for Anna and Cleo.");
+    expect(page).toContain('data-delete="cancel"');
+    // The menu offers no second request.
+    expect((await req("GET", `/l/${ledgerId}?dialog=menu`)).text).not.toContain("dialog=delete");
+    store.append(ledgerId, { id: crypto.randomUUID(), type: "ledger.delete_confirmed", data: { id: r.id } }, a);
+    page = (await req("GET", `/l/${ledgerId}`)).text;
+    expect(page).toContain("2 of 3 agreed. Waiting for Cleo.");
+    store.append(ledgerId, { id: crypto.randomUUID(), type: "ledger.delete_confirmed", data: { id: r.id } }, c);
+    expect(state.deleted).toBe(true);
+    expect((await req("GET", `/l/${ledgerId}`)).status).toBe(404);
+    expect((await req("GET", "/")).text).not.toContain(`/l/${ledgerId}"`);
+    store.restoreLedger(ledgerId);
+    expect((await req("GET", `/l/${ledgerId}`)).status).toBe(200);
+  });
+
+  test("the last agreement leads home", async () => {
+    const made = await req("POST", "/new", { kind: "group", name: "Short", currency: "EUR", users: [] });
+    const id = made.location!.split("/").pop()!;
+    const s = store.ledgers.get(id)!;
+    const anna = store.users().find((u) => u.name === "Anna")!;
+    // Anna asks; Stan, the last one to answer, agrees in the browser.
+    store.append(id, { id: crypto.randomUUID(), type: "member.added", data: { id: "anna", name: "Anna", user: anna.id } }, s.members[0].user!);
+    store.append(id, { id: crypto.randomUUID(), type: "ledger.delete_requested", data: { id: "req" } }, anna.id);
+    const page = (await req("GET", `/l/${id}`)).text;
+    expect(page).toContain("Anna asked to delete this ledger");
+    expect(page).toContain(`href="/l/${id}?dialog=delete-agree"`);
+    expect((await req("GET", `/l/${id}?dialog=delete-agree`)).text).toContain("Delete this ledger for everyone?");
+    const agreed = await req("POST", `/l/${id}/delete`, { action: "agree", request: "req", back: `/l/${id}` });
+    expect(agreed.location).toBe(`/?ok=${encodeURIComponent("Deleted. Everyone agreed.").replace(/%20/g, "+")}`);
+    expect(s.deleted).toBe(true);
+  });
+
+  test("devices get a name of your choosing", async () => {
+    const me = (await req("GET", "/me")).text;
+    const id = me.match(/dialog=device&amp;d=([0-9a-f-]+)/)![1];
+    expect((await req("GET", `/me?dialog=device&d=${id}`)).text).toContain("Rename device");
+    const bad = await req("POST", `/me/devices/${id}/rename`, { name: "" });
+    expect(bad.location).toBeNull();
+    expect(bad.text).toContain("A name needs 1 to 80 characters.");
+    expect((await req("POST", `/me/devices/${id}/rename`, { name: "Kitchen laptop" })).status).toBe(303);
+    expect((await req("GET", "/me")).text).toContain("Kitchen laptop");
   });
 
   test("profile, password and admin", async () => {
@@ -382,9 +473,9 @@ describe("one colour for the account", () => {
 
     const page = await req("GET", "/me");
     expect(page.text).toContain('id="system-colours"');
-    expect(page.text).toContain("System colours from the wallpaper of Pixel 9");
-    // No swatch is the current one, since the website can't pick system colours.
-    expect(page.text).not.toMatch(/name="accent"[^>]*checked/);
+    expect(page.text).toContain("Phone colours from the wallpaper of Pixel 9.");
+    // The phone colours' swatch is the current one, on their own primary.
+    expect(page.text).toMatch(/<label class="swatch system sh-cookie9sided" title="Phone colours" style="--sw:#3a5f8c;[^"]*"><input type="radio" name="accent" value="system" checked=""/);
 
     const home = await req("GET", "/");
     const href = home.text.match(/href="(\/theme\/system\.css\?v=([0-9a-f]{12}))"/);
@@ -408,14 +499,37 @@ describe("one colour for the account", () => {
     const next = (await req("GET", "/")).text.match(/\/theme\/system\.css\?v=([0-9a-f]{12})/)![1];
     expect(next).not.toBe(href![2]);
 
-    // Saving the form without a pick keeps them; a preset switches away.
+    // Saving the form without a pick keeps them; a preset switches away and back again.
     await req("POST", "/me/accent", { custom: "#1e7a5f", custom_was: "#1e7a5f" });
     expect(store.colour(uid).mode).toBe("system");
     await req("POST", "/me/accent", { accent: "00838f", custom: "#1e7a5f", custom_was: "#1e7a5f" });
     expect(store.colour(uid)).toEqual({ mode: "seed", accent: "00838f" });
     expect((await req("GET", "/")).text).toContain('href="/theme/00838f.css"');
     expect((await sheet()).status).toBe(404);
+    const away = (await req("GET", "/me")).text;
+    expect(away).toContain("Phone colours from the wallpaper of Pixel 9.");
+    expect(away).toMatch(/<input type="radio" name="accent" value="system" aria-label/);
+    await req("POST", "/me/accent", { accent: "system", custom: "#1e7a5f", custom_was: "#1e7a5f" });
+    expect(store.colour(uid).mode).toBe("system");
+    expect((await req("GET", "/")).text).toMatch(/\/theme\/system\.css\?v=/);
     await req("POST", "/me/accent", { reset: "1" });
+    expect(store.colour(uid).mode).toBe("default");
+  });
+
+  test("without phone colours the swatch can't be picked, and says why", async () => {
+    const other = store.createUser("Nora", false);
+    expect(store.phoneColours(other.id)).toBeNull();
+    const uid = userId();
+    // The signed-in account has phone colours from the test above; a fresh one has none.
+    expect(store.phoneColours(uid)).not.toBeNull();
+    store.db.query("UPDATE users SET system_colours = NULL, system_device = NULL WHERE id = ?").run(uid);
+    const page = (await req("GET", "/me")).text;
+    expect(page).toContain('class="swatch system sh-cookie9sided none"');
+    expect(page).toMatch(/value="system" disabled=""/);
+    expect(page).toContain("No phone has sent its colours yet.");
+    const refused = await req("POST", "/me/accent", { accent: "system" });
+    expect(refused.location).toContain("err=");
+    expect(store.colour(uid).mode).toBe("default");
   });
 });
 
@@ -574,6 +688,19 @@ describe("groups on the website", () => {
     expect(store.user(tess.id)!.alias).toBe("tessa");
     await req("POST", `/admin/users/${tess.id}`, { action: "alias", alias: "" });
     expect(store.user(tess.id)!.alias).toBeNull();
+    // Once she has a password she signs in with an email or an alias, so one of them stays.
+    await req("POST", `/admin/users/${tess.id}`, { action: "alias", alias: "tessa" });
+    await store.setPassword(tess.id, "tessas-password");
+    const keep = await req("POST", `/admin/users/${tess.id}`, { action: "alias", alias: "" });
+    expect(keep.location).toBeNull();
+    expect(keep.text).toContain("This person signs in with a password. Keep an email or a username for it.");
+    expect(store.user(tess.id)!.alias).toBe("tessa");
+    await req("POST", `/admin/users/${tess.id}`, { action: "email", email: "tess@example.org" });
+    await req("POST", `/admin/users/${tess.id}`, { action: "alias", alias: "" });
+    expect(store.user(tess.id)!.alias).toBeNull();
+    const noEmail = await req("POST", `/admin/users/${tess.id}`, { action: "email", email: "" });
+    expect(noEmail.text).toContain("Keep an email or a username for it.");
+    expect(store.user(tess.id)!.email).toBe("tess@example.org");
     await req("POST", `/admin/devices/${d.device}/revoke`);
     expect(store.auth(d.token)).toBeNull();
   });

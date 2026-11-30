@@ -24,7 +24,9 @@ export function setupPush(store: Store, publicUrl: string) {
   return pub;
 }
 
-const QUIET = new Set(["category.added", "rule.updated", "member.renamed"]);
+// Changes nobody needs a buzz for. Agreeing to delete the ledger is one: the asker hears once
+// everyone agreed, when the ledger goes.
+const QUIET = new Set(["category.added", "category.updated", "category.removed", "rule.updated", "member.renamed", "ledger.delete_confirmed", "ledger.restored"]);
 
 async function notify(store: Store, ledgerId: string, ev: StoredEvent) {
   if (QUIET.has(ev.type)) return;
@@ -46,7 +48,8 @@ async function notify(store: Store, ledgerId: string, ev: StoredEvent) {
     const payload = JSON.stringify({
       title: ledgerName(store, state, u.id),
       body: describe(store, state, ev, locale),
-      url: `/l/${ledgerId}`,
+      // A deleted ledger can't be opened; home is where it was.
+      url: state.deleted ? "/" : `/l/${ledgerId}`,
       tag: ledgerId,
     });
     try {

@@ -13,9 +13,11 @@ import type { ShapeName } from "./shapes";
 
 /** A refused change from a profile dialog: the dialog again, with what was typed and why. */
 export interface ProfileTyped {
-  dialog: "name" | "iban" | "alias" | "password" | "colour";
+  dialog: "name" | "iban" | "alias" | "password" | "colour" | "device";
   value?: string;
   err: string;
+  /** The device a refused rename was for. */
+  device?: string;
 }
 
 export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
@@ -28,9 +30,11 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
   const colour = store.colour(u.id);
   const accent = colour.mode === "seed" ? colour.accent : null;
   const system = colour.mode === "system" ? colour : null;
-  // With system colours on, no swatch here is the current one.
+  // With phone colours on, no preset swatch here is the current one.
   const preset = system ? null : ACCENTS.find((a) => a.hex === (accent ?? ACCENTS[0].hex));
-  const sourceName = system?.device ? (store.deviceName(system.device) ?? "?") : "?";
+  // The phone colours the account keeps, in use or not: either side can switch back to them.
+  const phone = store.phoneColours(u.id);
+  const phoneName = phone?.device ? (store.deviceName(phone.device) ?? "?") : "?";
   const publicUrl = c.get("config").publicUrl;
   const host = publicUrl.replace(/^\w+:\/\//, "").replace(/\/$/, "");
   // A refused dialog comes back from its POST address; links on the page start from /me.
@@ -44,6 +48,7 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
     { value: "nl", label: "Nederlands", icon: icons.translate, shape: "cookie9Sided" },
   ];
   const revoking = dialog === "revoke" ? devices.find((d) => d.id === c.req.query("d") && d.id !== device.id) : undefined;
+  const renaming = dialog === "device" ? devices.find((d) => d.id === (typed?.device ?? c.req.query("d"))) : undefined;
   const thisDevice = devices.find((d) => d.id === device.id);
   // What a password manager files the password under: the email, or else the username.
   const signInName = u.email ?? u.alias;
@@ -84,9 +89,14 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
       <form method="post" action="/me/accent" class="card colour-card accent-form" hx-boost="false" autocomplete="off">
         <p class="colour-help">{t("me.colour.help")}</p>
         <div class="swatches" role="radiogroup" aria-label={t("me.colour")}>
-          <span class={system ? "swatch system chosen sh-cookie9sided" : "swatch system sh-cookie9sided"} title={t("me.colour.system.phone")} aria-label={t("colour.system")}>
+          <label
+            class={`swatch system sh-cookie9sided${phone ? "" : " none"}`}
+            title={t("me.colour.phone")}
+            style={phone ? `--sw:${phone.primary};color:${light(phone.primary.slice(1)) ? "#000" : "#fff"}` : undefined}
+          >
+            <input type="radio" name="accent" value="system" checked={!!system} disabled={!phone} aria-label={t("me.colour.phone")} />
             <Icon d={system ? icons.check : icons.wallpaper} />
-          </span>
+          </label>
           {ACCENTS.map((a, i) => (
             <label class={`swatch sw-${a.hex} sh-cookie9sided`} title={t(a.label)}>
               <input type="radio" name="accent" value={i === 0 ? "" : a.hex} checked={preset?.hex === a.hex} aria-label={t(a.label)} />
@@ -103,11 +113,9 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
             <Icon d={!system && !preset ? icons.check : icons.palette} />
           </a>
         </div>
-        {system && (
-          <p class="colour-note" id="system-colours">
-            {t("me.colour.system.from", { device: sourceName })}
-          </p>
-        )}
+        <p class="colour-note" id="system-colours">
+          {phone ? t("me.colour.phone.from", { device: phoneName }) : t("me.colour.phone.none")}
+        </p>
         <button class="btn filled accent-save" type="submit">
           {t("me.colour.save")}
         </button>
@@ -182,6 +190,7 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
                   {mine ? t("me.logout.short") : t("me.device.revokeshort")}
                 </a>
               }
+              link={{ href: openHref(here, "device", { d: d.id }), label: t("me.device.rename") }}
               wrap
             />
           );
@@ -255,6 +264,20 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
           confirm={t("me.logout.short")}
           action="/logout"
           boost={false}
+        />
+      )}
+      {renaming && (
+        <TextInputDialog
+          t={t}
+          close={close}
+          icon={icons.smartphone}
+          title={t("me.device.rename")}
+          label={t("me.device.name")}
+          name="name"
+          value={typed?.value ?? renaming.name}
+          maxlength={80}
+          error={typed?.err}
+          action={`/me/devices/${renaming.id}/rename`}
         />
       )}
       {revoking && (

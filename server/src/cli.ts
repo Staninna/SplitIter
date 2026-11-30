@@ -6,6 +6,8 @@
 //   bun run cli reset-link <name or email>              single-use link to choose a new password
 //   bun run cli users                                   list accounts
 //   bun run cli backup                                  write a backup now
+//   bun run cli deleted                                 list ledgers everyone agreed to delete
+//   bun run cli restore-ledger <ledger id>              bring a deleted ledger back for its members
 
 import { pairingUrl, resetUrl } from "./api";
 import { today } from "./dates";
@@ -71,7 +73,20 @@ switch (cmd) {
   case "backup":
     console.log(store.backup(today()));
     break;
+  case "deleted":
+    for (const l of store.deletedLedgers()) {
+      const names = l.members.filter((m) => m.user).map((m) => store.user(m.user!)?.name ?? m.name);
+      console.log(`${l.kind === "group" ? l.name : "(direct)"} with ${names.join(", ")}, deleted ${l.updatedAt}  ${l.id}`);
+    }
+    break;
+  case "restore-ledger": {
+    const id = args[0];
+    if (!id) die("usage: bun run cli restore-ledger <ledger id>   (see: bun run cli deleted)");
+    if (!store.restoreLedger(id)) die(`no deleted ledger ${id}`);
+    console.log(`restored ${id}; its members see it again`);
+    break;
+  }
   default:
-    die("commands: create-admin, create-user, invite, set-email, reset-link, users, backup");
+    die("commands: create-admin, create-user, invite, set-email, reset-link, users, backup, deleted, restore-ledger");
 }
 store.db.close();

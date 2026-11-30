@@ -446,6 +446,12 @@ small.help {
   color: var(--md-on-surface-variant);
 }
 
+/* A long unbroken name wraps inside the line, as the app's text does. */
+.info-line > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .notice {
   display: flex;
   align-items: center;
@@ -2640,10 +2646,16 @@ fieldset.form-card > .segmented {
 .sw-ef6c00 { --sw: #ef6c00; }
 .sw-795548 { --sw: #795548; }
 
-/* System colours come from a phone's wallpaper: this one shows them, it can't turn them on. */
-.swatch.system {
-  background: var(--md-primary);
+/* Phone colours: the wallpaper colours a phone sent, on their own primary. Until a phone sent
+   some the swatch is grey and can't be picked. */
+.swatch.system.none {
+  --sw: var(--md-surface-container-highest);
+  color: var(--md-on-surface-variant);
   cursor: default;
+}
+
+.swatch.system.none .icon {
+  opacity: 0.38;
 }
 
 /* Any colour: a palette on a grey circle over the browser's colour picker; the colour once chosen. */
@@ -3545,13 +3557,6 @@ main {
   color: var(--md-on-surface-variant);
 }
 
-/* One guest per line, every line in sight: the field grows with what is typed. */
-.guest-field textarea {
-  resize: none;
-  field-sizing: content;
-  min-height: 56px;
-}
-
 /* Fields the app draws with large (16 px) corners. */
 label.field.round > input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]),
 label.field.round > textarea {
@@ -3560,7 +3565,7 @@ label.field.round > textarea {
 
 /* A form that can't be sent yet shows its button as the app's disabled one. */
 .new-form:has(input[name="kind"][value="group"]:checked):has(input[name="name"]:placeholder-shown) .create-btn,
-.new-form:has(input[name="kind"][value="direct"]:checked):not(:has(input[name="with"]:checked)):has(input[name="guest"]:placeholder-shown) .create-btn {
+.new-form:has(input[name="kind"][value="direct"]:checked):not(:has(input[name="with"]:checked)) .create-btn {
   pointer-events: none;
   background: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
   color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
@@ -4871,4 +4876,115 @@ main:has(.dialog-layer) {
 
 .send-dialog .send-copy {
   margin-top: 12px;
+}
+
+/* ---- editing a category, deleting a ledger (LedgerScreen.kt) ------------------------------------- */
+
+/* The ledger's own categories open to change or remove. */
+a.cat-chip.editable {
+  position: relative;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+a.cat-chip.editable:hover {
+  background: color-mix(in srgb, var(--md-on-surface) var(--state-hover), var(--md-surface-container-highest));
+}
+
+a.cat-chip.editable:focus-visible {
+  outline: 3px solid var(--md-secondary);
+  outline-offset: 2px;
+}
+
+.category-dialog .field-row {
+  display: flex;
+  gap: 8px;
+}
+
+.category-dialog .category-remove {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 0 12px;
+}
+
+/* An open request to delete the ledger, on every tab: who asked, who agreed, and the answer. */
+.delete-card {
+  margin: 6px 16px;
+  padding: 16px 16px 12px;
+  border-radius: var(--shape-l);
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.delete-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.delete-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.delete-card-title {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.1px;
+  font-weight: 600;
+}
+
+.delete-card-sub {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.25px;
+}
+
+.delete-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.delete-card-actions form {
+  display: contents;
+}
+
+.delete-card-actions .btn.text {
+  color: inherit;
+}
+
+.delete-card-actions .btn {
+  padding: 0 16px;
+}
+
+/* The open balances, as a warning in the dialog that asks or agrees. */
+.delete-open {
+  margin-top: 16px;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.25px;
+  color: var(--md-on-surface-variant);
+}
+
+.delete-open-title {
+  margin: 0 0 4px;
+  color: var(--md-error);
+  font-weight: 600;
+}
+
+.delete-open ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.sheet-text.error {
+  color: var(--md-error);
 }

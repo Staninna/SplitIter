@@ -63,9 +63,11 @@ Every dependency is FOSS and AGPL-compatible, its licence noted where it is decl
 - Admins never set passwords and there is no "forgot password" button. An admin makes a
   single-use **reset link** (`/reset/<token>`, valid 48 hours) and sends it outside SplitIter;
   opening it lets the person choose a new password and signs that device in.
-- Users see and revoke their own devices, and can make a pairing link for another device of their
-  own. Admins can rename and disable accounts, set or clear an account's email and alias, revoke
-  devices, make a new pairing or reset link and promote admins.
+- Users see, rename and revoke their own devices, and can make a pairing link for another device
+  of their own. Admins can rename and disable accounts, set or clear an account's email and alias,
+  revoke devices, make a new pairing or reset link and promote admins. An account with a password
+  keeps an email or an alias: an admin can't clear both (422 `name_required`, with a message that
+  says so).
 - Admins see only the ledgers they are a member of.
 - The pairing endpoints, and reading what a link is, are rate-limited per client IP
   (`CF-Connecting-IP`).
@@ -75,26 +77,42 @@ Every dependency is FOSS and AGPL-compatible, its licence noted where it is decl
 
 - Admins keep **groups** of accounts: they create, rename and delete them and put people in or take
   them out. An account can be in any number of groups.
-- Wherever an account can be picked (`GET /api/users`, the new-ledger page, adding a member, linking
-  a guest), a non-admin sees only active accounts that share at least one group with them. Admins
-  see everyone. An account in no group sees nobody, and the pickers say to ask an admin.
+- Wherever an account can be picked (`GET /api/users`, the new-ledger page, adding a member), a
+  non-admin sees only active accounts that share at least one group with them. Admins see
+  everyone. An account in no group sees nobody, and the pickers say to ask an admin.
 - People already in a ledger together stay there: the ledger, its balances, entries and the
   per-person totals work as before, also after a group changes. Hiding applies to picking new
   people only.
-- The server enforces it. A `ledger.created`, `member.added` or `member.linked` that names an account
-  the author can't pick is refused with 403 `not_visible`, whichever client sends it.
-  `member.rejoined` brings back someone who was a member already, so it is never refused for this.
+- The server enforces it. A `ledger.created` or `member.added` that names an account the author
+  can't pick is refused with 403 `not_visible`, whichever client sends it. `member.rejoined` brings
+  back someone who was a member already, so it is never refused for this.
 
 ## Ledgers
 
 A **ledger** is either a **group** (any number of members, a name) or a **direct** ledger (exactly
 two members, one-on-one lending; it shows the other person's name). Each ledger has one currency.
 
-**Members** are either linked to a user account or **guests** (a name only, they can't log in).
-Others enter expenses for guests. A guest can later be linked to an account and keeps their
-history. A user sees a ledger when they are a linked, non-left member.
+**Members** are accounts. Before 0.5 a member could also be a **guest** (a name only, no account),
+renamed with `member.renamed` and linked to an account with `member.linked`. Nobody made any, so
+0.5 refuses all three; old events of them still replay, and an old guest shows as one. A user sees
+a ledger when they are a linked, non-left member, and the ledger is not deleted.
 
 Members can leave a group only with a zero balance. They stay in the history.
+
+### Deleting a ledger
+
+Any member with an account can ask to delete a ledger, archived or not, also while balances are
+open. Every member with an active account who has not left must agree; the asker agrees by asking.
+One "keep it", or the asker cancelling, ends the request. It has no time limit, and only one is
+open at a time. Members get a notification about the request, and the confirm dialogs show the open
+balances as a warning.
+
+When the last one agrees (or the last one still to answer leaves), the server appends
+`ledger.deleted` itself, authored by `system`. A deleted ledger is hidden from everyone, in the
+app, on the website and in the API: no list has it, opening it is 404, events to it are 404, and
+per-person totals and stats leave it out. The archive is something else. The events stay in the
+log; an admin brings a ledger back with `bun run cli restore-ledger <id>` (`bun run cli deleted`
+lists them), which appends `ledger.restored`.
 
 ## The log is the truth
 
@@ -161,7 +179,30 @@ balance, which the Android home screen leads with as it comes.
 
 Built in, with an emoji, translated: `groceries 🛒`, `eating_out 🍽️`, `transport 🚆`, `stay 🏨`,
 `activities 🎟️`, `household 🏠`, `bills 🧾`, `gifts 🎁`, `other 📦`. A group can add its own
-(`category.added`). An entry's `category` is a built-in key or a custom category ID.
+(`category.added`), change their name and emoji (`category.updated`) and remove them
+(`category.removed`). Built-in ones stay as they are. An entry's `category` is a built-in key or a
+custom category ID. A removed category can't be picked for a new entry or moved to; entries that
+have it keep it, also when revised, and keep showing its name and emoji, and so does a recurring
+rule's template.
+
+### What can be changed
+
+Everything that isn't money can be changed after the fact, on the server, in the app and on the
+website. Amounts, splits and currencies are money and change only through a new version of an entry.
+
+| Data | How |
+|---|---|
+| Ledger name (groups) | `ledger.updated` |
+| Archived or not | `ledger.archived`, `ledger.unarchived` |
+| Deleted | `ledger.delete_requested` and the answers, see Deleting a ledger |
+| Members | `member.added`, `member.left`, `member.rejoined`; a member's name is their account's |
+| Categories of the ledger's own | `category.added`, `category.updated`, `category.removed` |
+| An entry's title, date, category, note and photo | `entry.revised` (a new version) |
+| Recurring rules | `rule.updated`, `rule.stopped` |
+| Your name, IBAN, language, alias, password, colour | `PATCH /api/me`, `POST /api/me/password`, `PUT /api/me/accent` |
+| Your devices' names | `PATCH /api/me/devices/{id}` |
+| An account's name, email, alias, admin, disabled, groups | admin API |
+| Group names (who sees whom) | admin API |
 
 ### Recurring rules
 
@@ -198,15 +239,22 @@ The server validates each event against the replayed state, then appends it.
 
 | Type | Data |
 |---|---|
-| `ledger.created` | `{kind: "group"\|"direct", name, currency, members: [{id, name, user\|null}]}`; the author must be a member; direct ledgers have exactly 2 members and `name: ""` |
+| `ledger.created` | `{kind: "group"\|"direct", name, currency, members: [{id, name, user}]}`; every member is an account (older logs may hold `user: null`, a guest); the author must be a member; direct ledgers have exactly 2 members and `name: ""` |
 | `ledger.updated` | `{name}` (groups only) |
 | `ledger.archived`, `ledger.unarchived` | `{}`; archived ledgers are read-only until unarchived |
-| `member.added` | `{id, name, user\|null}` (groups only; a user may appear once; 403 `not_visible` for an account the author can't pick, see Groups) |
-| `member.renamed` | `{id, name}` (guests only) |
-| `member.linked` | `{id, user}` (guest to account; 403 `not_visible` as for `member.added`) |
+| `member.added` | `{id, name, user}` (groups only; a user may appear once; 403 `not_visible` for an account the author can't pick, see Groups) |
+| `member.renamed`, `member.linked` | refused since 0.5; replayed from older logs: `{id, name}` renamed a guest, `{id, user}` linked one to an account |
 | `member.left` | `{id}` (balance must be zero) |
 | `member.rejoined` | `{id}` |
 | `category.added` | `{id, name, emoji}` |
+| `category.updated` | `{id, name, emoji}`: a category of the ledger's own, not removed (404 otherwise) |
+| `category.removed` | `{id}`: the same; it stays on entries that have it |
+| `ledger.delete_requested` | `{id}`, a new request ID; 409 `exists` while one is open |
+| `ledger.delete_confirmed` | `{id}` of the open request (404 otherwise); not by someone who agreed already |
+| `ledger.delete_declined` | `{id}`; by anyone but the asker; ends the request |
+| `ledger.delete_cancelled` | `{id}`; by the asker only (403); ends the request |
+| `ledger.deleted` | `{request}`, the request everyone agreed to; appended by the server (`system`); refused from clients |
+| `ledger.restored` | `{}`; appended by the admin CLI only |
 | `entry.created`, `entry.revised` | `{id, ...Entry}` |
 | `entry.voided`, `entry.restored` | `{id}` |
 | `rule.created`, `rule.updated` | `{id, mode: "auto"\|"confirm", every: "week"\|"month"\|"year", interval, start, end\|null, template: Entry without date}` |
@@ -256,15 +304,16 @@ back to `Accept-Language`, then English.
 | `POST /api/me/setup` `{email?, alias?, password}` | the user, set up; `email` counts only while the account has none; 422 `invalid_email`, `invalid_alias`, `name_required` or `invalid_password` (8 to 200 characters), 409 `email_taken`, `alias_taken` or `already_set_up`; nothing is saved on an error |
 | `POST /api/logout` | `{ok}`; revokes the calling device |
 | `POST /api/me/password` `{current?, new}` | the user; 403 `wrong_password` |
-| `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices: `[{id, user_id, name, created_at, last_seen_at, revoked_at, accent, current}]`; `current` marks the calling device; `accent` is the account's seed (null for the default and for system colours), kept for apps from 0.2 |
+| `GET /api/me/devices`, `DELETE /api/me/devices/{id}` | own devices: `[{id, user_id, name, created_at, last_seen_at, revoked_at, accent, current}]`; `current` marks the calling device; `accent` is the account's seed (null for the default and for phone colours), kept for apps from 0.2 |
+| `PATCH /api/me/devices/{id}` `{name}` | renames one of your own signed-in devices: the device as listed; 422 `invalid` unless 1 to 80 characters, 404 for anyone else's |
 | `POST /api/me/invite` | `{url, expires_at}`: a device link for another own device, valid for 1 day |
 | `GET /api/me/accent` | the account's colour, see below |
-| `PUT /api/me/accent` `{accent: "rrggbb"\|null}` | sets a seed for the account and answers like `GET`; the default colour and null both mean the default theme; replaces system colours; 422 `invalid` for anything else |
-| `PUT /api/me/accent/system` `{light, dark}` | system colours: the role maps the calling phone read from its wallpaper; answers like `GET`; 422 `invalid` unless `light` and `dark` each hold every role name of `roles` in `theme.ts`, as `#rrggbb`, and nothing else |
+| `PUT /api/me/accent` `{accent: "rrggbb"\|null}` or `{mode: "system"}` | shows a seed and answers like `GET`; the default colour and null both mean the default theme; the stored phone colours stay; 422 `invalid` for anything else. `{mode: "system"}` shows the stored phone colours again, with no phone at hand (the website does this); 409 `no_phone_colours` when no phone sent any |
+| `PUT /api/me/accent/system` `{light, dark, select?}` | phone colours: the role maps the calling phone read from its wallpaper, stored with this device as their source; answers like `GET`. `select: false` only stores them, and shows them only when the account has no colour of its own yet (no seed, no phone colours before); `select` left out or true shows them too, as apps from 0.4 expect. 422 `invalid` unless `light` and `dark` each hold every role name of `roles` in `theme.ts`, as `#rrggbb`, and nothing else |
 | `GET /api/theme/{rrggbb}` | `{accent, light, dark}`, every colour role of `palette()` as `#rrggbb` per scheme, money colours included; no token needed, cached for a year (`immutable`) |
 | `GET /api/users` | `[{id, name}]` the active accounts the caller can add to a ledger, the caller not included: those sharing a group with them, or everyone for an admin |
 | `GET /api/ledgers` | `[{id, kind, name, currency, archived, balance, seq, members, updated_at}]` (balance is mine; `members` is the count of members who have not left; for direct ledgers `name` is the other person's name) |
-| `GET /api/ledgers/{id}` | full state, see below |
+| `GET /api/ledgers/{id}` | full state, see below; 404 for a deleted ledger |
 | `POST /api/ledgers/{id}/events` | `{seq, duplicate}`; 201 when new, 200 for a duplicate, 409 `exists` when the event ID belongs to another ledger |
 | `GET /api/ledgers/{id}/entries/{entryId}` | `{id, voided, versions: [...]}`; each version is the entry fields plus `version`, `by` (name), `at` and `converted`, with no `id` or `author` |
 | `GET /api/ledgers/{id}/stats?from&to` | `{currency, total, by_category: [{category, name, emoji, amount}], by_member: [{member, name, paid, share}], by_month: [{month, amount}]}`; spending without a category has the key `"none"` |
@@ -285,13 +334,17 @@ The account's colour (`GET /api/me/accent`), the same on the website and every d
 ```json
 {"mode": "default" | "seed" | "system", "accent": "rrggbb" | null,
  "light": {"primary": "#…", "…": "#…"} | null, "dark": {…} | null,
- "device": {"id": "…", "name": "Pixel 9", "current": true} | null}
+ "device": {"id": "…", "name": "Pixel 9", "current": true} | null,
+ "seed": "rrggbb" | null,
+ "phone": {"id": "…", "name": "Pixel 9", "current": true, "primary": "#rrggbb"} | null}
 ```
 
-`light` and `dark` hold every role to render as-is, money colours included: the seed's
-`palette()` for `seed`, the uploaded roles plus the default money colours for `system`, null for
-`default`. `device` is the phone that sent system colours; `current` says whether that is the
-caller.
+`mode` is what shows. `light` and `dark` hold every role to render as-is, money colours included:
+the seed's `palette()` for `seed`, the uploaded roles plus the default money colours for `system`,
+null for `default`. `accent` is the seed in use, null otherwise. `device` is the phone whose colours
+show in `system` mode; `current` says whether that is the caller. `seed` and `phone` are what the
+account keeps whatever shows: its seed, and the phone colours with the phone that sent them and
+their light primary, for a swatch; null when there are none.
 
 Ledger state (`GET /api/ledgers/{id}`):
 
@@ -307,12 +360,16 @@ Ledger state (`GET /api/ledgers/{id}`):
   "rules": [{"id": "…", "mode": "confirm", "every": "month", "interval": 1, "start": "…", "end": null,
              "template": {}, "stopped": false, "next": "2026-12-01"}],
   "due": [{"rule": "…", "occurrence": "2026-12-01", "title": "Rent", "amount": 120000, "currency": "EUR"}],
-  "categories": [{"id": "groceries", "name": "Groceries", "emoji": "🛒", "builtin": true}],
+  "categories": [{"id": "groceries", "name": "Groceries", "emoji": "🛒", "builtin": true, "removed": false}],
+  "delete_request": {"id": "…", "by": "m2", "at": "…", "agreed": ["m2"], "waiting": ["m1"]},
   "activity": [{"seq": 42, "at": "…", "author": "Anna", "type": "entry.revised", "text": "Anna changed Dinner"}]
 }
 ```
 
 `name` is the display name (for direct ledgers, the other person) and `raw_name` the stored one.
+`categories` includes removed ones (`removed: true`) so entries keep their name and emoji; pickers
+leave them out. `delete_request` is the open request to delete the ledger, or null: who asked,
+who agreed and who still has to answer, as member IDs.
 `title` is generated for untitled transfers and payments, `raw_title` is the stored title.
 Entries sort by date, newest first. `activity` holds the newest 200 events, `text` in the
 requesting user's locale.
@@ -336,7 +393,11 @@ not joined, name, email, username, admin, disabled, groups, links, devices) and 
 
 A ledger has the app's tabs: entries, balances (with settle up), stats (quick ranges and any date
 range, applied as soon as a date is picked), recurring, members and activity. The top bar's menu
-has the app's items: rename (groups only), categories, archive or unarchive, and the two exports.
+has the app's items: rename (groups only), categories, archive or unarchive, the two exports, and
+delete (while no request to delete is open). An open request shows as a card on every tab: who
+asked, how many agreed and who is still to answer, with Delete and Keep it, or Cancel request for
+the asker. In the categories sheet the ledger's own categories open a dialog to change their name
+and emoji or remove them.
 "Add it" on a due card adds the entry right away, as in the app. Rows and cards name every person,
 the reader too ("Chris paid Alex"), as the app does.
 
@@ -345,9 +406,10 @@ own: the page's address plus `dialog=` and what the dialog needs (`?tab=members&
 A link opens one, the scrim, Cancel and Escape lead back to the page under it, and its form posts
 where the page's forms post, then returns to the page it was opened on. A row's menu opens at the
 ⋮ button that opened it, below it or above it when there is no room, as the app's do. Renaming a
-ledger or a guest, adding a member or a category, marking a payment, stopping a rule, deleting an
-entry, leaving, and on the profile the name, IBAN, password and any colour all go through one, as
-in the app. The entry form and the new-ledger page pick a currency in the app's searchable picker
+ledger, adding a member or a category, changing or removing a category, asking or agreeing to
+delete the ledger, marking a payment, stopping a rule, deleting an entry, leaving, and on the
+profile the name, IBAN, password, a device's name and any colour all go through one, as in the
+app. The entry form and the new-ledger page pick a currency in the app's searchable picker
 (`dialog=currency`; a currency leads to the form with `currency=` set), and the entry form adds a
 category in the app's dialog (`dialog=category`), which adds it to the ledger right away. Over a
 form being filled in, the script opens these in place, so what was typed stays. The kind of entry
@@ -372,10 +434,13 @@ to the server again, which keeps them the same; when the server refuses it, the 
 
 **One colour for the account.** The colour belongs to the account, so the website and every device
 show the same one. It is the default theme, a seed (a preset swatch or any colour, stored in
-`users.accent` as six lower-case hex digits) or **system colours**: the full light and dark role
+`users.accent` as six lower-case hex digits) or **phone colours**: the full light and dark role
 maps a phone on Android 12 or newer read from its wallpaper (`users.system_colours`, JSON), and the
-device that sent them (`users.system_device`). Accounts from 0.2 took the accent of their most
-recently seen device that had one; the old `devices.accent` column stays, unused.
+device that sent them (`users.system_device`). `users.colour_mode` (`seed` or `system`) says which
+shows; the other stays stored, so either side can switch back. Before 0.5 storing one wiped the
+other, so the migration sets `system` where phone colours were stored. Accounts from 0.2 took the
+accent of their most recently seen device that had one; the old `devices.accent` column stays,
+unused.
 
 For a seed the server makes a tonal-spot scheme (light and dark) and serves it at
 `GET /theme/<hex>.css`, which only accepts six lower-case hex digits and caches for a year
@@ -384,11 +449,15 @@ signed-in account (`private`, `immutable`); pages link it with `?v=` and a hash 
 new palette gets a new URL. Pages link either sheet after `tokens.css`, and the `theme-color` meta
 follows its surface. Money colours stay the default greens in every state.
 
-Under profile, picking a preset or any colour switches the account to it, also away from system
-colours. With system colours on, the page says so and names the phone they come from. Turning them
-on is for the app only, since a browser can't read the wallpaper.
+Under profile, the swatches start with **Phone colours**, on the stored primary, then the presets
+and any colour. Picking one switches the account to it; picking Phone colours shows the stored
+ones again. A line under the swatches names the phone they come from. Until a phone has sent some,
+the Phone colours swatch is grey, can't be picked, and the line says to open the app on a phone
+with Android 12 or newer, since a browser can't read a wallpaper.
 
-Open tabs refresh over SSE. Web Push (VAPID keys made on first start) notifies when no tab is open.
+Open tabs refresh over SSE; an open page of a ledger that was just deleted goes home. Web Push
+(VAPID keys made on first start) notifies when no tab is open, also about a request to delete a
+ledger and about the deletion.
 
 ## Android app
 
@@ -407,14 +476,16 @@ Open tabs refresh over SSE. Web Push (VAPID keys made on first start) notifies w
   device and reset links that the admin hands on through the share sheet or the clipboard.
 - The colour is the account's, as on the website. The app reads `GET /api/me/accent` on start and
   resume, sets a seed with `PUT /api/me/accent` and keeps the answer's role maps in Room, so it
-  themes itself offline and needs no colour library. Phones below Android 12 render system colours
+  themes itself offline and needs no colour library. Phones below Android 12 render phone colours
   from the stored roles too.
-- System colours (Android 12 and newer): turning them on reads `dynamicLightColorScheme` and
-  `dynamicDarkColorScheme` and sends every role with `PUT /api/me/accent/system`. While this phone
-  is the source it checks its wallpaper colours on start, on resume and on a configuration change,
-  and sends them again when they differ. Picking a preset or any colour on any device ends system
-  colours. 0.2 kept a local "system colours" switch; when it was on, the first start of 0.3 uploads
-  the palette.
+- Phone colours (Android 12 and newer): on start, on resume and on a configuration change the app
+  reads `dynamicLightColorScheme` and `dynamicDarkColorScheme` and, when they differ from what this
+  phone sent last (or the account has none), sends every role with `PUT /api/me/accent/system` and
+  `select: false`, whatever shows. Picking Phone colours in the app sends them with `select: true`,
+  which makes this phone the source; below Android 12 it switches to the stored ones with
+  `{mode: "system"}`. Picking a preset or any colour on any device switches away, and the phone
+  colours stay stored. 0.2 kept a local "system colours" switch; when it was on, the first start
+  uploads the palette to use it.
 - Setup: while `setup_required` is true the app shows only a setup screen (sign-in name, password,
   sign out). It reads `GET /api/me` on start, and a 403 `setup_required` from any call brings the
   screen up too.
@@ -425,7 +496,9 @@ Open tabs refresh over SSE. Web Push (VAPID keys made on first start) notifies w
 ## Languages
 
 English and Dutch, complete, on both clients. The user's locale setting wins, then the browser or
-phone language.
+phone language; the profile calls following that "Automatic". Amounts always have a space between
+the currency and the number, in both languages and on both clients: "€ 12.50", "CHF 96.00",
+"€ 12,50".
 
 ## Operations
 
@@ -437,7 +510,8 @@ phone language.
   typecheck, tests, the website's end-to-end suite (`server/e2e/`, in Chrome) and a Docker build on
   every push that touches `server/`.
 - Admin CLI in the container: `bun run cli create-admin|create-user <name> [--email e]`,
-  `invite`, `set-email`, `reset-link`, `users`, `backup`.
+  `invite`, `set-email`, `reset-link`, `users`, `backup`, `deleted` (ledgers everyone agreed to
+  delete) and `restore-ledger <id>`.
 - Android releases: a push to `main` that touches `android/` releases a signed APK tagged
   `v<versionName>`; every release bumps `versionName` and `versionCode`.
 

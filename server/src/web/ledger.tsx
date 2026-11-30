@@ -239,6 +239,7 @@ export function ledgerRoutes() {
         </HeroCard>
         <Tabs id={state.id} tab={tab} t={t} />
         <div id="tab-body">
+          {state.deleteRequest && <DeleteRequestCard c={c} state={state} here={here} />}
           {ro && (
             <Notice kind="info">
               <span class="grow">{t("archived")}</span>
@@ -645,17 +646,12 @@ export function ledgerRoutes() {
     if (!state) return notFound(c);
     const f = await c.req.formData();
     const store = c.get("store");
-    const userId = String(f.get("user") ?? "");
-    const guest = String(f.get("guest") ?? "").trim();
     const to = `/l/${state.id}?tab=members`;
-    if (userId) {
-      const o = store.user(userId);
-      if (!o) return back(c, ownPage(f, "back", state, to));
-      const existing = memberOfUser(state, o.id);
-      if (existing?.left) return dialogAct(c, state, f, "member.rejoined", { id: existing.id }, to);
-      return dialogAct(c, state, f, "member.added", { id: newId(), name: o.name, user: o.id }, to);
-    }
-    return dialogAct(c, state, f, "member.added", { id: newId(), name: guest.slice(0, 60), user: null }, to);
+    const o = store.user(String(f.get("user") ?? ""));
+    if (!o) return back(c, ownPage(f, "back", state, to));
+    const existing = memberOfUser(state, o.id);
+    if (existing?.left) return dialogAct(c, state, f, "member.rejoined", { id: existing.id }, to);
+    return dialogAct(c, state, f, "member.added", { id: newId(), name: o.name, user: o.id }, to);
   });
 
   app.post("/:id/members/:mid", async (c) => {
@@ -665,10 +661,6 @@ export function ledgerRoutes() {
     const mid = c.req.param("mid");
     const to = `/l/${state.id}?tab=members`;
     switch (String(f.get("action"))) {
-      case "rename":
-        return dialogAct(c, state, f, "member.renamed", { id: mid, name: String(f.get("name") ?? "").trim() }, to);
-      case "link":
-        return dialogAct(c, state, f, "member.linked", { id: mid, user: String(f.get("user") ?? "") }, to);
       case "leave":
         return dialogAct(c, state, f, "member.left", { id: mid }, to);
       case "rejoin":
@@ -683,6 +675,39 @@ export function ledgerRoutes() {
     const f = await c.req.formData();
     const data = { id: newId(), name: String(f.get("name") ?? "").trim(), emoji: String(f.get("emoji") ?? "").trim() || "🏷️" };
     return dialogAct(c, state, f, "category.added", data, `/l/${state.id}?dialog=categories`);
+  });
+
+  // A category of the ledger's own: a new name and emoji, or gone for new entries.
+  app.post("/:id/categories/:cid", async (c) => {
+    const state = ledgerOr404(c);
+    if (!state) return notFound(c);
+    const f = await c.req.formData();
+    const cid = c.req.param("cid");
+    const to = `/l/${state.id}?dialog=categories`;
+    if (f.get("action") === "remove") return dialogAct(c, state, f, "category.removed", { id: cid }, to);
+    const data = { id: cid, name: String(f.get("name") ?? "").trim(), emoji: String(f.get("emoji") ?? "").trim() || "🏷️" };
+    return dialogAct(c, state, f, "category.updated", data, to);
+  });
+
+  // Deleting the ledger takes everyone: ask, agree, keep it, or cancel your own request. The last
+  // agreement deletes it, and the page then leads home.
+  app.post("/:id/delete", async (c) => {
+    const state = ledgerOr404(c);
+    if (!state) return notFound(c);
+    const f = await c.req.formData();
+    const action = String(f.get("action") ?? "");
+    const type =
+      action === "ask" ? "ledger.delete_requested" : action === "agree" ? "ledger.delete_confirmed" : action === "keep" ? "ledger.delete_declined" : action === "cancel" ? "ledger.delete_cancelled" : null;
+    const to = `/l/${state.id}`;
+    if (!type) return back(c, to);
+    const request = action === "ask" ? newId() : String(f.get("request") ?? "");
+    try {
+      c.get("store").append(state.id, { id: newId(), type, data: { id: request } }, c.get("user").id);
+    } catch (e) {
+      return back(c, ownPage(f, "back", state, to), { err: errMsg(e, tr(c)) });
+    }
+    if (state.deleted) return back(c, "/", { ok: tr(c)("delete.done") });
+    return back(c, ownPage(f, "back", state, to));
   });
 
   app.post("/:id/rename", async (c) => {
@@ -720,6 +745,67 @@ export function ledgerRoutes() {
 
 // ---------------------------------------------------------------------------------------------------
 // Helpers
+
+/**
+ * The open request to delete the ledger, on every tab, as the app's DeleteRequestCard: who asked,
+ * how many agreed and who is still to answer, and this person's answer. Agreeing asks first, with
+ * the open balances; keeping it and cancelling go at once.
+ */
+function DeleteRequestCard({ c, state, here }: { c: WebCtx; state: LedgerState; here: string }) {
+  const t = tr(c);
+  const store = c.get("store");
+  const r = state.deleteRequest!;
+  const u = c.get("user").id;
+  const voters = state.members.filter((m) => m.user && !m.left && store.ctx().userActive(m.user));
+  const agreed = voters.filter((m) => r.agreed.has(m.user!));
+  const waiting = voters.filter((m) => !r.agreed.has(m.user!));
+  const asker = memberOfUser(state, r.by);
+  const mine = r.by === u;
+  const answer = (action: string, label: string, cls: string) => (
+    <form method="post" action={`/l/${state.id}/delete`}>
+      <input type="hidden" name="action" value={action} />
+      <input type="hidden" name="request" value={r.id} />
+      <input type="hidden" name="back" value={pathOf(here)} />
+      <button class={cls} type="submit" data-delete={action}>
+        {label}
+      </button>
+    </form>
+  );
+  return (
+    <div class="delete-card" role="status" id="delete-request">
+      <div class="delete-card-head">
+        <Icon d={icons.delete} />
+        <span class="delete-card-text">
+          <span class="delete-card-title">{mine ? t("delete.banner.you") : t("delete.banner.other", { name: asker ? memberName(store, state, asker.id) : "?" })}</span>
+          <span class="delete-card-sub">
+            {t("delete.banner.count", {
+              n: agreed.length,
+              total: voters.length,
+              names: listNames(
+                waiting.map((m) => memberName(store, state, m.id)),
+                c.get("locale"),
+              ),
+            })}
+          </span>
+        </span>
+      </div>
+      <div class="delete-card-actions">
+        {mine
+          ? answer("cancel", t("delete.cancel"), "btn text")
+          : r.agreed.has(u)
+            ? answer("keep", t("delete.keep"), "btn text")
+            : (
+                <>
+                  {answer("keep", t("delete.keep"), "btn text")}
+                  <a class="btn filled danger" href={openHref(here, "delete-agree")} data-delete="agree">
+                    {t("delete.agree")}
+                  </a>
+                </>
+              )}
+      </div>
+    </div>
+  );
+}
 
 function eff(state: LedgerState, e: EntryState) {
   return entryEffects(state, current(e));
@@ -1302,7 +1388,8 @@ function EntryForm({
   const multi = payers.length > 1;
   const isTransfer = kind === "transfer" || kind === "payment";
   const amountText = entry.amount ? plain(entry.amount, entry.currency ?? currency) : "";
-  const cats = categoryList(state, locale);
+  // A removed category stays only on the entry that has it already.
+  const cats = categoryList(state, locale).filter((x) => !x.removed || x.id === (entry.category ?? null));
   const photo = tv("photo", entry.photo ?? "");
   const title = schedule ? t(schedule.id ? "rule.edit" : "rule.new") : entryId ? t("form.edit") : t("form.new");
   const closeTo = schedule ? `${L}?tab=recurring` : entryId ? `${L}/e/${entryId}` : L;

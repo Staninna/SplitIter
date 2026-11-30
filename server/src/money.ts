@@ -58,14 +58,34 @@ export function convert(amount: number, from: string, to: string, rate: string |
   return Math.round(amount * Number(rate) * 10 ** shift);
 }
 
+/**
+ * "€ 12.50", "CHF 96.00", "-€ 3.00" in English and "€ 12,50" in Dutch: always a no-break space
+ * between the currency and the number, as the app writes it too.
+ */
 export function format(amount: number, currency: string, locale = "en"): string {
   const d = digits(currency);
-  return new Intl.NumberFormat(locale === "nl" ? "nl-NL" : "en-IE", {
+  const parts = new Intl.NumberFormat(locale === "nl" ? "nl-NL" : "en-IE", {
     style: "currency",
     currency,
     minimumFractionDigits: d,
     maximumFractionDigits: d,
-  }).format(amount / 10 ** d);
+  }).formatToParts(amount / 10 ** d);
+  return spaced(parts);
+}
+
+const NUMBER = new Set(["integer", "group", "decimal", "fraction", "minusSign", "plusSign"]);
+
+/** Joins number parts with a no-break space where the currency touches the number. */
+export function spaced(parts: Intl.NumberFormatPart[]): string {
+  let out = "";
+  parts.forEach((p, i) => {
+    out += p.value;
+    const next = parts[i + 1];
+    if (!next) return;
+    const touch = (p.type === "currency" && NUMBER.has(next.type)) || (NUMBER.has(p.type) && p.type !== "minusSign" && next.type === "currency");
+    if (touch) out += "\u00a0";
+  });
+  return out;
 }
 
 /** Parses a typed amount ("12,50", "12.5", "1.234,56", "1,234.56") into minor units, or null. */
