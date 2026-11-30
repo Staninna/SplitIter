@@ -1910,6 +1910,7 @@ textarea {
   padding: 16px;
   /* A leading icon sets this on its field; every state of the input keeps it. */
   padding-inline-start: var(--field-start, 16px);
+  padding-inline-end: var(--field-end, 16px);
   font: inherit;
   font-size: 16px;
   line-height: 24px;
@@ -1935,17 +1936,27 @@ textarea:focus {
   box-shadow: inset 0 0 0 2px var(--md-primary);
 }
 
-/* Browser autofill keeps the field's own colours and outline; only the text says it was filled. */
-input:-webkit-autofill,
-input:-webkit-autofill:hover,
-input:-webkit-autofill:focus {
+/* Password managers draw their icon at the right edge of account fields: typed text stops short of it. */
+input[type="email"],
+input[type="password"],
+input[autocomplete~="username"] {
+  --field-end: 48px;
+}
+
+/* Browser autofill keeps the field's own colours, outline and hover; only the text says it was
+   filled. The selectors match the field rules above in weight, so these win. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):-webkit-autofill {
   -webkit-text-fill-color: var(--md-on-surface);
   caret-color: var(--md-on-surface);
   box-shadow: inset 0 0 0 1px var(--md-outline), inset 0 0 0 100px var(--field-bg, var(--md-surface));
   transition: background-color 600000s 0s;
 }
 
-input:-webkit-autofill:focus {
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):-webkit-autofill:hover {
+  box-shadow: inset 0 0 0 1px var(--md-on-surface), inset 0 0 0 100px var(--field-bg, var(--md-surface));
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):-webkit-autofill:focus {
   box-shadow: inset 0 0 0 2px var(--md-primary), inset 0 0 0 100px var(--field-bg, var(--md-surface));
 }
 
