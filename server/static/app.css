@@ -3689,7 +3689,10 @@ details.admin-row > summary {
   color: var(--md-error);
 }
 
-.dialog .field.invalid input {
+/* A refused field keeps its error outline while hovered or focused, as in the app. */
+.dialog .field.invalid > input:not([type="checkbox"]):not([type="radio"]),
+.dialog .field.invalid > input:not([type="checkbox"]):not([type="radio"]):hover,
+.dialog .field.invalid > input:not([type="checkbox"]):not([type="radio"]):focus {
   box-shadow: inset 0 0 0 2px var(--md-error);
 }
 
