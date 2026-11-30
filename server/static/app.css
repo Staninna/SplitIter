@@ -72,6 +72,8 @@ body {
   background: var(--md-surface);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+  /* A name or address with no place to break wraps inside its box instead of running out of it. */
+  overflow-wrap: break-word;
 }
 
 a {
@@ -719,6 +721,12 @@ details.list-item > summary:focus-visible {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* A row line of plain text is a block: a flex box clips its text without the ellipsis. */
+.li-title:not(:has(> *)),
+.li-sub:not(:has(> *)) {
+  display: block;
 }
 
 .li-title.wrap,
