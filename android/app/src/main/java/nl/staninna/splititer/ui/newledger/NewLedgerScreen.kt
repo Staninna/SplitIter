@@ -58,6 +58,7 @@ import nl.staninna.splititer.data.Session
 import nl.staninna.splititer.ui.components.ConnectedChoice
 import nl.staninna.splititer.ui.components.CurrencyField
 import nl.staninna.splititer.ui.components.FieldLabel
+import nl.staninna.splititer.ui.components.NobodyToPick
 import nl.staninna.splititer.ui.components.Notice
 import nl.staninna.splititer.ui.components.userMessage
 import java.util.UUID
@@ -82,6 +83,8 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
     var saving by remember { mutableStateOf(false) }
 
     val others = users.orEmpty().filter { it.id != session.userId }
+    // The server only lists people who share a group with you; with none, say how to get some.
+    val nobody = users != null && usersError == null && others.isEmpty()
     val valid = when (kind) {
         "group" -> name.isNotBlank()
         else -> directWith != null || directGuest.isNotBlank()
@@ -158,6 +161,7 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
             if (kind == "group") {
                 FieldLabel(stringResource(R.string.members))
                 Text(stringResource(R.string.you_are_member, session.name), style = MaterialTheme.typography.bodyMedium)
+                if (nobody) NobodyToPick(Modifier.padding(top = 8.dp))
                 others.forEach { user ->
                     val checked = user.id in picked
                     Row(
@@ -196,6 +200,7 @@ fun NewLedgerScreen(container: AppContainer, session: Session, onBack: () -> Uni
                 }
             } else {
                 FieldLabel(stringResource(R.string.direct_with))
+                if (nobody) NobodyToPick(Modifier.padding(bottom = 8.dp))
                 others.forEach { user ->
                     Row(
                         Modifier.fillMaxWidth().toggleable(directWith == user.id, role = Role.RadioButton) {

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -129,6 +131,20 @@ fun Notice(
             Text(text, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium)
             if (action != null) TextButton(onClick = onAction) { Text(action) }
         }
+    }
+}
+
+/** What an empty people picker says: nobody shares a group with you yet, so ask an admin. */
+@Composable
+fun NobodyToPick(modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().testTag("pick_nobody"), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            stringResource(R.string.pick_nobody),
+            Modifier.padding(start = 12.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

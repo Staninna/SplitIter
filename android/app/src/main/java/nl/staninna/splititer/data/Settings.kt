@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /** This phone's pairing: which server, which device token, which user. */
@@ -24,7 +25,9 @@ class Settings(private val context: Context) {
     private val userId = stringPreferencesKey("user_id")
     private val userName = stringPreferencesKey("user_name")
     private val changesSeq = longPreferencesKey("changes_seq")
-    private val systemColors = booleanPreferencesKey("system_colors")
+
+    /** 0.2 kept "system colours" on the phone only; the colour lives on the account now. */
+    private val legacySystemColors = booleanPreferencesKey("system_colors")
 
     val session: Flow<Session?> = context.store.data.map { p ->
         val url = p[baseUrl]
@@ -37,13 +40,13 @@ class Settings(private val context: Context) {
     val notifiedSeq: Flow<Long?> = context.store.data.map { it[changesSeq] }
 
     /**
-     * Whether the app takes the phone's wallpaper colours (Android 12 and newer) instead of an
-     * accent. Only this phone knows: the server and the website can't render wallpaper colours.
+     * Whether 0.2's local "system colours" switch was on. The first start of 0.3 uploads the
+     * palette, then clears the flag with [clearLegacySystemColors].
      */
-    val useSystemColors: Flow<Boolean> = context.store.data.map { it[systemColors] ?: false }
+    suspend fun legacySystemColors(): Boolean = context.store.data.first()[legacySystemColors] ?: false
 
-    suspend fun setSystemColors(on: Boolean) {
-        context.store.edit { it[systemColors] = on }
+    suspend fun clearLegacySystemColors() {
+        context.store.edit { it.remove(legacySystemColors) }
     }
 
     suspend fun save(session: Session) {

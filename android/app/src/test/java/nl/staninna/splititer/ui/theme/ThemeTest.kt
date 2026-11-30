@@ -3,6 +3,7 @@ package nl.staninna.splititer.ui.theme
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ThemeTest {
@@ -20,6 +21,16 @@ class ThemeTest {
         // A broken or missing role keeps the generated colour.
         assertEquals(LightTokens.tertiary, scheme.tertiary)
         assertEquals(LightTokens.error, scheme.error)
+    }
+
+    @Test
+    fun aSchemeGoesUpAsEveryRoleAndComesBackTheSame() {
+        val roles = DarkTokens.toRoles()
+        // The names in server/src/theme.ts `roles`, all 36 of them.
+        assertEquals(36, roles.size)
+        assertTrue(roles.values.all { Regex("^#[0-9a-f]{6}$").matches(it) })
+        assertEquals(roles, schemeFrom(roles, LightTokens).toRoles())
+        assertEquals(DarkTokens.primary, schemeFrom(roles, LightTokens).primary)
     }
 
     @Test

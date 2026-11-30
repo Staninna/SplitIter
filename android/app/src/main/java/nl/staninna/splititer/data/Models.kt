@@ -44,8 +44,6 @@ data class Device(
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("last_seen_at") val lastSeenAt: String? = null,
     val current: Boolean = false,
-    /** Six lower-case hex digits, or null for the default colour. */
-    val accent: String? = null,
 )
 
 @Serializable
@@ -64,7 +62,15 @@ data class AdminUser(
     val admin: Boolean = false,
     val disabled: Boolean = false,
     val devices: List<Device> = emptyList(),
+    val groups: List<GroupRef> = emptyList(),
 )
+
+@Serializable
+data class GroupRef(val id: String, val name: String = "")
+
+/** A group of accounts (`GET /api/admin/groups`). People only pick accounts that share a group with them. */
+@Serializable
+data class AdminGroup(val id: String, val name: String = "", val users: List<UserRef> = emptyList())
 
 @Serializable
 data class CreatedUser(val user: Me, @SerialName("invite_url") val inviteUrl: String)
@@ -72,15 +78,32 @@ data class CreatedUser(val user: Me, @SerialName("invite_url") val inviteUrl: St
 @Serializable
 data class AdminLink(@SerialName("invite_url") val inviteUrl: String? = null, @SerialName("reset_url") val resetUrl: String? = null)
 
-@Serializable
-data class AccentResponse(val accent: String? = null)
-
 /**
- * The colour scheme the server made for an accent (`GET /api/theme/{hex}`): every Material colour
- * role by name, as "#rrggbb", for light and dark, money colours included.
+ * The account's colour (`GET /api/me/accent`), the same on the website and every device. [mode] is
+ * "default", "seed" or "system". [light] and [dark] hold every Material colour role by name, as
+ * "#rrggbb", money colours included, ready to render; both are null for the default theme.
+ * [device] is the phone that sent system colours.
  */
 @Serializable
-data class AccentTheme(val accent: String, val light: Map<String, String> = emptyMap(), val dark: Map<String, String> = emptyMap())
+data class AccountColour(
+    val mode: String = "default",
+    val accent: String? = null,
+    val light: Map<String, String>? = null,
+    val dark: Map<String, String>? = null,
+    val device: ColourSource? = null,
+) {
+    val system: Boolean get() = mode == "system"
+
+    /** True when this phone sent the system colours, so it keeps them up to date. */
+    val fromThisPhone: Boolean get() = system && device?.current == true
+}
+
+@Serializable
+data class ColourSource(val id: String, val name: String = "", val current: Boolean = false)
+
+/** What `PUT /api/me/accent/system` takes: every colour role of the wallpaper schemes. */
+@Serializable
+data class SystemColours(val light: Map<String, String>, val dark: Map<String, String>)
 
 @Serializable
 data class UserRef(val id: String, val name: String = "")

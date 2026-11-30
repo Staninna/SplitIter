@@ -17,8 +17,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.GroupAdd
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Person
@@ -32,6 +36,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +65,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
@@ -76,6 +82,7 @@ import nl.staninna.splititer.ui.components.ConfirmDialog
 import nl.staninna.splititer.ui.components.EmptyState
 import nl.staninna.splititer.ui.components.LinkDialog
 import nl.staninna.splititer.ui.components.SectionTitle
+import nl.staninna.splititer.ui.components.TextInputDialog
 import nl.staninna.splititer.ui.components.formatDateTime
 import nl.staninna.splititer.ui.components.userMessage
 
@@ -100,23 +107,25 @@ private fun Throwable.adminMessage(context: android.content.Context): String = w
     else -> userMessage(context)
 }
 
-/** Every account on the server, for admins: make one, or open one to change it. */
+/** Every account and group on the server, for admins: make one, or open one to change it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String) -> Unit) {
+fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String) -> Unit, onOpenGroup: (String) -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val users by container.adminUsers.collectAsStateWithLifecycle(null)
+    val groups by container.adminGroups.collectAsStateWithLifecycle(null)
     var refreshing by remember { mutableStateOf(false) }
     var creating by rememberSaveable { mutableStateOf(false) }
+    var creatingGroup by rememberSaveable { mutableStateOf(false) }
     var link by remember { mutableStateOf<MadeLink?>(null) }
 
     fun refresh() {
         refreshing = true
         scope.launch {
-            container.refreshAdminUsers().onFailure { snackbar.showSnackbar(it.userMessage(context)) }
+            container.refreshAdmin().onFailure { snackbar.showSnackbar(it.userMessage(context)) }
             refreshing = false
         }
     }
@@ -142,11 +151,65 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.padding(padding).fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize()) {
                 val list = users
-                if (list != null && list.isEmpty()) item { EmptyState(stringResource(R.string.admin_none)) }
-                items(list.orEmpty(), key = { it.id }) { u -> UserRow(u, onClick = { onOpenUser(u.id) }) }
-                item { Column(Modifier.padding(bottom = 96.dp)) {} }
+                if (list != null && list.isEmpty()) item(key = "none") { EmptyState(stringResource(R.string.admin_none)) }
+                items(list.orEmpty(), key = { "u:" + it.id }) { u -> UserRow(u, onClick = { onOpenUser(u.id) }) }
+
+                // Groups decide who sees whom when people start a ledger or add someone.
+                item(key = "groups") {
+                    SectionTitle(stringResource(R.string.admin_groups))
+                    Text(
+                        stringResource(R.string.admin_groups_help),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                val gs = groups
+                if (gs != null && gs.isEmpty()) item(key = "groups_none") { EmptyState(stringResource(R.string.admin_groups_none)) }
+                items(gs.orEmpty(), key = { "g:" + it.id }) { g ->
+                    ListItem(
+                        leadingContent = { Icon(Icons.Outlined.Groups, null) },
+                        headlineContent = { Text(g.name) },
+                        supportingContent = {
+                            Text(
+                                listOf(pluralStringResource(R.plurals.members_count, g.users.size, g.users.size))
+                                    .plus(g.users.map { it.name })
+                                    .joinToString(" · "),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        modifier = Modifier.clickable { onOpenGroup(g.id) }.testTag("admin_group_${g.name}"),
+                    )
+                }
+                item(key = "group_new") {
+                    FilledTonalButton(onClick = { creatingGroup = true }, modifier = Modifier.padding(16.dp).testTag("admin_group_new")) {
+                        Icon(Icons.Outlined.GroupAdd, null)
+                        Text(stringResource(R.string.admin_group_new), Modifier.padding(start = 8.dp))
+                    }
+                }
+                item(key = "end") { Column(Modifier.padding(bottom = 96.dp)) {} }
             }
         }
+    }
+
+    if (creatingGroup) {
+        TextInputDialog(
+            title = stringResource(R.string.admin_group_new),
+            label = stringResource(R.string.admin_group_name),
+            initial = "",
+            onDismiss = { creatingGroup = false },
+            onConfirm = { name ->
+                creatingGroup = false
+                // The new group shows in the list. Opening it from here, after the call, left a
+                // back stack entry that crashed the activity when it was destroyed later.
+                scope.launch {
+                    container.online { it.createGroup(name) }
+                        .onSuccess { container.refreshAdmin() }
+                        .onFailure { snackbar.showSnackbar(it.userMessage(context)) }
+                }
+            },
+        )
     }
 
     if (creating) {
@@ -158,7 +221,7 @@ fun AdminScreen(container: AppContainer, onBack: () -> Unit, onOpenUser: (String
                         .onSuccess { made ->
                             creating = false
                             link = MadeLink(made.inviteUrl, made.user.name, reset = false)
-                            container.refreshAdminUsers()
+                            container.refreshAdmin()
                         }
                         .onFailure { onError(it.adminMessage(context)) }
                 }
@@ -179,7 +242,7 @@ private fun UserRow(u: AdminUser, onClick: () -> Unit) {
         supportingContent = {
             Column {
                 val devices = pluralStringResource(R.plurals.admin_devices, u.devices.size, u.devices.size)
-                Text(listOfNotNull(u.email, devices).joinToString(" · "))
+                Text((listOfNotNull(u.email, devices) + u.groups.map { it.name }).joinToString(" · "))
                 if (u.admin || u.disabled) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (u.admin) AssistChip(onClick = onClick, label = { Text(stringResource(R.string.admin_admin)) })
@@ -261,8 +324,8 @@ private sealed interface UserDialog {
     data class Revoke(val device: Device) : UserDialog
 }
 
-/** One account: name, email, admin, disabled, links and devices. Admins never set passwords here. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** One account: name, email, admin, disabled, groups, links and devices. Admins never set passwords here. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -270,6 +333,7 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val users by container.adminUsers.collectAsStateWithLifecycle(null)
+    val groups by container.adminGroups.collectAsStateWithLifecycle(null)
     val user = users?.firstOrNull { it.id == userId }
     var busy by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf<MadeLink?>(null) }
@@ -286,7 +350,7 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
         scope.launch {
             container.online(block)
                 .onSuccess {
-                    container.refreshAdminUsers()
+                    container.refreshAdmin()
                     done()
                 }
                 .onFailure { say(it.adminMessage(context)) }
@@ -299,7 +363,7 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
         act({ it.updateUser(userId, body) }, done)
     }
 
-    LaunchedEffect(userId) { container.refreshAdminUsers() }
+    LaunchedEffect(userId) { container.refreshAdmin() }
 
     Scaffold(
         topBar = {
@@ -378,6 +442,41 @@ fun AdminUserScreen(container: AppContainer, userId: String, myId: String, onBac
                         )
                     },
                 )
+            }
+
+            // The groups decide whom this person can pick; a chip takes them out of one.
+            SectionTitle(stringResource(R.string.admin_user_groups))
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                if (u.groups.isEmpty()) {
+                    Text(stringResource(R.string.admin_user_nogroups), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    u.groups.forEach { g ->
+                        InputChip(
+                            selected = true,
+                            onClick = { act({ it.removeFromGroup(g.id, u.id) }) },
+                            label = { Text(g.name) },
+                            trailingIcon = { Icon(Icons.Outlined.Close, stringResource(R.string.remove)) },
+                            enabled = !busy,
+                            modifier = Modifier.testTag("user_group_${g.name}"),
+                        )
+                    }
+                }
+                val others = groups.orEmpty().filter { g -> u.groups.none { it.id == g.id } }
+                if (others.isNotEmpty()) {
+                    Text(stringResource(R.string.admin_user_addgroup), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        others.forEach { g ->
+                            AssistChip(
+                                onClick = { act({ it.addToGroup(g.id, u.id) }) },
+                                label = { Text(g.name) },
+                                leadingIcon = { Icon(Icons.Outlined.Add, null) },
+                                enabled = !busy,
+                                modifier = Modifier.testTag("user_addgroup_${g.name}"),
+                            )
+                        }
+                    }
+                }
             }
 
             SectionTitle(stringResource(R.string.admin_links))

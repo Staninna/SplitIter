@@ -19,8 +19,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // Every release push raises both; CI refuses a versionName whose tag already exists.
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

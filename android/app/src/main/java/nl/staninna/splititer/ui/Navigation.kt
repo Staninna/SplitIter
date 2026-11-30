@@ -20,6 +20,7 @@ import nl.staninna.splititer.AppContainer
 import nl.staninna.splititer.R
 import nl.staninna.splititer.data.Session
 import nl.staninna.splititer.domain.parseInvite
+import nl.staninna.splititer.ui.admin.AdminGroupScreen
 import nl.staninna.splititer.ui.admin.AdminScreen
 import nl.staninna.splititer.ui.admin.AdminUserScreen
 import nl.staninna.splititer.ui.entry.EntryEditorScreen
@@ -143,7 +144,19 @@ fun SplitIterNavHost(
             ProfileScreen(container = container, session = session, onBack = { nav.popBackStack() })
         }
         composable("admin") {
-            AdminScreen(container = container, onBack = { nav.popBackStack() }, onOpenUser = { nav.navigate("admin/$it") })
+            AdminScreen(
+                container = container,
+                onBack = { nav.popBackStack() },
+                onOpenUser = { nav.navigate("admin/$it") },
+                onOpenGroup = { nav.navigate("admin/group/$it") },
+            )
+        }
+        composable("admin/group/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+            AdminGroupScreen(
+                container = container,
+                groupId = entry.arguments?.getString("id").orEmpty(),
+                onBack = { nav.popBackStack() },
+            )
         }
         composable("admin/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             AdminUserScreen(

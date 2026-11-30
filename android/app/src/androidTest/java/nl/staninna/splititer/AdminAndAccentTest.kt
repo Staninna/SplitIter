@@ -3,6 +3,7 @@ package nl.staninna.splititer
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.os.Build
+import android.util.Log
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -41,8 +42,9 @@ import org.junit.runner.RunWith
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * The admin screen and the accent colour against a small in-process fake of the server's admin,
- * device and theme endpoints. Run with `-e demo true` for pauses a screen recording can follow.
+ * The admin screens, groups and the account colour against a small in-process fake of the
+ * server's admin, group, device and colour endpoints. Run with `-e demo true` for pauses a screen
+ * recording can follow.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -57,44 +59,78 @@ class AdminAndAccentTest {
     private val calls = CopyOnWriteArrayList<String>()
 
     private data class FakeUser(val id: String, var name: String, var email: String?, var admin: Boolean, var disabled: Boolean, val devices: MutableList<String>)
+    private data class FakeGroup(val id: String, var name: String, val users: MutableList<String>)
 
     private val users = mutableListOf(
         FakeUser("u1", "Stan", "stan@example.org", admin = true, disabled = false, devices = mutableListOf("d1")),
         FakeUser("u2", "Bob", null, admin = false, disabled = false, devices = mutableListOf("d2", "d3")),
     )
-    @Volatile private var accent: String? = null
+    private val groups = mutableListOf<FakeGroup>()
+
+    /** The account colour as the server would answer it, for Stan. */
+    @Volatile private var colour: String = """{"mode": "default", "accent": null, "light": null, "dark": null, "device": null}"""
 
     private fun json(body: String, code: Int = 200) =
         MockResponse.Builder().code(code).addHeader("content-type", "application/json").body(body).build()
 
+    private fun str(s: String?) = s?.let { "\"$it\"" } ?: "null"
+
     private fun meJson(u: FakeUser) =
-        """{"id": "${u.id}", "name": "${u.name}", "email": ${u.email?.let { "\"$it\"" } ?: "null"}, "has_password": false, "iban": null, "locale": "en", "admin": ${u.admin}}"""
+        """{"id": "${u.id}", "name": "${u.name}", "email": ${str(u.email)}, "has_password": false, "iban": null, "locale": "en", "admin": ${u.admin}}"""
 
     private fun device(id: String, user: String, current: Boolean) =
         """{"id": "$id", "user_id": "$user", "name": "${if (id == "d1") "Pixel test" else "Phone $id"}", "created_at": "2026-11-01T10:00:00Z",
-            "last_seen_at": "2026-11-29T10:00:00Z", "revoked_at": null, "accent": ${if (current) accent?.let { "\"$it\"" } ?: "null" else "null"}, "current": $current}"""
+            "last_seen_at": "2026-11-29T10:00:00Z", "revoked_at": null, "current": $current}"""
+
+    private fun groupsOf(u: FakeUser) = groups.filter { u.id in it.users }
 
     private fun adminJson(u: FakeUser) =
-        """{"id": "${u.id}", "name": "${u.name}", "email": ${u.email?.let { "\"$it\"" } ?: "null"}, "has_password": false, "admin": ${u.admin},
-            "disabled": ${u.disabled}, "devices": [${u.devices.joinToString { device(it, u.id, false) }}]}"""
+        """{"id": "${u.id}", "name": "${u.name}", "email": ${str(u.email)}, "has_password": false, "admin": ${u.admin},
+            "disabled": ${u.disabled}, "devices": [${u.devices.joinToString { device(it, u.id, false) }}],
+            "groups": [${groupsOf(u).joinToString { """{"id": "${it.id}", "name": "${it.name}"}""" }}]}"""
+
+    private fun groupJson(g: FakeGroup) =
+        """{"id": "${g.id}", "name": "${g.name}", "users": [${g.users.map { id -> users.first { it.id == id } }.joinToString { """{"id": "${it.id}", "name": "${it.name}"}""" }}]}"""
+
+    /** Like the server: an admin picks anyone, everyone else only those sharing a group. */
+    private fun pickable(me: FakeUser) = users.filter { u ->
+        !u.disabled && u.id != me.id && (me.admin || groups.any { me.id in it.users && u.id in it.users })
+    }
+
+    private fun seedColour(accent: String?): String {
+        if (accent == null) return """{"mode": "default", "accent": null, "light": null, "dark": null, "device": null}"""
+        val p = ApiJson.parseToJsonElement(FAKE_PALETTES.getValue(accent)).jsonObject
+        return """{"mode": "seed", "accent": "$accent", "light": ${p["light"]}, "dark": ${p["dark"]}, "device": null}"""
+    }
 
     private inner class FakeServer : Dispatcher() {
         override fun dispatch(request: RecordedRequest): MockResponse = synchronized(users) {
             val path = request.url.encodedPath
             val body = request.body?.utf8().orEmpty()
             calls += "${request.method} $path $body".trim()
-            val me = users.first()
+            // Each pairing link signs in as one person; their device token says who is calling.
+            val token = request.headers["Authorization"]?.removePrefix("Bearer ")
+            val me = users.firstOrNull { token == "device-token-${it.id}" } ?: users.first()
             when {
-                path == "/api/pair" || path == "/api/reset" -> json("""{"token": "device-token", "user": ${meJson(me)}}""")
+                path == "/api/pair" || path == "/api/reset" -> {
+                    val link = ApiJson.parseToJsonElement(body).jsonObject["token"]?.jsonPrimitive?.contentOrNull
+                    val who = users.firstOrNull { link == "${it.name.lowercase()}-token" } ?: users.first()
+                    json("""{"token": "device-token-${who.id}", "user": ${meJson(who)}}""")
+                }
                 path == "/api/me" -> json(meJson(me))
                 path == "/api/me/devices" -> json("[${device("d1", "u1", current = true)}]")
-                path == "/api/me/accent" && request.method == "PUT" -> {
-                    accent = ApiJson.parseToJsonElement(body).jsonObject["accent"]?.jsonPrimitive?.contentOrNull
-                    json("""{"accent": ${accent?.let { "\"$it\"" } ?: "null"}}""")
+                path == "/api/me/accent/system" && request.method == "PUT" -> {
+                    val b = ApiJson.parseToJsonElement(body).jsonObject
+                    colour = """{"mode": "system", "accent": null, "light": ${b["light"]}, "dark": ${b["dark"]},
+                        "device": {"id": "d1", "name": "Pixel test", "current": true}}"""
+                    json(colour)
                 }
-                path.startsWith("/api/theme/") -> FAKE_PALETTES[path.removePrefix("/api/theme/")]?.let { json(it) }
-                    ?: json("""{"error": "not_found", "message": "no"}""", 404)
-                path == "/api/users" -> json("[" + users.filter { !it.disabled }.joinToString { """{"id": "${it.id}", "name": "${it.name}"}""" } + "]")
+                path == "/api/me/accent" && request.method == "PUT" -> {
+                    colour = seedColour(ApiJson.parseToJsonElement(body).jsonObject["accent"]?.jsonPrimitive?.contentOrNull)
+                    json(colour)
+                }
+                path == "/api/me/accent" -> json(colour)
+                path == "/api/users" -> json("[" + pickable(me).joinToString { """{"id": "${it.id}", "name": "${it.name}"}""" } + "]")
                 path == "/api/people" || path == "/api/ledgers" -> json("[]")
                 path == "/api/changes" -> json("""{"seq": 0, "items": []}""")
                 path == "/api/admin/users" && request.method == "GET" -> json("[" + users.joinToString { adminJson(it) } + "]")
@@ -132,6 +168,32 @@ class AdminAndAccentTest {
                     users.forEach { it.devices.remove(id) }
                     json("""{"ok": true}""")
                 }
+                path == "/api/admin/groups" && request.method == "GET" -> json("[" + groups.joinToString { groupJson(it) } + "]")
+                path == "/api/admin/groups" && request.method == "POST" -> {
+                    val g = FakeGroup("g${groups.size + 1}", ApiJson.parseToJsonElement(body).jsonObject["name"]!!.jsonPrimitive.content, mutableListOf())
+                    groups += g
+                    json(groupJson(g), 201)
+                }
+                path.matches(Regex("/api/admin/groups/[^/]+/users")) && request.method == "POST" -> {
+                    val g = groups.first { it.id == path.split("/")[4] }
+                    val user = ApiJson.parseToJsonElement(body).jsonObject["user"]!!.jsonPrimitive.content
+                    if (user !in g.users) g.users += user
+                    json(groupJson(g))
+                }
+                path.matches(Regex("/api/admin/groups/[^/]+/users/[^/]+")) && request.method == "DELETE" -> {
+                    val g = groups.first { it.id == path.split("/")[4] }
+                    g.users.remove(path.split("/")[6])
+                    json(groupJson(g))
+                }
+                path.matches(Regex("/api/admin/groups/[^/]+")) && request.method == "POST" -> {
+                    val g = groups.first { it.id == path.split("/")[4] }
+                    g.name = ApiJson.parseToJsonElement(body).jsonObject["name"]!!.jsonPrimitive.content
+                    json(groupJson(g))
+                }
+                path.matches(Regex("/api/admin/groups/[^/]+")) && request.method == "DELETE" -> {
+                    groups.removeAll { it.id == path.split("/")[4] }
+                    json("""{"ok": true}""")
+                }
                 else -> json("""{"error": "not_found", "message": "no"}""", 404)
             }
         }
@@ -150,6 +212,8 @@ class AdminAndAccentTest {
 
     private fun waitForCall(prefix: String) = compose.waitUntil(15_000) { calls.any { it.startsWith(prefix) } }
 
+    private val container get() = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as SplitIterApp).container()
+
     @Before
     fun setUp() {
         server.dispatcher = FakeServer()
@@ -167,12 +231,18 @@ class AdminAndAccentTest {
         server.close()
     }
 
-    private fun pair() {
-        val link = server.url("/invite/test-token").toString().replace("localhost", "127.0.0.1")
+    /** Pairs this phone with the link for [who] ("test" is Stan, the admin). */
+    private fun pair(who: String = "test") {
+        val link = server.url("/invite/$who-token").toString().replace("localhost", "127.0.0.1")
         compose.waitUntilExactlyOneExists(hasTestTag("pair_link"), 10_000)
         compose.onNodeWithTag("pair_link").performTextInput(link)
         tap("pair_button")
         compose.waitUntilExactlyOneExists(hasTestTag("new_ledger"), 15_000)
+        pause()
+    }
+
+    private fun back() {
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         pause()
     }
 
@@ -221,6 +291,7 @@ class AdminAndAccentTest {
         tap("link_close")
 
         // Disabling asks first, then tells the server.
+        compose.onNodeWithTag("admin_toggle_disabled").performScrollTo()
         tap("admin_toggle_disabled")
         tap("confirm_ok")
         waitForCall("POST /api/admin/users/u3 {\"disabled\":true}")
@@ -228,8 +299,7 @@ class AdminAndAccentTest {
         pause(1_500)
 
         // Bob: revoke one of his devices.
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        pause()
+        back()
         tap("admin_user_Bob")
         compose.onNodeWithTag("admin_revoke_d2").performScrollTo()
         tap("admin_revoke_d2")
@@ -239,8 +309,80 @@ class AdminAndAccentTest {
     }
 
     @Test
-    fun pickingAnAccentThemesThisPhoneAndComesBackToDefault() {
-        val container = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as SplitIterApp).container()
+    fun anAdminMakesAGroupAndItsPeopleOnlySeeEachOther() {
+        synchronized(users) {
+            users += FakeUser("u3", "Dana", null, admin = false, disabled = false, devices = mutableListOf())
+            users += FakeUser("u4", "Cleo", null, admin = false, disabled = false, devices = mutableListOf())
+        }
+        pair()
+        tap("admin", wait = 15_000)
+        compose.waitUntilExactlyOneExists(hasTestTag("admin_group_new"), 10_000)
+        compose.onNodeWithTag("admin_group_new").performScrollTo()
+        pause()
+
+        // A new group shows in the list; on its own page people go in with a tap.
+        tap("admin_group_new")
+        compose.onNodeWithTag("text_input").performTextInput("Family")
+        pause(600)
+        tap("text_input_ok")
+        waitForCall("POST /api/admin/groups {\"name\":\"Family\"}")
+        tap("admin_group_Family")
+        tap("group_add_Bob")
+        waitForCall("POST /api/admin/groups/g1/users {\"user\":\"u2\"}")
+        compose.waitUntilExactlyOneExists(hasTestTag("group_member_Bob"), 10_000)
+        tap("group_add_Dana")
+        waitForCall("POST /api/admin/groups/g1/users {\"user\":\"u3\"}")
+        compose.waitUntilExactlyOneExists(hasTestTag("group_member_Dana"), 10_000)
+        pause(1_500)
+        back()
+
+        // Each person's groups show as chips on their own page.
+        compose.waitUntilExactlyOneExists(hasTestTag("admin_user_Dana"), 10_000)
+        tap("admin_user_Dana")
+        compose.onNodeWithTag("user_group_Family").performScrollTo()
+        pause(1_500)
+        back()
+        back()
+
+        // Bob's phone: starting a ledger, he only sees Dana, not Cleo.
+        runBlocking { container.signOut(revoked = false) }
+        pair("bob")
+        tap("new_ledger")
+        compose.waitUntilAtLeastOneExists(hasText("Dana"), 10_000)
+        assertTrue(compose.onAllNodes(hasText("Cleo")).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodes(hasText("Stan")).fetchSemanticsNodes().isEmpty())
+        pause(2_000)
+        back()
+
+        // Cleo is in no group: the picker says to ask an admin.
+        runBlocking { container.signOut(revoked = false) }
+        pair("cleo")
+        tap("new_ledger")
+        compose.waitUntilExactlyOneExists(hasTestTag("pick_nobody"), 10_000)
+        pause(2_000)
+    }
+
+    @Test
+    fun aNewGroupsPageSurvivesTheActivityBeingRecreated() {
+        // Opening a new group straight after creating it once left a broken back stack entry,
+        // and the app crashed when the activity was destroyed (a rotation, or leaving the app).
+        pair()
+        tap("admin", wait = 15_000)
+        compose.waitUntilExactlyOneExists(hasTestTag("admin_group_new"), 10_000)
+        compose.onNodeWithTag("admin_group_new").performScrollTo()
+        tap("admin_group_new")
+        compose.onNodeWithTag("text_input").performTextInput("Family")
+        tap("text_input_ok")
+        tap("admin_group_Family")
+        compose.waitUntilExactlyOneExists(hasTestTag("group_add_Bob"), 10_000)
+        back()
+        compose.waitUntilExactlyOneExists(hasTestTag("admin_group_Family"), 10_000)
+        compose.activityRule.scenario.recreate()
+        compose.waitUntilExactlyOneExists(hasTestTag("admin_group_Family"), 10_000)
+    }
+
+    @Test
+    fun pickingAnAccentColoursTheAccountAndComesBackToDefault() {
         pair()
         tap("profile")
         compose.onNodeWithTag("accent_1e88e5").performScrollTo()
@@ -248,7 +390,7 @@ class AdminAndAccentTest {
 
         tap("accent_1e88e5")
         waitForCall("PUT /api/me/accent {\"accent\":\"1e88e5\"}")
-        compose.waitUntil(10_000) { runBlocking { container.accentTheme.first()?.accent == "1e88e5" } }
+        compose.waitUntil(10_000) { runBlocking { container.colour.first()?.accent == "1e88e5" } }
         pause(2_000)
 
         // Any colour: slide the hue around, then type one in.
@@ -259,36 +401,52 @@ class AdminAndAccentTest {
         pause(800)
         tap("accent_use")
         waitForCall("PUT /api/me/accent {\"accent\":\"ff7043\"}")
-        compose.waitUntil(10_000) { runBlocking { container.accentTheme.first()?.accent == "ff7043" } }
+        compose.waitUntil(10_000) { runBlocking { container.colour.first()?.accent == "ff7043" } }
         compose.onNodeWithTag("accent_reset").performScrollTo()
         pause(2_000)
 
         tap("accent_reset")
         waitForCall("PUT /api/me/accent {\"accent\":null}")
-        compose.waitUntil(10_000) { runBlocking { container.accentTheme.first() == null } }
+        compose.waitUntil(10_000) { runBlocking { container.colour.first()?.mode == "default" } }
         pause(1_500)
-        assertNull(accent)
-        assertEquals(2, calls.count { it.startsWith("GET /api/theme/") })
+        assertNull(runBlocking { container.colour.first()?.light })
     }
 
     @Test
-    fun systemColoursStayOnThisPhoneAndAPresetTurnsThemOff() {
+    fun systemColoursSendEveryRoleAndAPresetTurnsThemOff() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-        val container = (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as SplitIterApp).container()
         pair()
         tap("profile")
         compose.onNodeWithTag("accent_system").performScrollTo()
-        pause()
+        pause(1_500)
 
+        // On: this phone's wallpaper schemes go to the server, every role, light and dark.
         tap("accent_system")
-        compose.waitUntil(10_000) { runBlocking { container.settings.useSystemColors.first() } }
-        pause(2_000)
-        assertEquals(0, calls.count { it.startsWith("PUT /api/me/accent") })
+        waitForCall("PUT /api/me/accent/system ")
+        val upload = ApiJson.parseToJsonElement(calls.first { it.startsWith("PUT /api/me/accent/system ") }.substringAfter("system ")).jsonObject
+        for (scheme in listOf("light", "dark")) {
+            val roles = upload[scheme]!!.jsonObject
+            assertEquals(scheme, 36, roles.size)
+            assertTrue(roles.toString(), roles.values.all { Regex("^#[0-9a-f]{6}$").matches(it.jsonPrimitive.content) })
+        }
+        // The palette as uploaded, for the website screenshot.
+        Log.i("SplitIterPalette", upload.toString())
+        compose.waitUntil(10_000) { runBlocking { container.colour.first()?.fromThisPhone == true } }
+        compose.waitUntilExactlyOneExists(hasTestTag("accent_system_note"), 5_000)
+        compose.onNodeWithTag("accent_system_note").performScrollTo()
+        pause(3_000)
 
+        // Coming back with the same wallpaper sends nothing new.
+        val before = calls.count { it.startsWith("PUT /api/me/accent/system") }
+        runBlocking { container.keepSystemColours { nl.staninna.splititer.ui.theme.wallpaperColours(compose.activity) } }
+        assertEquals(before, calls.count { it.startsWith("PUT /api/me/accent/system") })
+
+        // A preset replaces system colours for the account.
+        compose.onNodeWithTag("accent_1e88e5").performScrollTo()
         tap("accent_1e88e5")
         waitForCall("PUT /api/me/accent {\"accent\":\"1e88e5\"}")
-        compose.waitUntil(10_000) { runBlocking { !container.settings.useSystemColors.first() } }
-        pause(1_500)
+        compose.waitUntil(10_000) { runBlocking { container.colour.first()?.mode == "seed" } }
+        pause(2_000)
     }
 
     @Test

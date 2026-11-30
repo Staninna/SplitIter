@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import android.icu.text.ListFormatter
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -243,6 +245,17 @@ fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
         items(state.settle, key = { "s:${it.from}:${it.to}" }) { s ->
             SettleCard(state, s, readOnly, onPaid = { paying = s }, onQr = { qrFor = s }, onCopied = actions.showMessage)
         }
+        // As on the website: said once, who gets paid without a QR code. Guests have no profile.
+        val noIban = state.settle.map { it.to }.distinct().mapNotNull { state.member(it) }.filter { it.user != null && it.iban == null }
+        if (noIban.any { it.id == state.me }) {
+            item(key = "noiban:me") { IbanHint(stringResource(R.string.settle_noiban_me)) }
+        }
+        val others = noIban.filter { it.id != state.me }.map { it.name }
+        if (others.isNotEmpty()) {
+            item(key = "noiban:others") {
+                IbanHint(stringResource(R.string.settle_noiban_others, ListFormatter.getInstance().format(others)))
+            }
+        }
         item { Column(Modifier.padding(bottom = 32.dp)) {} }
     }
     paying?.let { s ->
@@ -266,6 +279,19 @@ fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
         )
     }
     qrFor?.let { s -> EpcDialog(state, s, onDismiss = { qrFor = null }) }
+}
+
+@Composable
+private fun IbanHint(text: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("iban_hint")) {
+        Icon(Icons.Outlined.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text,
+            Modifier.padding(start = 12.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

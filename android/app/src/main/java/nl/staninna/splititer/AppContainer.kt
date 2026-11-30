@@ -22,7 +22,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import nl.staninna.splititer.data.AccentTheme
+import nl.staninna.splititer.data.AccountColour
+import nl.staninna.splititer.data.AdminGroup
 import nl.staninna.splititer.data.AdminUser
 import nl.staninna.splititer.data.Api
 import nl.staninna.splititer.data.ApiJson
@@ -46,6 +47,7 @@ import nl.staninna.splititer.data.Session
 import nl.staninna.splititer.data.Settings
 import nl.staninna.splititer.data.Stats
 import nl.staninna.splititer.data.SyncWorker
+import nl.staninna.splititer.data.SystemColours
 import nl.staninna.splititer.data.UserRef
 import nl.staninna.splititer.domain.BUILTIN_CATEGORIES
 import nl.staninna.splititer.domain.Invite
@@ -55,7 +57,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-private const val ACCENT_KEY = "accent"
+private const val COLOUR_KEY = "colour"
 
 sealed interface Pairing {
     data object Loading : Pairing
@@ -114,11 +116,13 @@ class AppContainer(val context: Context) {
     /** Every account, for the admin screen; only an admin's phone ever fills it. */
     val adminUsers: Flow<List<AdminUser>?> = cached("admin:users", ListSerializer(AdminUser.serializer()))
 
+    val adminGroups: Flow<List<AdminGroup>?> = cached("admin:groups", ListSerializer(AdminGroup.serializer()))
+
     /**
-     * This device's accent scheme as the server made it, kept here so the app themes itself
-     * offline. Null is the default colour.
+     * The account's colour as the server last sent it, with every role, kept here so the app themes
+     * itself offline. Null until the first answer; the website and every device share it.
      */
-    val accentTheme: Flow<AccentTheme?> = cached(ACCENT_KEY, AccentTheme.serializer())
+    val colour: Flow<AccountColour?> = cached(COLOUR_KEY, AccountColour.serializer())
     private fun cachedLedger(id: String): Flow<LedgerState?> = cached("ledger:$id", LedgerState.serializer())
 
     /**
@@ -188,19 +192,48 @@ class AppContainer(val context: Context) {
 
     suspend fun refreshAdminUsers(): Result<Unit> = online { store("admin:users", it.adminUsersRaw()) }
 
-    /** Saves [accent] (six hex digits, null for the default) on the server, then themes the app with it. */
-    suspend fun setAccent(accent: String?): Result<Unit> = online { api -> useAccent(api, api.setAccent(accent)) }
-
-    /** Follows the accent the server has for this device, when it differs from the one cached here. */
-    suspend fun syncAccent(accent: String?): Result<Unit> {
-        val cachedAccent = db.cache().get(ACCENT_KEY)?.let { runCatching { ApiJson.decodeFromString(AccentTheme.serializer(), it.json) }.getOrNull() }?.accent
-        if (cachedAccent == accent) return Result.success(Unit)
-        return online { api -> useAccent(api, accent) }
+    /** Accounts and groups both, since each shows the other's names. */
+    suspend fun refreshAdmin(): Result<Unit> = online { api ->
+        coroutineScope {
+            val users = async { api.adminUsersRaw() }
+            val groups = async { api.adminGroupsRaw() }
+            store("admin:users", users.await())
+            store("admin:groups", groups.await())
+        }
     }
 
-    private suspend fun useAccent(api: Api, accent: String?) {
-        if (accent == null) db.cache().remove(ACCENT_KEY)
-        else store(ACCENT_KEY, ApiJson.encodeToString(AccentTheme.serializer(), api.theme(accent)))
+    // The account's colour
+
+    private suspend fun keep(colour: AccountColour) = store(COLOUR_KEY, ApiJson.encodeToString(AccountColour.serializer(), colour))
+
+    /** Follows the colour the account has on the server, set from any device or the website. */
+    suspend fun refreshColour(): Result<Unit> = online { keep(it.colour()) }
+
+    /** Saves [accent] (six hex digits, null for the default) for the account, then themes the app with it. */
+    suspend fun setAccent(accent: String?): Result<Unit> = online { keep(it.setAccent(accent)) }
+
+    /** Turns system colours on for the account: this phone's wallpaper schemes, every role. */
+    suspend fun useSystemColours(colours: SystemColours): Result<Unit> = online { keep(it.setSystemColours(colours)) }
+
+    /**
+     * While this phone is the source of the account's system colours, sends them again when its
+     * wallpaper colours differ from what the server has. Also does the upload 0.2's local switch
+     * promised, once. [wallpaper] reads the schemes, or null below Android 12.
+     */
+    suspend fun keepSystemColours(wallpaper: () -> SystemColours?) {
+        if (session() == null) return
+        val legacy = settings.legacySystemColors()
+        refreshColour()
+        val current = colour.first()
+        if (!legacy && current?.fromThisPhone != true) return
+        val now = wallpaper()
+        if (now == null) {
+            settings.clearLegacySystemColors()
+            return
+        }
+        val sent = current?.takeIf { it.fromThisPhone }
+        val same = sent != null && sent.light?.filterKeys { it in now.light } == now.light && sent.dark?.filterKeys { it in now.dark } == now.dark
+        if (same || useSystemColours(now).isSuccess) settings.clearLegacySystemColors()
     }
 
     suspend fun refreshLedger(id: String): Result<Unit> = online { store("ledger:$id", it.ledgerRaw(id)) }

@@ -325,11 +325,19 @@ Open tabs refresh over SSE. Web Push (VAPID keys made on first start) notifies w
 - A WorkManager job polls `/api/changes` about hourly and on connectivity, and posts
   notifications for other people's changes.
 - Screens mirror the website, admin tools included. The admin screen shows only for admins; it
-  creates users, edits name, email, admin and disabled, revokes devices, and makes pairing and
-  reset links that the admin hands on through the share sheet or the clipboard.
-- The accent colour works as on the website, per device: the app sets it with `PUT /api/me/accent`,
-  fetches the scheme from `GET /api/theme/{hex}` and keeps it in Room, so the app themes itself
-  offline and needs no colour library.
+  creates users, edits name, email, admin and disabled, revokes devices, manages groups and each
+  user's groups, and makes pairing and reset links that the admin hands on through the share sheet
+  or the clipboard.
+- The colour is the account's, as on the website. The app reads `GET /api/me/accent` on start and
+  resume, sets a seed with `PUT /api/me/accent` and keeps the answer's role maps in Room, so it
+  themes itself offline and needs no colour library. Phones below Android 12 render system colours
+  from the stored roles too.
+- System colours (Android 12 and newer): turning them on reads `dynamicLightColorScheme` and
+  `dynamicDarkColorScheme` and sends every role with `PUT /api/me/accent/system`. While this phone
+  is the source it checks its wallpaper colours on start, on resume and on a configuration change,
+  and sends them again when they differ. Picking a preset or any colour on any device ends system
+  colours. 0.2 kept a local "system colours" switch; when it was on, the first start of 0.3 uploads
+  the palette.
 - Reset links (`/reset/…`) open in the app like pairing links: the person picks a new password and
   the phone signs in through `POST /api/reset`.
 - Backup-ready for Seedvault: everything goes in except the photo cache.

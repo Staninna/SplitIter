@@ -60,6 +60,7 @@ import nl.staninna.splititer.domain.hsvToHex
 import nl.staninna.splititer.domain.normAccent
 import nl.staninna.splititer.ui.components.SectionTitle
 import nl.staninna.splititer.ui.components.userMessage
+import nl.staninna.splititer.ui.theme.wallpaperColours
 
 private val PRESET_LABELS = listOf(
     R.string.colour_default, R.string.colour_teal, R.string.colour_blue, R.string.colour_indigo, R.string.colour_purple,
@@ -68,29 +69,44 @@ private val PRESET_LABELS = listOf(
 
 private fun colorOf(hex: String) = Color(argbOf(hex) ?: 0xFF1E7A5F.toInt())
 
-/** The accent for this phone only: the nine presets from the website, or any colour. Needs the server. */
+/**
+ * The account's colour, the same on the website and every device: the nine presets from the
+ * website, any colour, or (Android 12 and newer) this phone's wallpaper colours. Needs the server.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccentSection(container: AppContainer, say: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val theme by container.accentTheme.collectAsStateWithLifecycle(null)
-    val current = theme?.accent
+    val colour by container.colour.collectAsStateWithLifecycle(null)
+    val system = colour?.system == true
+    val here = colour?.fromThisPhone == true
+    val current = colour?.accent.takeIf { !system }
     val shown = current ?: DEFAULT_ACCENT
-    val system by container.settings.useSystemColors.collectAsStateWithLifecycle(false)
     val canSystem = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     var custom by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
-    fun pick(hex: String?) {
-        val accent = hex?.takeIf { it != DEFAULT_ACCENT }
-        if (system) scope.launch { container.settings.setSystemColors(false) }
-        if (accent == current) return
+    fun save(block: suspend () -> Result<Unit>) {
         saving = true
         scope.launch {
-            container.setAccent(accent).onFailure { say(it.userMessage(context)) }
+            block().onFailure { say(it.userMessage(context)) }
             saving = false
         }
+    }
+
+    // A preset or any colour replaces system colours too.
+    fun pick(hex: String?) {
+        val accent = hex?.takeIf { it != DEFAULT_ACCENT }
+        if (!system && accent == current) return
+        save { container.setAccent(accent) }
+    }
+
+    // This phone becomes the source, also when another phone was.
+    fun useWallpaper() {
+        if (here) return
+        val colours = wallpaperColours(context) ?: return
+        save { container.useSystemColours(colours) }
     }
 
     SectionTitle(stringResource(R.string.colour))
@@ -110,12 +126,12 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
                 Swatch(
                     color = wallpaper,
                     label = stringResource(R.string.colour_system),
-                    selected = system,
+                    selected = here,
                     enabled = !saving,
                     tag = "accent_system",
-                    icon = if (system) null else Icons.Outlined.Wallpaper,
+                    icon = if (here) null else Icons.Outlined.Wallpaper,
                     iconTint = Color.White,
-                    onClick = { scope.launch { container.settings.setSystemColors(true) } },
+                    onClick = ::useWallpaper,
                 )
             }
             ACCENT_PRESETS.forEachIndexed { i, hex ->
@@ -140,10 +156,13 @@ fun AccentSection(container: AppContainer, say: (String) -> Unit) {
             )
         }
         if (system) {
+            // Another phone's wallpaper shows here as it came; below Android 12 too.
             Text(
-                stringResource(R.string.colour_system_help),
+                if (here) stringResource(R.string.colour_system_help)
+                else stringResource(R.string.colour_system_from, colour?.device?.name ?: "?"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("accent_system_note"),
             )
         }
         if (current != null || system) {

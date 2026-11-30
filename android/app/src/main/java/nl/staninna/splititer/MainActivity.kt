@@ -2,6 +2,7 @@ package nl.staninna.splititer
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,9 +14,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import nl.staninna.splititer.data.AppLocale
 import nl.staninna.splititer.ui.SplitIterNavHost
 import nl.staninna.splititer.ui.theme.SplitIterTheme
+import nl.staninna.splititer.ui.theme.wallpaperColours
 import nl.staninna.splititer.ui.welcome.WelcomeScreen
 
 class MainActivity : ComponentActivity() {
@@ -35,9 +38,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) read(intent)
         val container = (application as SplitIterApp).container()
         setContent {
-            val accent by container.accentTheme.collectAsStateWithLifecycle(null)
-            val system by container.settings.useSystemColors.collectAsStateWithLifecycle(false)
-            SplitIterTheme(accent, system) {
+            val colour by container.colour.collectAsStateWithLifecycle(null)
+            SplitIterTheme(colour) {
                 // Test tags double as resource IDs, so UI Automator and adb scripts find them.
                 Surface(Modifier.semantics { testTagsAsResourceId = true }) {
                     val pairing by container.pairing.collectAsStateWithLifecycle()
@@ -56,6 +58,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // The account's colour can change on any device or the website; and while this phone is the
+    // source of system colours, a new wallpaper means new colours to send. A wallpaper change
+    // recreates the activity, so resuming covers it; a handled configuration change checks too.
+    override fun onResume() {
+        super.onResume()
+        followColour()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        followColour()
+    }
+
+    private fun followColour() {
+        val container = (application as SplitIterApp).container()
+        val context = applicationContext
+        container.scope.launch { container.keepSystemColours { wallpaperColours(context) } }
     }
 
     override fun onNewIntent(intent: Intent) {

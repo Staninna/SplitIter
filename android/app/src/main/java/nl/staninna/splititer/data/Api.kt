@@ -105,20 +105,53 @@ class Api(baseUrl: String, private val token: String?, private val http: OkHttpC
         return ApiJson.decodeFromString(PairResponse.serializer(), bytes.decodeToString())
     }
 
-    /** Sets this device's accent; null is the default colour. Returns what the server stored. */
-    suspend fun setAccent(accent: String?): String? {
+    /** The account's colour, with every role to render. */
+    suspend fun colour(): AccountColour = get(url("me", "accent"), AccountColour.serializer())
+
+    /** Sets a seed for the account (null is the default colour); this ends system colours. */
+    suspend fun setAccent(accent: String?): AccountColour {
         val payload = buildJsonObject {
             put("accent", accent?.let { JsonPrimitive(it) } ?: JsonNull)
         }
         val bytes = send(Request.Builder().url(url("me", "accent")).put(body(JsonObject.serializer(), payload)))
-        return ApiJson.decodeFromString(AccentResponse.serializer(), bytes.decodeToString()).accent
+        return ApiJson.decodeFromString(AccountColour.serializer(), bytes.decodeToString())
     }
 
-    suspend fun theme(accent: String): AccentTheme = get(url("theme", accent), AccentTheme.serializer())
+    /** System colours for the account, from this phone. 422 unless every role is there as "#rrggbb". */
+    suspend fun setSystemColours(colours: SystemColours): AccountColour {
+        val bytes = send(Request.Builder().url(url("me", "accent", "system")).put(body(SystemColours.serializer(), colours)))
+        return ApiJson.decodeFromString(AccountColour.serializer(), bytes.decodeToString())
+    }
 
     // Admin
 
     suspend fun adminUsersRaw(): String = getText(url("admin", "users"))
+
+    suspend fun adminGroupsRaw(): String = getText(url("admin", "groups"))
+
+    suspend fun createGroup(name: String): AdminGroup {
+        val payload = buildJsonObject { put("name", JsonPrimitive(name)) }
+        val bytes = send(Request.Builder().url(url("admin", "groups")).post(body(JsonObject.serializer(), payload)))
+        return ApiJson.decodeFromString(AdminGroup.serializer(), bytes.decodeToString())
+    }
+
+    suspend fun renameGroup(id: String, name: String) {
+        val payload = buildJsonObject { put("name", JsonPrimitive(name)) }
+        send(Request.Builder().url(url("admin", "groups", id)).post(body(JsonObject.serializer(), payload)))
+    }
+
+    suspend fun deleteGroup(id: String) {
+        send(Request.Builder().url(url("admin", "groups", id)).delete())
+    }
+
+    suspend fun addToGroup(id: String, user: String) {
+        val payload = buildJsonObject { put("user", JsonPrimitive(user)) }
+        send(Request.Builder().url(url("admin", "groups", id, "users")).post(body(JsonObject.serializer(), payload)))
+    }
+
+    suspend fun removeFromGroup(id: String, user: String) {
+        send(Request.Builder().url(url("admin", "groups", id, "users", user)).delete())
+    }
 
     suspend fun createUser(name: String, email: String?, admin: Boolean): CreatedUser {
         val payload = buildJsonObject {

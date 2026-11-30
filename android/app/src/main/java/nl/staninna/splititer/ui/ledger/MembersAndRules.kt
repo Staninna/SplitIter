@@ -51,6 +51,7 @@ import nl.staninna.splititer.data.UserRef
 import nl.staninna.splititer.domain.Money
 import nl.staninna.splititer.ui.components.ConfirmDialog
 import nl.staninna.splititer.ui.components.EmptyState
+import nl.staninna.splititer.ui.components.NobodyToPick
 import nl.staninna.splititer.ui.components.SectionTitle
 import nl.staninna.splititer.ui.components.TextInputDialog
 import nl.staninna.splititer.ui.components.formatDate
@@ -250,11 +251,13 @@ fun MembersTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
         }
     }
 
+    // The server lists only people who share a group with you; members already here stay either way.
     val linkedUsers = state.members.mapNotNull { it.user }.toSet()
     val free = users.orEmpty().filter { it.id !in linkedUsers }
+    val nobody = users != null && users.orEmpty().isEmpty()
     when (val d = dialog) {
         null -> Unit
-        MemberDialog.Add -> AddMemberDialog(free, onDismiss = { dialog = null }) { user, guestName ->
+        MemberDialog.Add -> AddMemberDialog(free, nobody, onDismiss = { dialog = null }) { user, guestName ->
             val m = NewMember(UUID.randomUUID().toString(), user?.name ?: guestName.orEmpty(), user?.id)
             actions.post(Events.MEMBER_ADDED, Events.memberAdded(m))
             dialog = null
@@ -273,6 +276,7 @@ fun MembersTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
             title = stringResource(R.string.link_title, d.member.name),
             text = stringResource(R.string.link_text),
             users = free,
+            nobody = nobody,
             onDismiss = { dialog = null },
         ) {
             actions.post(Events.MEMBER_LINKED, Events.memberLinked(d.member.id, it.id))
@@ -289,13 +293,14 @@ fun MembersTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
 }
 
 @Composable
-private fun AddMemberDialog(users: List<UserRef>, onDismiss: () -> Unit, onAdd: (UserRef?, String?) -> Unit) {
+private fun AddMemberDialog(users: List<UserRef>, nobody: Boolean, onDismiss: () -> Unit, onAdd: (UserRef?, String?) -> Unit) {
     var guest by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.add_member)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (nobody) NobodyToPick()
                 if (users.isNotEmpty()) {
                     Text(stringResource(R.string.add_user), style = MaterialTheme.typography.labelLarge)
                     users.forEach { u ->
@@ -321,14 +326,15 @@ private fun AddMemberDialog(users: List<UserRef>, onDismiss: () -> Unit, onAdd: 
 }
 
 @Composable
-private fun PickUserDialog(title: String, text: String, users: List<UserRef>, onDismiss: () -> Unit, onPick: (UserRef) -> Unit) {
+private fun PickUserDialog(title: String, text: String, users: List<UserRef>, nobody: Boolean, onDismiss: () -> Unit, onPick: (UserRef) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column {
                 Text(text)
-                if (users.isEmpty()) Text(stringResource(R.string.no_users), Modifier.padding(top = 8.dp))
+                if (nobody) NobodyToPick(Modifier.padding(top = 8.dp))
+                else if (users.isEmpty()) Text(stringResource(R.string.no_users), Modifier.padding(top = 8.dp))
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     items(users, key = { it.id }) { u ->
                         ListItem(headlineContent = { Text(u.name) }, modifier = Modifier.clickable { onPick(u) })

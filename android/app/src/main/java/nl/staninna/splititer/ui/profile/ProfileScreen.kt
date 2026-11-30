@@ -96,17 +96,15 @@ fun ProfileScreen(container: AppContainer, session: Session, onBack: () -> Unit)
     fun loadDevices() {
         scope.launch {
             container.online { it.devices() }
-                .onSuccess { list ->
-                    devices = list
-                    // The server holds this phone's accent; follow it when the cached one is stale.
-                    list.firstOrNull { it.current }?.let { container.syncAccent(it.accent) }
-                }
+                .onSuccess { devices = it }
                 .onFailure { say(it.userMessage(context)) }
         }
     }
     LaunchedEffect(Unit) {
         container.refreshHome()
         loadDevices()
+        // The colour may have changed on another device or the website.
+        container.refreshColour()
     }
 
     Scaffold(

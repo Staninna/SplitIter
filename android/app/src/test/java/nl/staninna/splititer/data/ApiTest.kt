@@ -96,24 +96,65 @@ class ApiTest {
     }
 
     @Test
-    fun setsTheAccentAndReadsItsPalette() = runTest {
-        server.enqueue(MockResponse.Builder().code(200).body("""{"accent": "1e88e5"}""").build())
-        server.enqueue(MockResponse.Builder().code(200).body("""{"accent": null}""").build())
+    fun theAccountColourInEachState() = runTest {
         server.enqueue(
             MockResponse.Builder().code(200)
-                .body("""{"accent": "1e88e5", "light": {"primary": "#0061a4"}, "dark": {"primary": "#9ecaff"}, "extra": 1}""").build(),
+                .body("""{"mode": "seed", "accent": "1e88e5", "light": {"primary": "#0061a4"}, "dark": {"primary": "#9ecaff"}, "device": null, "extra": 1}""").build(),
         )
-        assertEquals("1e88e5", api.setAccent("1e88e5"))
+        server.enqueue(MockResponse.Builder().code(200).body("""{"mode": "default", "accent": null, "light": null, "dark": null, "device": null}""").build())
+        server.enqueue(
+            MockResponse.Builder().code(200)
+                .body("""{"mode": "system", "accent": null, "light": {"primary": "#445566"}, "dark": {"primary": "#aabbcc"}, "device": {"id": "d1", "name": "Pixel 9", "current": true}}""").build(),
+        )
+        server.enqueue(
+            MockResponse.Builder().code(200)
+                .body("""{"mode": "system", "light": {"primary": "#445566"}, "dark": {"primary": "#aabbcc"}, "device": {"id": "d1", "name": "Pixel 9", "current": false}}""").build(),
+        )
+
+        val seed = api.setAccent("1e88e5")
         val put = server.takeRequest()
         assertEquals("PUT", put.method)
         assertEquals("/api/me/accent", put.url.encodedPath)
         assertEquals("""{"accent":"1e88e5"}""", put.body?.utf8())
-        assertNull(api.setAccent(null))
+        assertEquals("#0061a4", seed.light?.get("primary"))
+        assertFalse(seed.system)
+
+        val default = api.setAccent(null)
         assertEquals("""{"accent":null}""", server.takeRequest().body?.utf8())
-        val theme = api.theme("1e88e5")
-        assertEquals("/api/theme/1e88e5", server.takeRequest().url.encodedPath)
-        assertEquals("#0061a4", theme.light["primary"])
-        assertEquals("#9ecaff", theme.dark["primary"])
+        assertNull(default.light)
+
+        val mine = api.setSystemColours(SystemColours(mapOf("primary" to "#445566"), mapOf("primary" to "#aabbcc")))
+        val system = server.takeRequest()
+        assertEquals("/api/me/accent/system", system.url.encodedPath)
+        assertEquals("""{"light":{"primary":"#445566"},"dark":{"primary":"#aabbcc"}}""", system.body?.utf8())
+        assertTrue(mine.fromThisPhone)
+
+        // Another phone's system colours render here as they came.
+        val theirs = api.colour()
+        assertEquals("/api/me/accent", server.takeRequest().url.encodedPath)
+        assertTrue(theirs.system)
+        assertFalse(theirs.fromThisPhone)
+        assertEquals("#aabbcc", theirs.dark?.get("primary"))
+    }
+
+    @Test
+    fun groupCalls() = runTest {
+        server.enqueue(MockResponse.Builder().code(201).body("""{"id": "g1", "name": "Family", "users": []}""").build())
+        repeat(4) { server.enqueue(MockResponse.Builder().code(200).body("""{"ok": true}""").build()) }
+        assertEquals("g1", api.createGroup("Family").id)
+        assertEquals("""{"name":"Family"}""", server.takeRequest().body?.utf8())
+        api.renameGroup("g1", "Kin")
+        assertEquals("/api/admin/groups/g1", server.takeRequest().url.encodedPath)
+        api.addToGroup("g1", "u2")
+        val add = server.takeRequest()
+        assertEquals("/api/admin/groups/g1/users", add.url.encodedPath)
+        assertEquals("""{"user":"u2"}""", add.body?.utf8())
+        api.removeFromGroup("g1", "u2")
+        val remove = server.takeRequest()
+        assertEquals("DELETE", remove.method)
+        assertEquals("/api/admin/groups/g1/users/u2", remove.url.encodedPath)
+        api.deleteGroup("g1")
+        assertEquals("DELETE", server.takeRequest().method)
     }
 
     @Test
@@ -148,10 +189,11 @@ class ApiTest {
     @Test
     fun readsTheAdminUserList() {
         val json = """[{"id": "u1", "name": "Stan", "email": "s@x.nl", "admin": true, "disabled": false,
-            "devices": [{"id": "d1", "user_id": "u1", "name": "Pixel", "created_at": "2026-11-01T10:00:00Z", "accent": "1e88e5"}]}]"""
+            "devices": [{"id": "d1", "user_id": "u1", "name": "Pixel", "created_at": "2026-11-01T10:00:00Z", "accent": "1e88e5"}],
+            "groups": [{"id": "g1", "name": "Family"}]}]"""
         val users = ApiJson.decodeFromString(ListSerializer(AdminUser.serializer()), json)
         assertEquals("Pixel", users.single().devices.single().name)
-        assertEquals("1e88e5", users.single().devices.single().accent)
+        assertEquals(listOf(GroupRef("g1", "Family")), users.single().groups)
         assertTrue(users.single().admin)
     }
 
