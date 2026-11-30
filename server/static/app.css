@@ -3116,6 +3116,12 @@ details.menu-row .li-title {
   margin-top: 14px;
 }
 
+/* The note: a FormCard with 4 px above and below it, as the app's list item. */
+.form-card.entry-note {
+  gap: 8px;
+  margin: 4px 16px;
+}
+
 .form-card .note {
   padding: 0 4px;
 }
@@ -3124,12 +3130,24 @@ details.menu-row .li-title {
   align-items: flex-start;
 }
 
+/* A version: its badge at the top, by the title in title small, as the app's VersionRow. */
 .list-item.version .badge {
-  align-self: center;
+  align-self: flex-start;
   font-size: 14px;
   line-height: 20.19px;
   letter-spacing: 0.1px;
   font-weight: 500;
+}
+
+.list-item.version .li-title {
+  font-size: 14px;
+  line-height: 20.19px;
+  letter-spacing: 0.1px;
+}
+
+/* What an entry does to each balance: one-line rows of 60 px, as the app's SegmentedRow. */
+.list-item.one-line.effect-row {
+  min-height: 60px;
 }
 
 .created-by {

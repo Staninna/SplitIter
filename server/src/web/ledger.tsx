@@ -421,7 +421,19 @@ export function ledgerRoutes() {
             {v.payers.map((p) => t("entry.payer", { name: memberName(store, state, p.member), amount: format(p.amount, v.currency, locale) })).join(", ")}
           </span>
           {v.split.parts.length > 0 && v.kind !== "transfer" && v.kind !== "payment" && (
-            <span class="t-body-m">{t("entry.splitbetween", { names: names(v.split.parts.map((p) => p.member)) })}</span>
+            <span class="t-body-m">
+              {t("entry.splitbetween", {
+                // Shares and exact amounts say what each person carries, as entered.
+                names: v.split.parts
+                  .map((p) => {
+                    const n = memberName(store, state, p.member);
+                    if (v.split.mode === "shares") return p.value === 1 ? n : `${n} ×${p.value}`;
+                    if (v.split.mode === "exact") return `${n} ${format(p.value, v.currency, locale)}`;
+                    return n;
+                  })
+                  .join(", "),
+              })}
+            </span>
           )}
           <span class="hero-chips entry-chips">
             {cat && (
@@ -437,7 +449,7 @@ export function ledgerRoutes() {
           </span>
         </HeroCard>
         {v.note && (
-          <section class="card form-card">
+          <section class="card form-card entry-note">
             <h2 class="card-title">{t("entry.note")}</h2>
             <p class="note t-body-l">{v.note}</p>
           </section>
@@ -449,12 +461,13 @@ export function ledgerRoutes() {
         )}
         <SectionHeader>{t("entry.effects")}</SectionHeader>
         <div class="list">
-          {state.members
-            .filter((m) => effects.has(m.id))
+          {/* In the order the server lists them, as the app: who paid first, then who shares. */}
+          {[...effects.keys()]
+            .map((id) => state.members.find((m) => m.id === id)!)
             .map((m) => {
               const a = e.voided ? 0 : effects.get(m.id)!;
               return (
-                <div class="list-item one-line">
+                <div class="list-item one-line effect-row">
                   <Avatar name={memberName(store, state, m.id)} size={40} />
                   <span class="li-main">
                     <span class="li-title">
@@ -475,7 +488,7 @@ export function ledgerRoutes() {
                 v{ver.version}
               </Badge>
               <span class="li-main">
-                <span class="li-title t-title-s">{t("entry.versionof", { n: ver.version, name: by(ver.by) })}</span>
+                <span class="li-title">{t("entry.versionof", { n: ver.version, name: by(ver.by) })}</span>
                 <span class="li-sub">{mediumDateTime(ver.at, locale)}</span>
                 <span class="li-sub">{[ver.title, format(ver.amount, ver.currency, locale), mediumDate(ver.date, locale)].filter(Boolean).join(" · ")}</span>
                 <span class="li-sub">
