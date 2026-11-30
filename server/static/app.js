@@ -55,8 +55,9 @@ document.documentElement.classList.add("js");
     const stops = $$("a[href],button,input:not([type=hidden]),select,textarea", layer).filter(
       (el) => !el.disabled && el.tabIndex >= 0 && el.checkVisibility() && !(el.type === "radio" && !el.checked && $$(`input[type=radio][name="${el.name}"]`, layer).some((r) => r.checked)),
     );
-    if (!stops.length) return;
     const at = document.activeElement;
+    // A menu with nothing to pick (every item off) keeps focus where it is.
+    if (!stops.length) return e.preventDefault();
     const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
     if (layer.contains(at) && at !== edge) return;
     e.preventDefault();
