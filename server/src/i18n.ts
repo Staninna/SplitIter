@@ -94,7 +94,7 @@ const en = {
   // new ledger
   "new.title": "New ledger",
   "new.group": "Group",
-  "new.group.help": "For a trip, a house or a team: any number of people, with or without an account.",
+  "new.group.help": "For a trip, a house or a team: any number of people.",
   "new.direct": "Two of us",
   "new.direct.help": "Just you and one other person, for lending money back and forth.",
   "new.name": "Name",
@@ -683,7 +683,7 @@ const nl: Record<Key, string> = {
   members: "{n} leden",
   "new.title": "Nieuw potje",
   "new.group": "Groep",
-  "new.group.help": "Voor een reis, een huis of een club: zoveel mensen als je wilt, met of zonder account.",
+  "new.group.help": "Voor een reis, een huis of een club: zoveel mensen als je wilt.",
   "new.direct": "Met z’n tweeën",
   "new.direct.help": "Alleen jij en één ander, om geld aan elkaar te lenen.",
   "new.name": "Naam",

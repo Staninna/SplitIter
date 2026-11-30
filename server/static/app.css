@@ -4065,6 +4065,18 @@ textarea.link-url:focus {
   margin-top: 8px;
 }
 
+/* A sheet that stays open under a dialog it opened, as the app keeps it: shown, not in the way. */
+.under-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+  display: grid;
+}
+
+.under-layer .sheet {
+  animation: none;
+}
+
 /* ModalBottomSheet: surface container low, 28 px top corners, the drag handle, up to 640 px wide. */
 .sheet-layer {
   place-items: end center;
@@ -4944,11 +4956,14 @@ a.cat-chip.editable:focus-visible {
   letter-spacing: 0.25px;
 }
 
+/* The app's button row keeps its 48 dp touch height. */
 .delete-card-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 8px;
-  margin-top: 8px;
+  min-height: 48px;
+  margin-top: 10px;
 }
 
 .delete-card-actions form {

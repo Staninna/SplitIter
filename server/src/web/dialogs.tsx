@@ -196,10 +196,14 @@ export function LinkDialog({ t, close, title, explain, url, qr, send }: { t: T; 
   );
 }
 
-/** The app's modal bottom sheet: a title in headline type over its content. */
-export function Sheet({ t, close, title, children }: { t: T; close: string; title: string; children?: Child }) {
+/**
+ * The app's modal bottom sheet: a title in headline type over its content. `under` draws it as it
+ * stays under a dialog the sheet opened (the app keeps it open): inert, and not a layer that takes
+ * the keyboard or Escape.
+ */
+export function Sheet({ t, close, title, children, under }: { t: T; close: string; title: string; children?: Child; under?: boolean }) {
   return (
-    <div class="dialog-layer sheet-layer">
+    <div class={under ? "under-layer sheet-layer" : "dialog-layer sheet-layer"} inert={under} aria-hidden={under ? "true" : undefined}>
       <Scrim close={close} t={t} />
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
         <span class="sheet-handle" aria-hidden="true"></span>

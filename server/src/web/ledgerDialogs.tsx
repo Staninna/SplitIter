@@ -63,6 +63,106 @@ export async function LedgerDialog(x: DialogCtx) {
   const was = (k: string, stored: string) => (x.typed ? String(x.typed.f.get(k) ?? "") : stored);
   const err = x.typed?.err;
 
+  /** The ledger's categories in a sheet; the ledger's own ones open to change or remove. */
+  const categoriesSheet = (under = false) => {
+    // Under a dialog it only shows; what a refused dialog brought back is the dialog's own.
+    const typed = (k: string) => (under ? "" : was(k, ""));
+    const fieldErr = under ? undefined : err;
+    return (
+      <Sheet t={t} close={close} title={t("more.categories")} under={under}>
+        <div class="sheet-chips">
+          {categoryList(state, locale)
+            .filter((cat) => !cat.removed)
+            .map((cat) => {
+              const inner = (
+                <>
+                  <Badge shape="cookie4Sided" tone="secondary" size={32}>
+                    {cat.emoji}
+                  </Badge>
+                  <span>{cat.name}</span>
+                </>
+              );
+              // The ledger's own ones open to change or remove, as in the app.
+              return cat.builtin || ro ? (
+                <span class="cat-chip">{inner}</span>
+              ) : (
+                <a class="cat-chip editable" href={openHref(close, "category-edit", { cat: cat.id })} data-category={cat.id}>
+                  {inner}
+                </a>
+              );
+            })}
+        </div>
+        {!ro && (
+          <form method="post" action={`/l/${id}/categories`} class="sheet-form">
+            {/* The sheet stays open after adding, as in the app, so the new one shows in it. */}
+            <input type="hidden" name="back" value={back.here} />
+            <input type="hidden" name="here" value={back.here} />
+            <h3 class="sheet-subtitle">{t("form.category.new")}</h3>
+            <div class="field-row">
+              <label class="field emoji-field">
+                <span>{t("category.emoji")}</span>
+                <input name="emoji" maxlength={16} placeholder="🏷️" value={typed("emoji")} />
+              </label>
+              <label class={fieldErr ? "field grow invalid" : "field grow"}>
+                <span>{t("new.name")}</span>
+                <input name="name" required maxlength={40} value={typed("name")} />
+                {fieldErr && <small class="supporting">{fieldErr}</small>}
+              </label>
+            </div>
+            <button class="btn filled wide" type="submit">
+              <Icon d={icons.add} size={18} />
+              {t("add")}
+            </button>
+          </form>
+        )}
+      </Sheet>
+    );
+  };
+
+  /** Change a category's name and emoji, or remove it (after asking). */
+  const categoryDialog = (cat: { id: string; name: string; emoji: string }) => {
+    const sheet = openHref(close, "categories");
+    const fields = { back: sheet, here: pathOf(here) };
+    if (dialog === "category-remove")
+      return (
+        <ConfirmDialog
+          t={t}
+          close={openHref(close, "category-edit", { cat: cat.id })}
+          icon={icons.delete}
+          destructive
+          title={t("category.remove.title", { name: `${cat.emoji} ${cat.name}` })}
+          text={t("category.remove.text")}
+          confirm={t("category.remove.button")}
+          action={`/l/${id}/categories/${cat.id}`}
+          fields={{ action: "remove", ...fields }}
+        />
+      );
+    return (
+      <Dialog t={t} close={sheet} icon={icons.category} title={t("category.edit")} class="category-dialog">
+        <form method="post" action={`/l/${id}/categories/${cat.id}`} id="dialog-form" class="dialog-fields" autocomplete="off">
+          <input type="hidden" name="back" value={fields.back} />
+          <input type="hidden" name="here" value={fields.here} />
+          <div class="field-row">
+            <label class="field emoji-field">
+              <span>{t("category.emoji")}</span>
+              <input name="emoji" maxlength={16} placeholder="🏷️" value={was("emoji", cat.emoji)} />
+            </label>
+            <label class={err ? "field grow invalid" : "field grow"}>
+              <span>{t("new.name")}</span>
+              <input name="name" required maxlength={40} value={was("name", cat.name)} autofocus />
+              {err && <small class="supporting">{err}</small>}
+            </label>
+          </div>
+          <a class="btn text danger category-remove" href={openHref(close, "category-remove", { cat: cat.id })}>
+            <Icon d={icons.delete} size={18} />
+            {t("category.remove")}
+          </a>
+        </form>
+        <DialogActions t={t} close={sheet} confirm={t("save")} form="dialog-form" />
+      </Dialog>
+    );
+  };
+
   switch (dialog) {
     case "menu": {
       const items: MenuItem[] = [];
@@ -92,98 +192,17 @@ export async function LedgerDialog(x: DialogCtx) {
         />
       );
     case "categories":
-      return (
-        <Sheet t={t} close={close} title={t("more.categories")}>
-          <div class="sheet-chips">
-            {categoryList(state, locale)
-              .filter((cat) => !cat.removed)
-              .map((cat) => {
-                const inner = (
-                  <>
-                    <Badge shape="cookie4Sided" tone="secondary" size={32}>
-                      {cat.emoji}
-                    </Badge>
-                    <span>{cat.name}</span>
-                  </>
-                );
-                // The ledger's own ones open to change or remove, as in the app.
-                return cat.builtin || ro ? (
-                  <span class="cat-chip">{inner}</span>
-                ) : (
-                  <a class="cat-chip editable" href={openHref(close, "category-edit", { cat: cat.id })} data-category={cat.id}>
-                    {inner}
-                  </a>
-                );
-              })}
-          </div>
-          {!ro && (
-            <form method="post" action={`/l/${id}/categories`} class="sheet-form">
-              {/* The sheet stays open after adding, as in the app, so the new one shows in it. */}
-              <input type="hidden" name="back" value={back.here} />
-              <input type="hidden" name="here" value={back.here} />
-              <h3 class="sheet-subtitle">{t("form.category.new")}</h3>
-              <div class="field-row">
-                <label class="field emoji-field">
-                  <span>{t("category.emoji")}</span>
-                  <input name="emoji" maxlength={16} placeholder="🏷️" value={was("emoji", "")} />
-                </label>
-                <label class={err ? "field grow invalid" : "field grow"}>
-                  <span>{t("new.name")}</span>
-                  <input name="name" required maxlength={40} value={was("name", "")} />
-                  {err && <small class="supporting">{err}</small>}
-                </label>
-              </div>
-              <button class="btn filled wide" type="submit">
-                <Icon d={icons.add} size={18} />
-                {t("add")}
-              </button>
-            </form>
-          )}
-        </Sheet>
-      );
+      return categoriesSheet();
     case "category-edit":
     case "category-remove": {
       const cat = state.categories.find((y) => y.id === query("cat") && !y.removed);
       if (!cat || ro) return null;
-      const sheet = openHref(close, "categories");
-      const fields = { back: sheet, here: pathOf(here) };
-      if (dialog === "category-remove")
-        return (
-          <ConfirmDialog
-            t={t}
-            close={openHref(close, "category-edit", { cat: cat.id })}
-            icon={icons.delete}
-            destructive
-            title={t("category.remove.title", { name: `${cat.emoji} ${cat.name}` })}
-            text={t("category.remove.text")}
-            confirm={t("category.remove.button")}
-            action={`/l/${id}/categories/${cat.id}`}
-            fields={{ action: "remove", ...fields }}
-          />
-        );
+      // The sheet stays under its dialogs, as in the app.
       return (
-        <Dialog t={t} close={sheet} icon={icons.category} title={t("category.edit")} class="category-dialog">
-          <form method="post" action={`/l/${id}/categories/${cat.id}`} id="dialog-form" class="dialog-fields" autocomplete="off">
-            <input type="hidden" name="back" value={fields.back} />
-            <input type="hidden" name="here" value={fields.here} />
-            <div class="field-row">
-              <label class="field emoji-field">
-                <span>{t("category.emoji")}</span>
-                <input name="emoji" maxlength={16} placeholder="🏷️" value={was("emoji", cat.emoji)} />
-              </label>
-              <label class={err ? "field grow invalid" : "field grow"}>
-                <span>{t("new.name")}</span>
-                <input name="name" required maxlength={40} value={was("name", cat.name)} autofocus />
-                {err && <small class="supporting">{err}</small>}
-              </label>
-            </div>
-            <a class="btn text danger category-remove" href={openHref(close, "category-remove", { cat: cat.id })}>
-              <Icon d={icons.delete} size={18} />
-              {t("category.remove")}
-            </a>
-          </form>
-          <DialogActions t={t} close={sheet} confirm={t("save")} form="dialog-form" />
-        </Dialog>
+        <>
+          {categoriesSheet(true)}
+          {categoryDialog(cat)}
+        </>
       );
     }
     case "delete":
