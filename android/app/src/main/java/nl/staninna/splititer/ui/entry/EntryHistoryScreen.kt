@@ -2,41 +2,48 @@ package nl.staninna.splititer.ui.entry
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.RestoreFromTrash
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
@@ -47,18 +54,28 @@ import nl.staninna.splititer.data.Events
 import nl.staninna.splititer.data.LedgerState
 import nl.staninna.splititer.domain.Money
 import nl.staninna.splititer.ui.components.ConfirmDialog
+import nl.staninna.splititer.ui.components.FormCard
+import nl.staninna.splititer.ui.components.HeroCard
+import nl.staninna.splititer.ui.components.HeroChip
+import nl.staninna.splititer.ui.components.LoadingState
+import nl.staninna.splititer.ui.components.MoneyPill
 import nl.staninna.splititer.ui.components.Notice
 import nl.staninna.splititer.ui.components.ReceiptPhoto
-import nl.staninna.splititer.ui.components.SectionTitle
+import nl.staninna.splititer.ui.components.SectionHeader
+import nl.staninna.splititer.ui.components.SegmentedRow
+import nl.staninna.splititer.ui.components.ShapedAvatar
+import nl.staninna.splititer.ui.components.ShapedBadge
+import nl.staninna.splititer.ui.components.TagPill
+import nl.staninna.splititer.ui.components.Tone
 import nl.staninna.splititer.ui.components.formatDate
 import nl.staninna.splititer.ui.components.formatDateTime
-import nl.staninna.splititer.ui.components.moneyColor
 import nl.staninna.splititer.ui.components.userMessage
 import nl.staninna.splititer.ui.kindLabel
+import nl.staninna.splititer.ui.ledger.EntryBadge
 import nl.staninna.splititer.ui.ledger.signedMoney
 
 /** One entry: what it is now, what it did to each balance, and every version with its author. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun EntryHistoryScreen(container: AppContainer, ledgerId: String, entryId: String, onBack: () -> Unit, onEdit: () -> Unit) {
     val context = LocalContext.current
@@ -76,10 +93,12 @@ fun EntryHistoryScreen(container: AppContainer, ledgerId: String, entryId: Strin
     val entry = state?.entries?.firstOrNull { it.id == entryId }
     val readOnly = state?.archived == true
 
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text(entry?.title.orEmpty()) },
+            MediumFlexibleTopAppBar(
+                title = { Text(entry?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back)) } },
                 actions = {
                     if (entry != null && !readOnly) {
@@ -95,27 +114,64 @@ fun EntryHistoryScreen(container: AppContainer, ledgerId: String, entryId: Strin
                         }
                     }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer),
+                scrollBehavior = scroll,
             )
         },
     ) { padding ->
+        if (state == null) {
+            LoadingState(Modifier.padding(padding))
+            return@Scaffold
+        }
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             error?.let { item { Notice(Icons.Outlined.CloudOff, it) } }
-            if (state != null && entry != null) {
+            if (entry != null) {
                 item { Summary(state, entry) }
-                entry.photo?.let { uuid ->
-                    item { ReceiptPhoto(container, uuid, Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(16.dp)) }
+                entry.note?.takeIf { it.isNotBlank() }?.let { note ->
+                    item {
+                        FormCard(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), title = stringResource(R.string.note)) {
+                            Text(note, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 4.dp))
+                        }
+                    }
                 }
-                item { SectionTitle(stringResource(R.string.effects)) }
-                items(entry.effects, key = { "e:" + it.member }) { e ->
-                    ListItem(
-                        headlineContent = { Text(state.memberName(e.member)) },
-                        trailingContent = { Text(signedMoney(e.amount, state.currency), color = moneyColor(e.amount)) },
-                    )
+                entry.photo?.let { uuid ->
+                    item {
+                        ReceiptPhoto(
+                            container,
+                            uuid,
+                            Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(horizontal = 16.dp, vertical = 8.dp).clip(MaterialTheme.shapes.extraLarge),
+                        )
+                    }
+                }
+                item { SectionHeader(stringResource(R.string.effects)) }
+                itemsIndexed(entry.effects, key = { _, it -> "e:" + it.member }) { i, e ->
+                    val name = state.memberName(e.member)
+                    SegmentedRow(
+                        index = i,
+                        count = entry.effects.size,
+                        leading = { ShapedAvatar(name, size = 40.dp) },
+                        trailing = { MoneyPill(signedMoney(e.amount, state.currency), e.amount) },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(name, style = MaterialTheme.typography.titleMedium)
+                            if (e.member == state.me) TagPill(stringResource(R.string.you))
+                        }
+                    }
                 }
             }
             val versions = history?.versions.orEmpty().sortedByDescending { it.version }
-            if (versions.isNotEmpty()) item { SectionTitle(stringResource(R.string.history)) }
-            items(versions, key = { "v:" + it.version }) { v -> VersionRow(state, v) }
+            if (versions.isNotEmpty()) item { SectionHeader(stringResource(R.string.history)) }
+            itemsIndexed(versions, key = { _, it -> "v:" + it.version }) { i, v -> VersionRow(state, v, i, versions.size) }
+            entry?.let { e ->
+                item {
+                    Text(
+                        stringResource(R.string.created_by, e.createdBy.orEmpty(), formatDateTime(e.createdAt)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 28.dp, end = 24.dp, top = 16.dp, bottom = 32.dp),
+                    )
+                }
+            }
         }
     }
     if (deleting) {
@@ -132,42 +188,72 @@ fun EntryHistoryScreen(container: AppContainer, ledgerId: String, entryId: Strin
     }
 }
 
+/** The entry as a hero: its emoji on a shape, the amount big, and what it did to your balance. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun Summary(state: LedgerState, e: EntryView) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(kindLabel(e.kind)), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Text(Money.format(e.amount, e.currency), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-            if (e.currency != state.currency && e.converted != null) {
-                Text(stringResource(R.string.converted, Money.format(e.converted, state.currency), e.rate.orEmpty()))
+    val c = MaterialTheme.colorScheme
+    val resources = LocalResources.current
+    val mine = e.effects.firstOrNull { it.member == state.me }?.amount ?: 0L
+    val tone = if (e.voided) Tone(c.surfaceContainerHighest, c.onSurfaceVariant) else Tone(c.tertiaryContainer, c.onTertiaryContainer)
+    HeroCard(tone, Modifier.padding(top = 4.dp, bottom = 8.dp).testTag("entry_hero"), decoration = MaterialShapes.Cookie9Sided) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            EntryBadge(state, e.kind, e.category, size = 56.dp, voided = e.voided)
+            Column(Modifier.padding(start = 14.dp)) {
+                Text(stringResource(kindLabel(e.kind)), style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(formatDate(e.date), style = MaterialTheme.typography.bodyMedium)
             }
-            Text(formatDate(e.date))
-            state.category(e.category)?.let { Text("${it.emoji} ${it.name}") }
-            val resources = LocalResources.current
+        }
+        Text(
+            Money.format(e.amount, e.currency),
+            style = MaterialTheme.typography.displayMediumEmphasized,
+            textDecoration = if (e.voided) TextDecoration.LineThrough else null,
+            modifier = Modifier.padding(top = 16.dp),
+        )
+        if (e.currency != state.currency && e.converted != null) {
+            Text(stringResource(R.string.converted, Money.format(e.converted, state.currency), e.rate.orEmpty()), style = MaterialTheme.typography.bodyMedium)
+        }
+        Text(
+            e.payers.joinToString(", ") {
+                resources.getString(R.string.payer_amount, state.memberName(it.member), Money.format(it.amount, e.currency))
+            },
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        if (e.split.parts.isNotEmpty() && e.kind != "transfer" && e.kind != "payment") {
             Text(
-                e.payers.joinToString(", ") {
-                    resources.getString(R.string.payer_amount, state.memberName(it.member), Money.format(it.amount, e.currency))
-                },
+                stringResource(R.string.split_between, e.split.parts.joinToString(", ") { state.memberName(it.member) }),
+                style = MaterialTheme.typography.bodyMedium,
             )
-            if (e.split.parts.isNotEmpty() && e.kind != "transfer" && e.kind != "payment") {
-                Text(stringResource(R.string.split_between, e.split.parts.joinToString(", ") { state.memberName(it.member) }))
+        }
+        FlowRow(
+            Modifier.padding(top = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            state.category(e.category)?.let { HeroChip("${it.emoji} ${it.name}") }
+            if (e.voided) {
+                HeroChip(stringResource(R.string.entry_deleted))
+            } else if (mine != 0L) {
+                MoneyPill(stringResource(R.string.effect_you, signedMoney(mine, state.currency)), mine)
             }
-            e.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            if (e.voided) Text(stringResource(R.string.entry_deleted), color = MaterialTheme.colorScheme.error)
-            Row { Text(stringResource(R.string.created_by, e.createdBy.orEmpty(), formatDateTime(e.createdAt)), style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun VersionRow(state: LedgerState?, v: EntryView) {
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.version_by, v.version, v.by.orEmpty())) },
-        supportingContent = {
+private fun VersionRow(state: LedgerState?, v: EntryView, index: Int, count: Int) {
+    SegmentedRow(
+        index = index,
+        count = count,
+        leading = {
+            ShapedBadge(MaterialShapes.Pill.toShape(), MaterialTheme.colorScheme.secondaryContainer, size = 40.dp) {
+                Text("v${v.version}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+        },
+        supporting = {
             Column {
                 Text(formatDateTime(v.at))
                 Text(
@@ -179,5 +265,5 @@ private fun VersionRow(state: LedgerState?, v: EntryView) {
                 }
             }
         },
-    )
+    ) { Text(stringResource(R.string.version_by, v.version, v.by.orEmpty()), style = MaterialTheme.typography.titleSmall) }
 }
