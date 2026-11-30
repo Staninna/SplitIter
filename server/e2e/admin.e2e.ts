@@ -71,7 +71,8 @@ describe("access", () => {
     for (const path of ["/admin", `/admin/u/${w.alex.id}`, "/admin/g/nope"]) {
       const r = await p.request.get(path);
       expect(r.status()).toBe(403);
-      expect(await r.text()).toContain(en("error.forbidden"));
+      // The site's own page says so, its apostrophe written as HTML writes it.
+      expect((await r.text()).replaceAll("&#39;", "'")).toContain(en("error.forbidden"));
     }
   });
 });

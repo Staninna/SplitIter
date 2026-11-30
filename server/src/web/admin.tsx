@@ -69,7 +69,14 @@ function UserRow({ t, u, devices, groups }: { t: T; u: User; devices: number; gr
 export function adminRoutes() {
   const admin = new Hono<Env>();
   admin.use("*", async (c, next) => {
-    if (!c.get("user").admin) return c.text(tr(c)("error.forbidden"), 403);
+    // Someone who types the address gets the site's own page, as for a ledger they are not in.
+    if (!c.get("user").admin)
+      return c.html(
+        <Page {...base(c)} title={tr(c)("admin.title")} nav="home" back="/">
+          <Empty icon={icons.lock} text={tr(c)("error.forbidden")} />
+        </Page>,
+        403,
+      );
     await next();
   });
 
