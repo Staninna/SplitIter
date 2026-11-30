@@ -300,6 +300,117 @@ export async function untranslated(page: Page, locale: "en" | "nl"): Promise<str
   return body.match(ONLY[locale === "en" ? "nl" : "en"])?.[0] ?? null;
 }
 
+/**
+ * What is wrong with the page's layout as drawn: text or an icon that overlaps other text, text cut
+ * off by a box that clips it (an ellipsis included, and said so: the seeded names all fit), text
+ * off the side of the screen, an email or password field with no room at its right edge for a
+ * password manager's icon, a person toggle's check box showing, and a button in the browser's own
+ * grey. With a dialog, sheet or menu open, only what is in it counts.
+ */
+export async function layoutProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const layers = document.querySelectorAll(".dialog-layer");
+    const root = layers.length ? layers[layers.length - 1]! : document.body;
+    const shows = (el: Element) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const name = (el: Element) => `${el.tagName.toLowerCase()}${el.classList.length ? "." + [...el.classList].join(".") : ""}`;
+    // The part of a box its clipping ancestors let through; `from` is the first ancestor to look at.
+    const visible = (from: Element | null, r: DOMRect) => {
+      let [l, t, rr, b] = [r.left, r.top, r.right, r.bottom];
+      for (let a = from; a && a !== document.documentElement; a = a.parentElement) {
+        const cs = getComputedStyle(a);
+        const x = a.getBoundingClientRect();
+        if (cs.overflowX !== "visible") [l, rr] = [Math.max(l, x.left), Math.min(rr, x.right)];
+        if (cs.overflowY !== "visible") [t, b] = [Math.max(t, x.top), Math.min(b, x.bottom)];
+        // What is fixed to the screen leaves the clipping of the boxes around it behind.
+        if (cs.position === "fixed") break;
+      }
+      return rr - l > 0 && b - t > 0 ? new DOMRect(l, t, rr - l, b - t) : null;
+    };
+    // Fixed and sticky bars sit over the page by design; only things on the same layer can collide.
+    const layer = (el: Element) => {
+      for (let a: Element | null = el; a && a !== document.body; a = a.parentElement) if (/fixed|sticky/.test(getComputedStyle(a).position)) return a;
+      return null;
+    };
+    type Item = { el: Element; label: string; boxes: DOMRect[]; layer: Element | null; icon: boolean };
+    const items: Item[] = [];
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const el = n.parentElement;
+      if (!n.textContent?.trim() || !el || !shows(el) || el.closest("script,style,option,.sr-only")) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      const lines = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5);
+      if (!lines.length) continue;
+      const label = `${name(el)} "${n.textContent.trim().slice(0, 30)}"`;
+      // Cut off: by a box that clips without scrolling, up to the first one fixed to the screen, or
+      // by the side of the screen. A currency's name comes from the browser, and the picker cuts a
+      // long one short with an ellipsis.
+      const around: Element[] = [];
+      for (let a: Element | null = el.closest(".currency-list") ? null : el; a && a !== document.documentElement; a = a.parentElement) {
+        around.push(a);
+        if (getComputedStyle(a).position === "fixed") break;
+      }
+      for (const a of around) {
+        const cs = getComputedStyle(a);
+        if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
+        if ((/auto|scroll/.test(cs.overflowX) && a.scrollWidth > a.clientWidth) || (/auto|scroll/.test(cs.overflowY) && a.scrollHeight > a.clientHeight)) break;
+        const x = a.getBoundingClientRect();
+        const l = x.left + a.clientLeft;
+        const t = x.top + a.clientTop;
+        const cutX = cs.overflowX !== "visible" && lines.some((r) => r.left < l - 1.5 || r.right > l + a.clientWidth + 1.5);
+        const cutY = cs.overflowY !== "visible" && lines.some((r) => r.top < t - 3 || r.bottom > t + a.clientHeight + 3);
+        if (cutX || cutY) {
+          // An ellipsis only shows on a block that keeps its text on one line; a flex box cuts hard.
+          // A line clamp ends its last line in one too.
+          const clamped = cs.webkitLineClamp !== "none" && cs.webkitLineClamp !== "";
+          const ellipsis = (cutX && !cutY && cs.textOverflow === "ellipsis" && cs.whiteSpace === "nowrap" && /^(block|inline-block|list-item)$/.test(cs.display)) || (cutY && clamped);
+          out.push(`${label} is cut off by ${name(a)}${ellipsis ? " with an ellipsis" : ""}`);
+          break;
+        }
+      }
+      const boxes = lines.map((r) => visible(el, r)).filter((r): r is DOMRect => !!r);
+      if (boxes.some((r) => r.left < -1 || r.right > window.innerWidth + 1)) out.push(`${label} runs off the screen`);
+      items.push({ el, label, boxes, layer: layer(el), icon: false });
+    }
+    // What is typed in a field, at its content box: it must stay clear of the field's icons. A date
+    // field draws its date in a span of its own.
+    for (const f of root.querySelectorAll<HTMLInputElement>("input:not([type=hidden],[type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=date]),textarea")) {
+      const cs = getComputedStyle(f);
+      if (!f.value || !shows(f) || cs.color === "rgba(0, 0, 0, 0)") continue;
+      const r = f.getBoundingClientRect();
+      const [pl, pr, pt, pb] = [cs.paddingLeft, cs.paddingRight, cs.paddingTop, cs.paddingBottom].map(parseFloat) as [number, number, number, number];
+      const box = visible(f.parentElement, new DOMRect(r.left + pl, r.top + pt, r.width - pl - pr, r.height - pt - pb));
+      items.push({ el: f, label: `the value of ${name(f)}[name=${f.name}]`, boxes: box ? [box] : [], layer: layer(f), icon: false });
+    }
+    for (const svg of root.querySelectorAll("svg")) {
+      const r = svg.getBoundingClientRect();
+      if (r.width < 4 || !shows(svg) || svg.parentElement?.closest("svg")) continue;
+      const box = visible(svg.parentElement, r);
+      items.push({ el: svg, label: `the icon in ${name(svg.parentElement!)}`, boxes: box ? [box] : [], layer: layer(svg), icon: true });
+    }
+    // A badge is an icon with a letter or an icon drawn on it.
+    const badge = (el: Element) => el.closest(".badge,.avatar,.dialog-icon,.toggle-face,.swatch,.colour-preview");
+    for (let i = 0; i < items.length; i++)
+      for (let j = i + 1; j < items.length; j++) {
+        const [a, b] = [items[i]!, items[j]!];
+        if ((a.icon && b.icon) || a.layer !== b.layer || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        if ((a.icon || b.icon) && badge(a.el) && badge(a.el) === badge(b.el)) continue;
+        const hit = a.boxes.some((p) => b.boxes.some((q) => Math.min(p.right, q.right) - Math.max(p.left, q.left) > 2 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 2));
+        if (hit) out.push(`${a.label} overlaps ${b.label}`);
+      }
+    for (const f of root.querySelectorAll<HTMLInputElement>("input[type=email],input[type=password],input[autocomplete~=username]"))
+      if (shows(f) && parseFloat(getComputedStyle(f).paddingRight) < 40) out.push(`${name(f)}[name=${f.name}] leaves no room for a password manager's icon`);
+    // A button row draws the app's row, never the browser's grey button face.
+    for (const b of root.querySelectorAll("button"))
+      if (shows(b) && ["rgb(239, 239, 239)", "rgb(107, 107, 107)"].includes(getComputedStyle(b).backgroundColor)) out.push(`${name(b)} has the browser's own button face`);
+    // A person toggle draws its own face; its check box stays out of sight in every state.
+    for (const f of root.querySelectorAll<HTMLInputElement>(".toggle-input"))
+      if (getComputedStyle(f).opacity !== "0") out.push(`the check box of ${name(f)}[name=${f.name}] shows over its toggle`);
+    return out;
+  });
+}
+
 /** The flash message on the page, if any. */
 export async function flash(page: Page): Promise<{ ok: string | null; err: string | null }> {
   const ok = page.locator(".notice.ok .notice-text");
