@@ -410,7 +410,7 @@ document.documentElement.classList.add("js");
     pick.dataset.ready = "1";
     const hexInput = pick.elements.custom;
     const slider = (k) => $(`[data-hsv="${k}"]`, pick);
-    const preview = $(".colour-preview", pick);
+    const preview = $(".colour-dialog .colour-preview");
     const show = (hex) => preview?.style.setProperty("--pick", "#" + hex);
     const toHex = (h, s, v) => {
       const f = (n) => {
@@ -419,15 +419,39 @@ document.documentElement.classList.add("js");
       };
       return [f(5), f(3), f(1)].map((x) => x.toString(16).padStart(2, "0")).join("");
     };
+    // How far along its track a slider is, for the track's two colours (CSS --p).
+    const fill = (el) => el.style.setProperty("--p", (el.value / el.max).toFixed(4));
     const fromSliders = () => {
       const hex = toHex(+slider("h").value, +slider("s").value / 100, +slider("v").value / 100);
       hexInput.value = hex;
       show(hex);
     };
-    for (const k of ["h", "s", "v"]) slider(k)?.addEventListener("input", fromSliders);
+    // Six digits typed: the sliders move to that colour, as the app's do.
+    const toHsv = (hex) => {
+      const n = parseInt(hex, 16);
+      const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((x) => x / 255);
+      const max = Math.max(r, g, b);
+      const d = max - Math.min(r, g, b);
+      let h = 0;
+      if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      return { h: Math.round((h * 60 + 360) % 360), s: Math.round(max ? (d / max) * 100 : 0), v: Math.round(max * 100) };
+    };
+    for (const k of ["h", "s", "v"])
+      slider(k)?.addEventListener("input", (e) => {
+        fill(e.target);
+        fromSliders();
+      });
     hexInput.addEventListener("input", () => {
       const hex = hexInput.value.replace("#", "").toLowerCase();
-      if (/^[0-9a-f]{6}$/.test(hex)) show(hex);
+      if (!/^[0-9a-f]{6}$/.test(hex)) return;
+      show(hex);
+      const hsv = toHsv(hex);
+      for (const k of ["h", "s", "v"]) {
+        const el = slider(k);
+        if (!el) continue;
+        el.value = hsv[k];
+        fill(el);
+      }
     });
   }
 
@@ -567,6 +591,35 @@ document.documentElement.classList.add("js");
     }
   }
 
+  // A list row of three lines or more puts its leading and trailing parts at the top, as the app's
+  // ListItem does; one or two lines keep them centred. CSS can't count lines, so this marks them.
+  function markThreeLine() {
+    for (const row of $$(".list-item.seg-row")) {
+      const main = $(".li-main", row);
+      if (main) row.classList.toggle("three", main.offsetHeight > 50);
+    }
+  }
+  addEventListener("resize", markThreeLine);
+
+  // A field with its own Save button (an admin's name and email fields): Save stays off until the
+  // field differs from what the server has, as in the app.
+  function initChanged() {
+    for (const form of $$("form[data-changed]")) {
+      const input = $("input:not([type=hidden])", form);
+      const button = $("button[type=submit]", form);
+      if (!input || !button) continue;
+      const sync = () => {
+        const v = input.value.trim();
+        button.disabled = v === form.dataset.changed || (input.required && !v);
+      };
+      if (!form.dataset.ready) {
+        form.dataset.ready = "1";
+        input.addEventListener("input", sync);
+      }
+      sync();
+    }
+  }
+
   // Outlined fields drop their label inside while empty; CSS sees that through :placeholder-shown.
   function initFields() {
     for (const el of $$("label.field > input, label.field > textarea")) if (!el.placeholder) el.placeholder = " ";
@@ -578,10 +631,12 @@ document.documentElement.classList.add("js");
     initPush();
     initAccent();
     initAutoSubmit();
+    initChanged();
     showTab();
     placeMenu();
     focusDialog();
     sizePhotos();
+    markThreeLine();
     lastY = scrollY;
     onScroll();
     initLive();

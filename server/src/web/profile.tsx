@@ -78,19 +78,25 @@ export async function profilePage(c: WebCtx, typed?: ProfileTyped) {
       </div>
 
       <SectionHeader id="colour">{t("me.colour")}</SectionHeader>
-      <form method="post" action="/me/accent" class="card colour-card accent-form" hx-boost="false">
+      <form method="post" action="/me/accent" class="card colour-card accent-form" hx-boost="false" autocomplete="off">
         <p class="colour-help">{t("me.colour.help")}</p>
         <div class="swatches" role="radiogroup" aria-label={t("me.colour")}>
-          <span class={system ? "swatch system chosen" : "swatch system"} title={t("me.colour.system.phone")} aria-label={t("colour.system")}>
+          <span class={system ? "swatch system chosen sh-cookie9sided" : "swatch system sh-cookie9sided"} title={t("me.colour.system.phone")} aria-label={t("colour.system")}>
             <Icon d={system ? icons.check : icons.wallpaper} />
           </span>
           {ACCENTS.map((a, i) => (
-            <label class={`swatch sw-${a.hex}`} title={t(a.label)}>
+            <label class={`swatch sw-${a.hex} sh-cookie9sided`} title={t(a.label)}>
               <input type="radio" name="accent" value={i === 0 ? "" : a.hex} checked={preset?.hex === a.hex} aria-label={t(a.label)} />
               <Icon d={icons.check} />
             </label>
           ))}
-          <a class={!system && !preset ? "swatch custom chosen" : "swatch custom"} href={openHref(here, "colour")} title={t("me.colour.custom")} aria-label={t("me.colour.custom")} style={!system && !preset && accent ? `--sw:#${accent}` : undefined}>
+          <a
+            class={!system && !preset ? "swatch custom chosen sh-cookie9sided" : "swatch custom sh-cookie9sided"}
+            href={openHref(here, "colour")}
+            title={t("me.colour.custom")}
+            aria-label={t("me.colour.custom")}
+            style={!system && !preset && accent ? `--sw:#${accent};color:${light(accent) ? "#000" : "#fff"}` : undefined}
+          >
             <Icon d={!system && !preset ? icons.check : icons.palette} />
           </a>
         </div>
@@ -258,12 +264,12 @@ function PasswordDialog({ t, close, hasPassword, email, err }: { t: T; close: st
         {hasPassword && (
           <label class="field">
             <span>{t("me.password.current")}</span>
-            <input type="password" name="current" autocomplete="current-password" required autofocus />
+            <input type="password" name="current" autocomplete="current-password" required />
           </label>
         )}
         <label class={err ? "field invalid" : "field"}>
           <span>{t("me.password.newshort")}</span>
-          <input type="password" name="new" minlength={8} autocomplete="new-password" required autofocus={!hasPassword} />
+          <input type="password" name="new" minlength={8} autocomplete="new-password" required />
           <small class="supporting">{err ?? t("me.password.rule")}</small>
         </label>
       </form>
@@ -272,36 +278,47 @@ function PasswordDialog({ t, close, hasPassword, email, err }: { t: T; close: st
   );
 }
 
-/** Any colour (the app's custom colour dialog): hue, saturation and brightness, or a hex code. */
+/**
+ * Any colour (the app's CustomColourDialog): the colour on a 72 px cookie where a dialog's icon
+ * goes, hue, saturation and brightness sliders, and the six hex digits. The sliders and the field
+ * follow each other (app.js); the field is what the form sends.
+ */
 function ColourDialog({ t, close, hex, err }: { t: T; close: string; hex: string; err?: string }) {
   const [h, s, v] = hsv(hex);
+  const slider = (key: "h" | "s" | "v", label: string, value: number, max: number) => (
+    <label class="slider">
+      <span>{label}</span>
+      <input type="range" min="0" max={String(max)} value={String(value)} data-hsv={key} style={`--p:${(value / max).toFixed(4)}`} />
+    </label>
+  );
   return (
-    <Dialog t={t} close={close} title={t("me.colour.custom")} class="colour-dialog">
-      <form method="post" action="/me/accent" id="dialog-form" class="dialog-fields colour-pick" hx-boost="false">
+    <Dialog t={t} close={close} title={t("me.colour.custom")} class="colour-dialog" lead={<span class="colour-preview sh-cookie9sided" style={`--pick:#${hex}`} aria-hidden="true"></span>}>
+      <form method="post" action="/me/accent" id="dialog-form" class="colour-pick" hx-boost="false" autocomplete="off">
         <input type="hidden" name="accent" value="custom" />
-        <span class="colour-preview sh-cookie9sided" style={`--pick:#${hex}`} aria-hidden="true"></span>
-        <label class="slider">
-          <span>{t("me.colour.hue")}</span>
-          <input type="range" min="0" max="359" value={String(h)} data-hsv="h" />
-        </label>
-        <label class="slider">
-          <span>{t("me.colour.saturation")}</span>
-          <input type="range" min="0" max="100" value={String(s)} data-hsv="s" />
-        </label>
-        <label class="slider">
-          <span>{t("me.colour.brightness")}</span>
-          <input type="range" min="0" max="100" value={String(v)} data-hsv="v" />
-        </label>
-        <label class={err ? "field hex-field invalid" : "field hex-field"}>
+        {slider("h", t("me.colour.hue"), h, 359)}
+        {slider("s", t("me.colour.saturation"), s, 100)}
+        {slider("v", t("me.colour.brightness"), v, 100)}
+        <label class={err ? "field round hex-field invalid" : "field round hex-field"}>
           <span>{t("me.colour.hex")}</span>
-          <span class="prefix">#</span>
           <input name="custom" value={hex} maxlength={7} pattern="#?[0-9a-fA-F]{6}" required spellcheck={false} autocomplete="off" />
+          <span class="prefix" aria-hidden="true">
+            #
+          </span>
           {err && <small class="supporting">{err}</small>}
         </label>
       </form>
       <DialogActions t={t} close={close} confirm={t("me.colour.save")} form="dialog-form" />
     </Dialog>
   );
+}
+
+/** Whether "rrggbb" is light enough to take a black check, as the app's swatch decides (luminance > 0.5). */
+function light(hex: string): boolean {
+  const lin = (i: number) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4) > 0.5;
 }
 
 /** "rrggbb" as hue 0-359, saturation and value 0-100, for the sliders' starting places. */

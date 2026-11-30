@@ -344,6 +344,7 @@ main {
 .tone-pos { background: var(--md-positive-container); color: var(--md-on-positive-container); }
 .tone-neg { background: var(--md-error-container); color: var(--md-on-error-container); }
 .tone-zero { background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
+.tone-container { background: var(--md-surface-container); color: var(--md-on-surface-variant); }
 .tone-strong-tertiary { background: var(--md-tertiary); color: var(--md-on-tertiary); }
 .tone-strong-primary { background: var(--md-primary); color: var(--md-on-primary); }
 .tone-strong-secondary { background: var(--md-secondary); color: var(--md-on-secondary); }
@@ -595,6 +596,18 @@ small.help {
 
 .list-item.one-line {
   min-height: 64px;
+}
+
+/* Three lines or more (app.js marks them): 88 px at least, the leading and trailing parts at the
+   top, level with the title, as the app's. */
+.list-item.three {
+  align-items: flex-start;
+  min-height: 88px;
+}
+
+/* A switch's 48 px touch target starts 8 px above its track, so the track lines up with the title. */
+.list-item.three > .switch-btn {
+  margin-top: -8px;
 }
 
 a.list-item,
@@ -1204,7 +1217,11 @@ a.plain-item:hover {
 /* The app's expressive buttons (ButtonDefaults.shapes) have 16 px sides. */
 .hero-btn,
 .due-actions .btn,
-.settle-actions .btn {
+.settle-actions .btn,
+.form-card .btn,
+.colour-card .btn,
+.device-btn,
+#push-toggle {
   padding: 0 16px;
 }
 
@@ -2522,13 +2539,14 @@ fieldset.form-card > .segmented {
   margin: 4px 0;
 }
 
-/* Swatches: 44 px circles 12 px apart; the chosen one gets a 3 px ring in the text colour and a
-   check. The app's row is 379.4 px wide and wraps after six, so the gap here is a hair more too. */
+/* Swatches (AccentSection.kt): 48 px circles 10 px apart, five to a row as the app's FlowRow
+   wraps them; the chosen one becomes a 9-sided cookie with a check. */
 .swatches {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 12.1px;
-  padding: 12px 0;
+  gap: 10px;
+  max-width: 280px;
+  padding: 16px 0;
 }
 
 .swatch {
@@ -2536,12 +2554,14 @@ fieldset.form-card > .segmented {
   position: relative;
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   background: var(--sw);
   color: #fff;
   cursor: pointer;
+  -webkit-mask: none;
+  mask: none;
 }
 
 .swatch input[type="radio"] {
@@ -2558,7 +2578,9 @@ fieldset.form-card > .segmented {
 
 .swatch:has(input[type="radio"]:checked),
 .swatch.chosen {
-  box-shadow: inset 0 0 0 3px var(--md-on-surface);
+  border-radius: 0;
+  -webkit-mask: var(--shape) center / 100% 100% no-repeat;
+  mask: var(--shape) center / 100% 100% no-repeat;
 }
 
 .swatch:has(input[type="radio"]:checked) .icon,
@@ -2596,8 +2618,7 @@ fieldset.form-card > .segmented {
 }
 
 .swatch.custom.chosen {
-  background: var(--md-primary);
-  color: var(--md-on-primary);
+  background: var(--sw);
 }
 
 .swatch.custom input[type="color"] {
@@ -2630,12 +2651,11 @@ fieldset.form-card > .segmented {
   color: var(--md-on-surface-variant);
 }
 
-.push-row .btn {
-  align-self: center;
-}
-
-.server-url {
-  padding-bottom: 32px;
+/* A device's name takes two lines at most, as in the app. */
+.devices-list .li-title.wrap {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 /* ---- groups on the admin page ------------------------------------------------------------------ */
@@ -2644,7 +2664,8 @@ fieldset.form-card > .segmented {
   display: contents;
 }
 
-/* Input chips: the name, and a close icon that takes it out. */
+/* Input chips (InputChip, selected): the group's avatar, its name and a close icon that takes it
+   out, on the secondary container, round. */
 .chip.input {
   padding: 0 8px 0 12px;
   cursor: pointer;
@@ -2659,8 +2680,27 @@ fieldset.form-card > .segmented {
   color: var(--md-on-surface-variant);
 }
 
+.chip.input:has(> .avatar) {
+  padding-left: 4px;
+}
+
+.chip.input.selected {
+  border-color: transparent;
+  border-radius: var(--shape-full);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.chip.input.selected .icon {
+  color: var(--md-on-secondary-container);
+}
+
 .chip.input:hover {
   background: color-mix(in srgb, var(--md-on-surface) var(--state-hover), transparent);
+}
+
+.chip.input.selected:hover {
+  background: color-mix(in srgb, var(--md-on-secondary-container) var(--state-hover), var(--md-secondary-container));
 }
 
 .chip.input:active {
@@ -3642,6 +3682,177 @@ details.admin-row > summary {
   box-shadow: inset 0 0 0 2px var(--md-error);
 }
 
+/* New account: the fields, the Admin switch on its own surface and the help, 8 px apart. */
+.dialog-fields.tight {
+  gap: 8px;
+}
+
+.dialog .switch-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 16px;
+  border-radius: var(--shape-l);
+  background: var(--md-surface-container-highest);
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.25px;
+  color: var(--md-on-surface);
+  cursor: pointer;
+}
+
+.dialog .switch-box .grow {
+  flex: 1;
+}
+
+.dialog .switch-box input.switch {
+  margin: 8px 0;
+}
+
+.dialog-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  color: var(--md-on-surface-variant);
+}
+
+/* A label too long for one line wraps inside the empty field, which grows for it, as in the app:
+   label and input share one grid cell, so the cell is as tall as the wrapped label needs. */
+label.field.long-label:has(> input:placeholder-shown:not(:focus)) {
+  display: grid;
+}
+
+label.field.long-label:has(> input:placeholder-shown:not(:focus)) > span:first-child {
+  position: relative;
+  grid-area: 1 / 1;
+  top: 0;
+  left: 0;
+  max-width: none;
+  padding: 16px 40px 16px 16px;
+  white-space: normal;
+}
+
+label.field.long-label:has(> input:placeholder-shown:not(:focus)) > input {
+  grid-area: 1 / 1;
+}
+
+label.field.long-label:has(> input:placeholder-shown:not(:focus)) > .supporting {
+  grid-row: 2;
+}
+
+/* Any colour (AccentSection.kt CustomColourDialog): the colour on a 72 px cookie on top, each
+   slider's name in label large over the app's Slider, then the hex field with its "#" prefix. */
+.colour-preview {
+  display: block;
+  width: 72px;
+  height: 72px;
+  background: var(--pick, var(--md-primary));
+}
+
+.colour-pick {
+  display: flex;
+  flex-direction: column;
+  padding-top: 12px;
+}
+
+.slider {
+  display: flex;
+  flex-direction: column;
+}
+
+.slider > span {
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 0.1px;
+  font-weight: 500;
+  color: var(--md-on-surface-variant);
+}
+
+/* The Expressive slider: a 16 px track, primary up to the handle and secondary container after
+   it with a stop dot at the end, 6 px clear of a 4 by 44 px handle. --p is how far along it is. */
+.slider input[type="range"] {
+  --c: calc(2px + (100% - 4px) * var(--p, 0.5));
+  appearance: none;
+  width: 100%;
+  height: 48px;
+  min-height: 0 !important;
+  margin: 0;
+  padding: 0 !important;
+  border-radius: 0;
+  box-shadow: none !important;
+  background: none;
+  cursor: pointer;
+}
+
+.slider input[type="range"]::-webkit-slider-runnable-track {
+  height: 16px;
+  border-radius: 8px;
+  background:
+    radial-gradient(circle at calc(100% - 8px) 50%, var(--md-primary) 2px, transparent 2.5px),
+    linear-gradient(to right, var(--md-primary) 0 calc(var(--c) - 6px), transparent calc(var(--c) - 6px) calc(var(--c) + 6px), var(--md-secondary-container) calc(var(--c) + 6px) 100%);
+}
+
+.slider input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 4px;
+  height: 44px;
+  margin-top: -14px;
+  border-radius: 2px;
+  background: var(--md-primary);
+}
+
+.slider input[type="range"]::-moz-range-track {
+  height: 16px;
+  border-radius: 8px;
+  background: var(--md-secondary-container);
+}
+
+.slider input[type="range"]::-moz-range-progress {
+  height: 16px;
+  border-radius: 8px;
+  background: var(--md-primary);
+}
+
+.slider input[type="range"]::-moz-range-thumb {
+  width: 4px;
+  height: 44px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--md-primary);
+}
+
+.slider input[type="range"]:focus-visible {
+  outline: 3px solid var(--md-secondary);
+  outline-offset: 2px;
+}
+
+.hex-field {
+  margin-top: 8px;
+}
+
+.hex-field > input {
+  padding-inline-start: 30px !important;
+}
+
+.hex-field > .prefix {
+  position: absolute;
+  top: 24px;
+  left: 16px;
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0.5px;
+  color: var(--md-on-surface-variant);
+  pointer-events: none;
+}
+
+/* A dialog's confirm button stays off while a field it needs is empty, as in the app. */
+.dialog:has(#dialog-form input[required]:placeholder-shown) .dialog-actions button[type="submit"] {
+  background: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
+  color: color-mix(in srgb, var(--md-on-surface) 38%, transparent);
+  pointer-events: none;
+}
+
 /* The app's buttons sit in 48 px touch targets: 4 px more above and below the 40 px button. */
 .dialog-actions {
   display: flex;
@@ -3661,19 +3872,24 @@ details.admin-row > summary {
   color: var(--md-on-error);
 }
 
-/* LinkDialog and the payment QR: the code on white, the link, Copy and Share. */
+/* LinkDialog: a centred title, then 12 px apart the 220 px code on a white 28 px card, the
+   explanation, the link on a tonal 16 px surface, and Copy and Share. */
+.link-dialog .dialog-title {
+  text-align: center;
+}
+
 .link-body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
 }
 
 .link-body .qr-card {
-  width: 200px;
+  width: 244px;
   margin: 0 auto;
   padding: 12px;
-  border-radius: var(--shape-l);
+  border-radius: var(--shape-xl);
   background: #fff;
 }
 
@@ -3703,9 +3919,27 @@ details.admin-row > summary {
   height: auto;
 }
 
-.link-url {
-  font-family: ui-monospace, "Roboto Mono", monospace;
-  font-size: 13px !important;
+/* The link in body small, wrapping, on surface container highest; it sizes to its text. */
+textarea.link-url {
+  field-sizing: content;
+  width: auto;
+  max-width: 100%;
+  min-height: 0;
+  padding: 8px 12px;
+  border-radius: var(--shape-l);
+  box-shadow: none;
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  overflow-wrap: anywhere;
+  resize: none;
+}
+
+textarea.link-url:hover,
+textarea.link-url:focus {
+  box-shadow: none;
 }
 
 .link-buttons {
@@ -4207,8 +4441,8 @@ main:has(.dialog-layer) {
 
 .hero-name {
   font-size: 28px;
-  line-height: 36px;
-  font-weight: 600;
+  line-height: 36.19px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;
@@ -4227,8 +4461,66 @@ main:has(.dialog-layer) {
 
 .hero-title {
   font-size: 28px;
-  line-height: 36px;
-  font-weight: 600;
+  line-height: 36.19px;
+  font-weight: 500;
+}
+
+/* A group's hero: its people 16 px under the name. */
+.group-hero .avatar-stack {
+  margin-top: 16px;
+}
+
+/* Delete group: an outlined button in the error colour, 24 px clear of the list, as in the app. */
+.group-delete {
+  padding: 24px 16px 8px;
+}
+
+.group-delete .btn.outlined.danger {
+  padding: 0 16px;
+  box-shadow: inset 0 0 0 1px var(--md-outline-variant);
+}
+
+/* The admin hero: its chips 12 px under the count. */
+.admin-hero .hero-chips {
+  margin-top: 12px;
+}
+
+/* New group sits 12 px under the groups' help and 12 px over the groups. */
+.section-help + .action-row {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+
+/* The groups' help under their header: body small, 24 px in, 12 px above the New group row. */
+.section-help {
+  margin: 0;
+  padding: 0 24px 12px;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+  color: var(--md-on-surface-variant);
+}
+
+/* An account's supporting lines: email and devices, then its groups as pills 6 px under them. */
+.sub-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sub-line {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
 }
 
 .av-80 { width: 80px; height: 80px; font-size: 32px; line-height: 40px; font-weight: 400; }
@@ -4266,25 +4558,29 @@ main:has(.dialog-layer) {
   background: var(--md-surface-container-highest);
 }
 
-/* FormCard: a 28 px card with fields and a small title. */
+/* FormCard: a 28 px card, 16 px inside, its parts 8 px apart. */
 .form-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   margin: 0 16px;
   padding: 16px;
 }
 
+/* "Add to a group": title small emphasized, 8 px more above it. */
 .card-subtitle {
+  padding-top: 8px;
   font-size: 14px;
   line-height: 20px;
+  letter-spacing: 0.1px;
   font-weight: 600;
-  color: var(--md-primary);
+  color: var(--md-on-surface-variant);
 }
 
 .card-text {
   font-size: 14px;
   line-height: 20px;
+  letter-spacing: 0.25px;
   color: var(--md-on-surface-variant);
 }
 
@@ -4292,8 +4588,17 @@ main:has(.dialog-layer) {
   align-items: center;
 }
 
-.form-card .field-row .btn {
-  margin-top: 8px;
+/* Buttons side by side, wrapping as the app's FlowRow, each in its 48 px touch height. */
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+/* A chip's 48 px touch target: 8 px above and below its 32 px face. */
+.groups-card .chip {
+  margin: 8px 0;
 }
 
 .chip-form {
@@ -4360,27 +4665,42 @@ main:has(.dialog-layer) {
   display: contents;
 }
 
+/* The colour card: 20 px in, the help in body medium, the swatches 16 px above and below, the
+   note in body small, Reset 8 px under it. */
 .colour-card {
   display: flex;
   flex-direction: column;
-  gap: 16px;
   margin: 0 16px;
-  padding: 16px;
+  padding: 20px;
 }
 
-.colour-help,
-.colour-note {
+.colour-help {
   font-size: 14px;
   line-height: 20px;
+  letter-spacing: 0.25px;
+  color: var(--md-on-surface-variant);
+}
+
+.colour-note {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.4px;
   color: var(--md-on-surface-variant);
 }
 
 .colour-card .btn {
   align-self: flex-start;
+  margin-top: 8px;
 }
 
+/* The app's 48 dp spacer at the end of the profile and an account's page, in place of the page's
+   own room at the bottom. */
 .page-end {
   height: 48px;
+}
+
+.shell:has(> main > .page-end) {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 /* A row that leads somewhere as a whole, with buttons of its own at the end. */

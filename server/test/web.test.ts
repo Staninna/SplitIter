@@ -308,7 +308,7 @@ describe("one colour for the account", () => {
     // Bad input changes nothing.
     const red = await req("POST", "/me/accent", { accent: "custom", custom: "red" });
     expect(red.location).toBeNull();
-    expect(red.text).toContain('class="field hex-field invalid"');
+    expect(red.text).toContain('class="field round hex-field invalid"');
     expect(red.text).toContain('value="red"');
     expect((await req("POST", "/me/accent", { accent: "<script>", custom: "#abcdef", custom_was: "#abcdef" })).location).toContain("err=");
     expect(me().accent).toBe("abcdef");

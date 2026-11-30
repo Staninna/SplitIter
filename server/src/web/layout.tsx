@@ -308,7 +308,9 @@ export function mediumDate(date: string, locale: Locale): string {
 /** A moment as the app writes it: "Nov 28, 2026, 12:00 PM" or "28 nov 2026 12:00". */
 export function mediumDateTime(iso: string, locale: Locale): string {
   const d = new Date(iso);
-  return d.toLocaleString(locale === "nl" ? "nl-NL" : "en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+  const s = d.toLocaleString(locale === "nl" ? "nl-NL" : "en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+  // A narrow no-break space before AM or PM, as Android writes it, so "12:00 PM" never splits.
+  return s.replace(/ ([AP]M)$/, "\u202f$1");
 }
 
 /** "Today", "Yesterday" or "Saturday 14 November", with the year when it isn't this one. */

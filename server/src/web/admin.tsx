@@ -128,16 +128,15 @@ export function adminRoutes() {
             ))}
           </div>
         )}
-        <div class="page-end fab-space"></div>
 
         {dialog === "new" && (
           <Dialog t={t} close={close} icon={icons.personAdd} title={t("admin.new")}>
-            <form method="post" action="/admin/users" id="dialog-form" class="dialog-fields">
+            <form method="post" action="/admin/users" id="dialog-form" class="dialog-fields tight" autocomplete="off">
               <label class="field">
                 <span>{t("admin.name")}</span>
-                <input name="name" required maxlength={60} value={was("name")} autofocus />
+                <input name="name" required maxlength={60} value={was("name")} />
               </label>
-              <label class={typed?.err ? "field invalid" : "field"}>
+              <label class={typed?.err ? "field long-label invalid" : "field long-label"}>
                 <span>{t("admin.email.optional")}</span>
                 <input type="email" name="email" value={was("email")} />
                 {typed?.err && <small class="supporting">{typed.err}</small>}
@@ -216,7 +215,7 @@ export function adminRoutes() {
         <Flash c={c} err={typed?.err} />
         <HeroCard tone={u.disabled ? "zero" : "primary"} deco="cookie12sided" class="person-hero">
           <span class="hero-person">
-            <Avatar name={u.name} id={u.id} size={72} />
+            <Avatar name={u.name} id={u.id} size={72} tone={u.disabled ? "container" : "strong-primary"} />
             <span class="hero-person-text">
               <span class="hero-name">{u.name}</span>
               {u.email && <span class="hero-email">{u.email}</span>}
@@ -231,9 +230,9 @@ export function adminRoutes() {
 
         <SectionHeader>{t("admin.account")}</SectionHeader>
         <FormCard>
-          <form method="post" action={`/admin/users/${u.id}`} class="field-row">
+          <form method="post" action={`/admin/users/${u.id}`} class="field-row" autocomplete="off" data-changed={u.name}>
             <input type="hidden" name="action" value="name" />
-            <label class="field grow">
+            <label class="field round grow">
               <span>{t("admin.name")}</span>
               <input name="name" value={typed?.field === "name" ? typed.value : u.name} required maxlength={60} />
             </label>
@@ -241,9 +240,9 @@ export function adminRoutes() {
               {t("save")}
             </button>
           </form>
-          <form method="post" action={`/admin/users/${u.id}`} class="field-row">
+          <form method="post" action={`/admin/users/${u.id}`} class="field-row" autocomplete="off" data-changed={u.email ?? ""}>
             <input type="hidden" name="action" value="email" />
-            <label class="field grow">
+            <label class="field round grow">
               <span>{t("login.email")}</span>
               <input type="email" name="email" value={typed?.field === "email" ? typed.value : (u.email ?? "")} />
             </label>
@@ -261,7 +260,7 @@ export function adminRoutes() {
               <input type="hidden" name="action" value="enable" />
             </form>
             <Row
-              lead={<IconBadge icon={icons.adminPanelSettings} />}
+              lead={<IconBadge icon={icons.adminPanelSettings} tone="primary" />}
               title={t("admin.makeadmin")}
               sub={t("admin.makeadmin.help")}
               end={u.admin ? <Switch on href={openHref(here, "demote")} label={t("admin.makeadmin")} /> : <Switch on={false} form="admin-on" label={t("admin.makeadmin")} />}
@@ -511,9 +510,9 @@ export function adminRoutes() {
 
         <SectionHeader>{t("admin.group.name")}</SectionHeader>
         <FormCard>
-          <form method="post" action={`/admin/groups/${g.id}`} class="field-row">
+          <form method="post" action={`/admin/groups/${g.id}`} class="field-row" autocomplete="off" data-changed={g.name}>
             <input type="hidden" name="action" value="rename" />
-            <label class="field grow">
+            <label class="field round grow">
               <span>{t("admin.group.name")}</span>
               <input name="name" value={typed?.name ?? g.name} required maxlength={60} />
             </label>

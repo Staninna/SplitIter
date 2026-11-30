@@ -44,14 +44,18 @@ export function DialogIcon({ icon, destructive }: { icon: string; destructive?: 
   );
 }
 
-/** An AlertDialog: icon, title, text or fields, and buttons at the end. */
-export function Dialog(p: { t: T; close: string; icon?: string; destructive?: boolean; title: string; id?: string; children?: Child; class?: string }) {
+/**
+ * An AlertDialog: icon, title, text or fields, and buttons at the end. `lead` takes the icon's
+ * place for something else on top (the colour being picked); the title centres under either.
+ */
+export function Dialog(p: { t: T; close: string; icon?: string; lead?: Child; destructive?: boolean; title: string; id?: string; children?: Child; class?: string }) {
   return (
     <div class="dialog-layer">
       <Scrim close={p.close} t={p.t} dim />
       <div class={`dialog${p.class ? " " + p.class : ""}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title" id={p.id}>
         {p.icon && <DialogIcon icon={p.icon} destructive={p.destructive} />}
-        <h2 class={p.icon ? "dialog-title centred" : "dialog-title"} id="dialog-title">
+        {p.lead && <span class="dialog-icon">{p.lead}</span>}
+        <h2 class={p.icon || p.lead ? "dialog-title centred" : "dialog-title"} id="dialog-title">
           {p.title}
         </h2>
         {p.children}
@@ -121,7 +125,7 @@ export function TextInputDialog(p: {
 }) {
   return (
     <Dialog t={p.t} close={p.close} icon={p.icon ?? icons.edit} title={p.title}>
-      <form method="post" action={p.action} id="dialog-form" class="dialog-fields">
+      <form method="post" action={p.action} id="dialog-form" class="dialog-fields" autocomplete="off">
         {Object.entries(p.fields ?? {}).map(([k, v]) => (
           <input type="hidden" name={k} value={v} />
         ))}
@@ -136,14 +140,19 @@ export function TextInputDialog(p: {
   );
 }
 
-/** The app's LinkDialog: the QR code, what the link is for, the link, Copy, and Close. */
+/**
+ * The app's LinkDialog: a centred title, the QR code on a white card, what the link is for, the
+ * link itself on a tonal surface (wrapping, as the app's text does), Copy and Share, and Close.
+ */
 export function LinkDialog({ t, close, title, explain, url, qr }: { t: T; close: string; title: string; explain: string; url: string; qr: string }) {
   return (
     <Dialog t={t} close={close} title={title} class="link-dialog" id="link">
       <div class="link-body">
         <div class="qr-card" dangerouslySetInnerHTML={{ __html: qr }} />
         <p class="dialog-text centred">{explain}</p>
-        <input class="link-url" value={url} readonly aria-label={title} />
+        <textarea class="link-url" readonly rows={1} aria-label={title} spellcheck={false}>
+          {url}
+        </textarea>
         <div class="link-buttons">
           <button class="btn tonal" type="button" data-copy={url} data-copied={t("copied")}>
             <Icon d={icons.contentCopy} size={18} />
@@ -156,7 +165,7 @@ export function LinkDialog({ t, close, title, explain, url, qr }: { t: T; close:
         </div>
       </div>
       <div class="dialog-actions">
-        <a class="btn text" href={close}>
+        <a class="btn filled" href={close}>
           {t("close")}
         </a>
       </div>

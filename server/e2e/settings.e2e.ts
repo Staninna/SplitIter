@@ -156,6 +156,20 @@ for (const who of ["a normal user", "an admin"] as const) {
       await w.api(acc().token, "PUT", "/api/me/accent", { accent: null });
     });
 
+    test("Back shows the colour the server has, not a swatch picked earlier", async () => {
+      const p = await open();
+      await settle(p, () => p.locator(swatch("00838f")).check({ force: true }));
+      await settle(p, () => p.locator(swatch("d81b60")).check({ force: true }));
+      expect(await colour()).toMatchObject({ mode: "seed", accent: "d81b60" });
+      await p.goBack();
+      await eventually(async () => {
+        expect(new URL(p.url()).pathname).toBe("/me");
+        expect(await checked(p)).toEqual(["d81b60"]);
+        expect(await sheet(p)).toEqual(["/theme/d81b60.css"]);
+      });
+      await w.api(acc().token, "PUT", "/api/me/accent", { accent: null });
+    });
+
     test("any colour, from its dialog, applies, shows chosen and is stored", async () => {
       const p = await open();
       await openDialog(p, ".swatch.custom", "colour");

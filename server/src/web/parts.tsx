@@ -33,7 +33,7 @@ export function Row(p: {
   id?: string;
   wrap?: boolean;
 }) {
-  const cls = `list-item${p.class ? " " + p.class : ""}`;
+  const cls = `list-item seg-row${p.class ? " " + p.class : ""}`;
   const inner = (
     <>
       {p.link && <a class="row-link" href={p.link.href} aria-label={p.link.label}></a>}

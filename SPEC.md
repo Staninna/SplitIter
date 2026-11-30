@@ -323,7 +323,11 @@ admin; other pages have a back arrow. Creating a ledger, an entry or an account 
 The entry forms (an entry, a recurring entry) show a close icon instead, as in the app.
 
 A form the server refuses comes back with what was typed and the reason, in place of a redirect
-that would drop it; the address bar keeps the form's page. The language buttons are a form of their
+that would drop it; the address bar keeps the form's page. As in the app, a dialog's confirm button
+stays off while a field it needs is empty, and the Save next to an account's name or email or a
+group's name stays off until the field differs from what the server has. Fields and swatches on
+the profile and admin pages show what the server has after a save, a reload and Back; the browser
+doesn't put back what was typed or picked before. The language buttons are a form of their
 own and load a whole page. Open tabs refresh the whole page body when another person changes a
 ledger in view, so titles and the FAB follow too; a page with a form being filled in waits.
 

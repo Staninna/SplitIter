@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { Page } from "playwright-core";
 import { translator } from "../src/i18n";
-import { click, flash, type Session, settle, startWorld, TEST_MS, text, type World } from "./harness";
+import { click, eventually, flash, type Session, settle, startWorld, TEST_MS, text, type World } from "./harness";
 
 setDefaultTimeout(TEST_MS);
 const en = translator("en");
@@ -56,6 +56,11 @@ const confirmDialog = (p: Page) => click(p, ".dialog-actions button[type=submit]
 const pill = (p: Page, id: string, label: string) => p.locator(`#user-${id} .tag-pill`, { hasText: label });
 const field = (action: string, name: string) => `form:has(input[name="action"][value="${action}"]) input[name="${name}"]`;
 const save = (action: string) => `form:has(input[name="action"][value="${action}"]) button[type=submit]`;
+/** Presses Save past the page's own check, which keeps it off for a blank or unchanged field, as the app does. */
+async function forceSave(p: Page, action: string) {
+  await p.locator(save(action)).evaluate((b) => ((b as HTMLButtonElement).disabled = false));
+  await click(p, save(action));
+}
 
 describe("access", () => {
   test("a non-admin gets no admin page and no button to it", async () => {
@@ -134,7 +139,8 @@ describe("accounts", () => {
 
     // A blank name comes back with what was typed, and nothing changes.
     await p.fill(field("name", "name"), "  ");
-    await click(p, save("name"));
+    expect(await p.locator(save("name")).isDisabled()).toBe(true);
+    await forceSave(p, "name");
     expect((await flash(p)).err).toBe(en("me.name.invalid"));
     expect(await p.inputValue(field("name", "name"))).toBe("  ");
     expect((await user(id)).name).toBe("Hanna");
@@ -166,6 +172,27 @@ describe("accounts", () => {
     await click(p, ".top-bar .nav-icon");
     expect(await text(p, `#user-${id} .li-title .name`)).toBe("Hanna");
     expect(await text(p, `#user-${id} .sub-line`)).toContain("hanna@example.org");
+  });
+
+  test("a name typed but not saved is gone after leaving and coming Back", async () => {
+    const made = await w.api(w.alex.token, "POST", "/api/admin/users", { name: "Ines" });
+    const id = made.user.id;
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await openAccount(p, id);
+    // Save stays off until the field differs from what the server has, as in the app.
+    expect(await p.locator(save("name")).isDisabled()).toBe(true);
+    await p.fill(field("name", "name"), "Not saved");
+    expect(await p.locator(save("name")).isDisabled()).toBe(false);
+    await click(p, ".top-bar .nav-icon");
+    expect(new URL(p.url()).pathname).toBe("/admin");
+    await p.goBack();
+    await eventually(async () => {
+      expect(new URL(p.url()).pathname).toBe(`/admin/u/${id}`);
+      expect(await p.inputValue(field("name", "name"))).toBe("Ines");
+      expect(await p.locator(save("name")).isDisabled()).toBe(true);
+    });
+    expect((await user(id)).name).toBe("Ines");
   });
 
   test("make admin and back, disable and enable, each with the app's switch", async () => {
@@ -298,7 +325,8 @@ describe("groups", () => {
     expect((await groups()).find((x) => x.id === g.id).name).toBe("Boulderers");
     // A blank name is refused and keeps what was typed.
     await p.fill(field("rename", "name"), " ");
-    await click(p, save("rename"));
+    expect(await p.locator(save("rename")).isDisabled()).toBe(true);
+    await forceSave(p, "rename");
     expect((await flash(p)).err).toBe(en("admin.group.invalid"));
     expect((await groups()).find((x) => x.id === g.id).name).toBe("Boulderers");
 
