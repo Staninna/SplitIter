@@ -630,6 +630,12 @@ button.list-item {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* A row that posts its own form takes the row's colour and corners from the form around it. */
+:where(.list > .row-form) > button.list-item {
+  background: transparent;
+  border-radius: inherit;
+}
+
 /* The app's RadioButton at the end of a row: a 20 px ring, a 10 px dot when chosen. */
 .radio {
   flex: none;
@@ -4067,10 +4073,6 @@ textarea.link-url:focus {
 
 .sheet .list {
   margin: 0 16px;
-}
-
-.sheet .row-form {
-  display: contents;
 }
 
 .sheet-chips {
