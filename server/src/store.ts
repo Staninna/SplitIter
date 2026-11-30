@@ -27,6 +27,8 @@ export interface User {
   /** A sign-in name next to or instead of the email, lower case, see [normAlias]. */
   alias: string | null;
   has_password: boolean;
+  /** Saw the first-run tour, or skipped it: the app and the website show it once per account. */
+  tour_seen: boolean;
   iban: string | null;
   locale: string | null;
   admin: boolean;
@@ -225,6 +227,9 @@ export class Store {
         this.db.exec("UPDATE users SET colour_mode = 'system' WHERE system_colours IS NOT NULL");
       })();
     }
+    // When the account saw or skipped the first-run tour; null shows it on the next home screen.
+    // Accounts from before 0.5 start without it, so everyone sees the tour once.
+    if (!cols.has("tour_seen_at")) this.db.exec("ALTER TABLE users ADD COLUMN tour_seen_at TEXT");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS user_groups (
         id TEXT PRIMARY KEY,
@@ -259,8 +264,16 @@ export class Store {
   // ---- users -------------------------------------------------------------------------------
 
   private userRow = (r: any): User => {
-    const { password_hash, accent: _a, system_colours: _s, system_device: _d, colour_mode: _m, ...rest } = r;
-    return { ...rest, email: r.email ?? null, alias: r.alias ?? null, has_password: !!password_hash, admin: !!r.admin, disabled: !!r.disabled };
+    const { password_hash, accent: _a, system_colours: _s, system_device: _d, colour_mode: _m, tour_seen_at, ...rest } = r;
+    return {
+      ...rest,
+      email: r.email ?? null,
+      alias: r.alias ?? null,
+      has_password: !!password_hash,
+      tour_seen: !!tour_seen_at,
+      admin: !!r.admin,
+      disabled: !!r.disabled,
+    };
   };
 
   userByEmail(email: string): User | null {
@@ -392,6 +405,11 @@ export class Store {
       this.db.query(`UPDATE users SET ${k} = ? WHERE id = ?`).run(value as any, id);
     }
     if (patch.disabled) this.db.query("UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(now(), id);
+  }
+
+  /** Marks the first-run tour as seen (or skipped), or shows it again on the next home screen. */
+  setTourSeen(id: string, seen: boolean) {
+    this.db.query("UPDATE users SET tour_seen_at = ? WHERE id = ?").run(seen ? now() : null, id);
   }
 
   ctx(): Context {

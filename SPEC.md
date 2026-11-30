@@ -341,7 +341,7 @@ back to `Accept-Language`, then English.
 | `POST /api/pair` `{token, device_name}` | `{token, user}`; an invite stays usable until the person joins, a device link is spent; 400 `invalid_invite` |
 | `POST /api/login` `{login, password, device_name}` | `{token, user}`; `login` is an email or an alias; apps up to 0.4 send it as `email`, which still works, with either; 401 `invalid_login` |
 | `POST /api/reset` `{token, password, device_name}` | `{token, user}`; 400 `invalid_reset` |
-| `GET /api/me` / `PATCH /api/me` `{name?, iban?, locale?, alias?}` | `{id, name, email, alias, has_password, setup_required, iban, locale, admin}`; `setup_required` is true while the account has no password; `alias` null or `""` removes it; 422 `invalid_alias`, 409 `alias_taken`, 422 `name_required` when that would leave no sign-in name |
+| `GET /api/me` / `PATCH /api/me` `{name?, iban?, locale?, alias?, tour_seen?}` | `{id, name, email, alias, has_password, setup_required, tour_seen, iban, locale, admin}`; `setup_required` is true while the account has no password; `tour_seen` is false until the account finished or skipped the first-run tour on any device or the website (see First-run tour), and `tour_seen: true\|false` sets it; `alias` null or `""` removes it; 422 `invalid_alias`, 409 `alias_taken`, 422 `name_required` when that would leave no sign-in name |
 | `POST /api/me/setup` `{email?, alias?, password}` | the user, set up; `email` counts only while the account has none; 422 `invalid_email`, `invalid_alias`, `name_required` or `invalid_password` (8 to 200 characters), 409 `email_taken`, `alias_taken` or `already_set_up`; nothing is saved on an error |
 | `POST /api/logout` | `{ok}`; revokes the calling device |
 | `POST /api/me/password` `{current?, new}` | the user; 403 `wrong_password` |
@@ -548,6 +548,15 @@ which open those dialogs (`dialog=received` or `dialog=notreceived`, with `e=` t
 - Reset links (`/reset/…`) open in the app like pairing links: the person picks a new password and
   the phone signs in through `POST /api/reset`.
 - Backup-ready for Seedvault: everything goes in except the photo cache.
+
+## First-run tour
+
+The first time an account reaches its home screen after setup, the app and the website show a
+short tour of four screens: groups, adding an expense, balances and paying back. Skip and Get
+started both end it, and either one sets `tour_seen` on the server, so a person sees it once, on
+whichever device or browser comes first. Accounts from before 0.5 see it once too. The profile has
+"How SplitIter works" to take it again, which ends back on the profile and changes nothing on the
+server. Apps and servers from before 0.5 leave the flag out, and the app then shows no tour.
 
 ## Languages
 

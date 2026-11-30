@@ -903,6 +903,23 @@ describe("devices", () => {
   });
 });
 
+describe("first-run tour", () => {
+  test("shows once per account, whichever device or browser saw it", async () => {
+    const t = await pair("Tara");
+    expect((await call("GET", "/api/me", t.token)).json.tour_seen).toBe(false);
+    const seen = await call("PATCH", "/api/me", t.token, { tour_seen: true });
+    expect(seen.status).toBe(200);
+    expect(seen.json.tour_seen).toBe(true);
+    // A second device of the same account doesn't show it again.
+    const other = await call("POST", "/api/pair", undefined, { token: store.createInvite(t.id), device_name: "second" });
+    expect((await call("GET", "/api/me", other.json.token)).json.tour_seen).toBe(true);
+    expect(store.user(t.id)!.tour_seen).toBe(true);
+    expect((await call("PATCH", "/api/me", t.token, { tour_seen: "yes" })).status).toBe(422);
+    // Another account still has it to come.
+    expect((await call("GET", "/api/me", (await pair("Uri")).token)).json.tour_seen).toBe(false);
+  });
+});
+
 describe("categories and deleting a ledger", () => {
   let n = 0;
   const ev = (ledger: string, token: string, type: string, data: unknown) => call("POST", `/api/ledgers/${ledger}/events`, token, { id: `del-${++n}`, type, data });

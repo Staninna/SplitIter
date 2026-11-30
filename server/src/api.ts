@@ -81,6 +81,8 @@ export const meJson = (u: User) => ({
   has_password: u.has_password,
   // Without a password the account must choose a sign-in name and a password first.
   setup_required: !u.has_password,
+  // False until the account saw or skipped the first-run tour, on any device or the website.
+  tour_seen: u.tour_seen,
   iban: u.iban,
   locale: u.locale,
   admin: u.admin,
@@ -232,6 +234,10 @@ export function api() {
       } catch (e) {
         return errorJson(c, e);
       }
+    }
+    if (b.tour_seen !== undefined) {
+      if (typeof b.tour_seen !== "boolean") return c.json({ error: "invalid", message: "tour_seen must be true or false" }, 422);
+      store.setTourSeen(u.id, b.tour_seen);
     }
     store.updateUser(u.id, patch);
     return c.json(meJson(store.user(u.id)!));
