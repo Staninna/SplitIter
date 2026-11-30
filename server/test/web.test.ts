@@ -122,6 +122,27 @@ describe("website", () => {
     expect(e.versions.length).toBe(2);
     expect(balances(state).get(a)).toBe(-3000);
 
+    // Two payers picked, as the app's avatar toggles do: each says how much.
+    const two = await req("POST", `/l/${ledgerId}/save`, {
+      kind: "expense",
+      title: "Cabin",
+      amount: "100",
+      currency: "EUR",
+      date: "2026-11-21",
+      payer: [s, a],
+      [`pay_${s}`]: "50",
+      [`pay_${a}`]: "50",
+      split_mode: "equal",
+      [`in_${s}`]: "1",
+      [`in_${a}`]: "1",
+    });
+    expect(two.location).toBe(`/l/${ledgerId}`);
+    const cabin = [...state.entries.values()].find((x) => current(x).title === "Cabin")!;
+    expect(current(cabin).payers).toEqual([
+      { member: s, amount: 5000 },
+      { member: a, amount: 5000 },
+    ]);
+
     // A bad form comes back with a message, not a crash.
     const bad = await req("POST", `/l/${ledgerId}/save`, { kind: "expense", title: "X", amount: "abc", currency: "EUR", date: "2026-11-20", payer: s });
     expect(bad.status).toBe(303);
@@ -185,6 +206,9 @@ describe("website", () => {
   test("email and password sign-in", async () => {
     cookie = "";
     expect((await req("POST", "/login", { email: "stan@example.org", password: "nope-nope" })).location).toContain("err=");
+    // A pairing link pasted on the sign-in page goes on to that link's page.
+    expect((await req("GET", "/pair?link=" + encodeURIComponent("https://split.test/invite/abc_123"))).location).toBe("/invite/abc_123");
+    expect((await req("GET", "/pair?link=nonsense")).location).toContain("err=");
     expect((await req("POST", "/login", { email: "STAN@example.org", password: "a-good-password" })).location).toBe("/");
     expect((await req("GET", "/")).status).toBe(200);
   });
@@ -337,11 +361,11 @@ describe("website details", () => {
     for (const p of ["/new", `/l/${id}/add`]) expect((await req("GET", p)).text).not.toContain('class="nav"');
   });
 
-  test("layout keys off the nav and FAB elements, since hx-boost keeps the first page's body classes", async () => {
+  test("layout keys off the FAB element, since hx-boost keeps the first page's body classes", async () => {
     expect((await req("GET", "/")).text).toMatch(/<body hx-boost="true" data-signed-in="1">/);
     const css = readFileSync(join(import.meta.dir, "..", "static", "app.css"), "utf8");
     expect(css).not.toMatch(/body\.[a-z]/);
-    expect(css).toContain("body:has(> .nav) .fab {");
+    expect(css).toContain("body:has(> .fab) .shell {");
     expect(css).not.toMatch(/:has\(> \.(nav|fab)\)[.#]/);
   });
 
@@ -448,7 +472,7 @@ describe("groups on the website", () => {
       expect(forged.location).toContain("err=");
       const made = await req("POST", "/new", { kind: "group", name: "Rent", currency: "EUR", users: [rosa.id] });
       const id = made.location!.split("/").pop()!;
-      const more = (await req("GET", `/l/${id}?tab=more`)).text;
+      const more = (await req("GET", `/l/${id}?tab=members`)).text;
       expect(more).not.toContain(`value="${sam.id}"`);
       const add = await req("POST", `/l/${id}/members`, { user: sam.id });
       expect(add.location).toContain("err=");
@@ -488,7 +512,7 @@ describe("groups on the website", () => {
     };
     expect((await req("POST", `/l/${id}/rules/save`, { ...base, repeat: "" })).location).toContain("err=");
     const before = store.ledgers.get(id)!.entries.size;
-    expect((await req("POST", `/l/${id}/rules/save`, { ...base, repeat: "month" })).location).toBe(`/l/${id}?tab=more`);
+    expect((await req("POST", `/l/${id}/rules/save`, { ...base, repeat: "month" })).location).toBe(`/l/${id}?tab=recurring`);
     const rule = [...store.ledgers.get(id)!.rules.values()].find((r) => r.template.title === "Gym")!;
     expect(rule).toMatchObject({ mode: "confirm", every: "month", start: "2026-12-01" });
     // No entry is added for a rule on its own.
@@ -499,7 +523,7 @@ describe("groups on the website", () => {
     expect(edit).toContain(`name="rule_id" value="${rule.id}"`);
     await req("POST", `/l/${id}/rules/save`, { ...base, rule_id: rule.id, title: "Gym card", repeat: "week", repeat_interval: "2" });
     expect(store.ledgers.get(id)!.rules.get(rule.id)).toMatchObject({ every: "week", interval: 2, template: { title: "Gym card" } });
-    expect((await req("GET", `/l/${id}?tab=more`)).text).toContain(`/l/${id}/rules/${rule.id}/edit`);
+    expect((await req("GET", `/l/${id}?tab=recurring`)).text).toContain(`/l/${id}/rules/${rule.id}/edit`);
   });
 
   test("stats have the app's quick ranges", async () => {
@@ -507,8 +531,8 @@ describe("groups on the website", () => {
     const page = (await req("GET", `/l/${id}?tab=stats`)).text;
     expect(page).toContain("All time");
     expect(page).toContain("This month");
-    expect(page).toMatch(/class="chip active" href="\/l\/[^"]+\?tab=stats" aria-current="page">All time/);
+    expect(page).toMatch(/class="seg active" href="\/l\/[^"]+\?tab=stats" aria-current="page"><span>All time/);
     const year = new Date().toISOString().slice(0, 4);
-    expect((await req("GET", `/l/${id}?tab=stats&from=${year}-01-01`)).text).toMatch(/class="chip active"[^>]*>This year/);
+    expect((await req("GET", `/l/${id}?tab=stats&from=${year}-01-01`)).text).toMatch(/class="seg active"[^>]*><span>This year/);
   });
 });

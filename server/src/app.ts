@@ -74,7 +74,9 @@ export function buildApp(store: Store, config: Config) {
             ? "image/png"
             : name.endsWith(".webmanifest")
               ? "application/manifest+json"
-              : "application/octet-stream";
+              : name.endsWith(".woff2")
+                ? "font/woff2"
+                : "application/octet-stream";
     return file(join(STATIC, name), type);
   });
   // The service worker must live at the root to control every page.

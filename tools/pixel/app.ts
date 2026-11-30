@@ -108,6 +108,27 @@ async function settled(): Promise<Uint8Array> {
   return last;
 }
 
+/**
+ * Drags the content up by `dist` dp without a fling: separate `input motionevent` calls are far
+ * enough apart that the velocity tracker sees the finger stop before it lifts. Compose starts
+ * scrolling after the 8 dp touch slop, so the finger travels that much further.
+ */
+async function drag(dist: number, ins: Insets) {
+  const x = ins.width >> 1;
+  const y0 = Math.round(ins.height * 0.75);
+  const y1 = Math.round(y0 - (dist + 8) * ins.density);
+  const steps = 6;
+  const moves = Array.from({ length: steps }, (_, i) => `input motionevent MOVE ${x} ${Math.round(y0 + ((y1 - y0) * (i + 1)) / steps)}`);
+  adb("shell", [`input motionevent DOWN ${x} ${y0}`, ...moves, `sleep 0.4`, `input motionevent MOVE ${x} ${y1}`, `sleep 0.2`, `input motionevent UP ${x} ${y1}`].join(" && "));
+}
+
+async function capture(s: Screen, ins: Insets) {
+  const shot = read(await settled());
+  writeFileSync(join(job.out, `${s.name}.app.png`), write(crop(shot, 0, ins.top, shot.width, shot.height - ins.top - ins.bottom)));
+  writeFileSync(join(job.out, `${s.name}.app.xml`), dump());
+  console.log(`app: ${s.name}`);
+}
+
 async function home() {
   adb("shell", "am", "force-stop", job.pkg);
   adb("shell", "am", "start", "-W", "-n", activity);
@@ -127,15 +148,27 @@ try {
   // This worktree's build, installed inside the claim: other branches install their own build of
   // the same debug app between claims. -d allows their newer versionCode to be replaced.
   adb("install", "-r", "-d", job.apk);
-  // A fresh install state, paired with the comparison server through the invite link.
+  // A fresh install state: the welcome screen first, then paired with the comparison server
+  // through the invite link.
   await clearData();
+  for (const s of job.screens.filter((x) => x.signedOut)) {
+    rmSync(join(job.out, `${s.name}.app.png`), { force: true });
+    try {
+      adb("shell", "am", "start", "-W", "-n", activity);
+      await waitFor("pair_link");
+      await capture(s, ins);
+    } catch (e) {
+      console.error(`app: ${s.name} failed: ${(e as Error).message}`);
+    }
+  }
+  adb("shell", "am", "force-stop", job.pkg);
   adb("shell", "pm", "grant", job.pkg, "android.permission.POST_NOTIFICATIONS");
   adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", job.invite, "-n", activity);
   await tap((await waitFor("pair_button")).id, ins);
   await waitFor(`new_ledger`);
   await sleep(1500);
 
-  for (const s of job.screens) {
+  for (const s of job.screens.filter((x) => !x.signedOut)) {
     // A screen that fails must not leave an older capture to compare against.
     rmSync(join(job.out, `${s.name}.app.png`), { force: true });
     try {
@@ -144,10 +177,11 @@ try {
         await tap(step, ins);
         await sleep(500);
       }
-      const shot = read(await settled());
-      writeFileSync(join(job.out, `${s.name}.app.png`), write(crop(shot, 0, ins.top, shot.width, shot.height - ins.top - ins.bottom)));
-      writeFileSync(join(job.out, `${s.name}.app.xml`), dump());
-      console.log(`app: ${s.name}`);
+      if (s.scroll) {
+        await settled();
+        await drag(s.scroll, ins);
+      }
+      await capture(s, ins);
     } catch (e) {
       console.error(`app: ${s.name} failed: ${(e as Error).message}`);
     }

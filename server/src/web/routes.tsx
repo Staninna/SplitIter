@@ -9,11 +9,11 @@ import { pairingUrl, resetUrl } from "../api";
 import { DomainError } from "../domain";
 import { COOKIE, clientIp, deviceName, type Env, normIban, prettyIban, rateLimited } from "../http";
 import { type T, translator } from "../i18n";
-import { isCurrency } from "../money";
-import { ledgerSummary, people } from "../present";
+import { format, isCurrency } from "../money";
+import { ledgerSummary, people, peopleTotals } from "../present";
 import { type Group, newId } from "../store";
 import { normAccent, pageTheme } from "../theme";
-import { Avatar, BalanceEnd, Empty, Icon, icons, Notice, Page, relTime } from "./layout";
+import { Avatar, BalanceEnd, Empty, HeroCard, HeroChip, Icon, icons, mediumDateTime, moneyTone, Notice, Page, relTime, SectionHeader } from "./layout";
 import { ledgerRoutes } from "./ledger";
 
 export type WebCtx = Context<Env>;
@@ -144,12 +144,22 @@ function UserGroups({ t, user, groups, mine }: { t: T; user: { id: string; name:
   );
 }
 
-function Hero({ title, children }: { title: string; children?: any }) {
+/**
+ * The welcome pages (the app's WelcomeScreen): its mark, the name in display type, a line of text
+ * and the page's own form under it.
+ */
+function Hero({ title, text, children }: { title: string; text?: string; children?: any }) {
   return (
     <section class="welcome">
-      <img src="/static/icon.svg" width="88" height="88" alt="" class="welcome-icon" />
+      <span class="welcome-art" aria-hidden="true">
+        <span class="w-clover sh-clover4leaf"></span>
+        <span class="w-sun sh-sunny"></span>
+        <span class="w-dot"></span>
+        <span class="w-cookie sh-cookie9sided">€</span>
+      </span>
       <h1 class="welcome-title">{title}</h1>
-      <div class="card welcome-card stack">{children}</div>
+      {text && <p class="welcome-text">{text}</p>}
+      {children}
     </section>
   );
 }
@@ -161,36 +171,71 @@ export function web() {
   app.get("/login", (c) => {
     if (c.get("user")) return c.redirect("/", 303);
     const t = tr(c);
+    const email = c.req.query("mode") === "email";
     return c.html(
       <Page {...base(c)} title={t("login.title")} nav={null} bare>
-        <Hero title={t("login.title")}>
+        <Hero title={t("app")} text={t("welcome.text")}>
           <Flash c={c} />
-          <form method="post" action="/login" class="stack" hx-boost="false">
-            <label class="field">
-              <span>{t("login.email")}</span>
-              <input type="email" name="email" autocomplete="username" required autofocus />
+          <input type="radio" name="mode" id="mode-link" class="mode-input" checked={!email} />
+          <input type="radio" name="mode" id="mode-email" class="mode-input" checked={email} />
+          <div class="segmented" role="radiogroup" aria-label={t("login.title")}>
+            <label class="seg mode-link" for="mode-link">
+              <span>{t("welcome.mode.link")}</span>
             </label>
-            <label class="field">
-              <span>{t("login.password")}</span>
-              <input type="password" name="password" autocomplete="current-password" required />
+            <label class="seg mode-email" for="mode-email">
+              <span>{t("welcome.mode.email")}</span>
             </label>
+          </div>
+          <form method="get" action="/pair" class="welcome-mode by-link">
+            <div class="welcome-card">
+              <label class="field with-icon">
+                <span>{t("welcome.link")}</span>
+                <input name="link" inputmode="url" autocomplete="off" required placeholder={new URL(c.get("config").publicUrl).origin + "/invite/…"} />
+                <Icon d={icons.link} />
+              </label>
+            </div>
+            <button class="btn filled wide" type="submit">
+              {t("welcome.pair")}
+            </button>
+            <p class="welcome-hint">{t("welcome.hint")}</p>
+          </form>
+          <form method="post" action="/login" class="welcome-mode by-email" hx-boost="false">
+            <div class="welcome-card">
+              <label class="field with-icon">
+                <span>{t("login.email")}</span>
+                <input type="email" name="email" autocomplete="username" required />
+                <Icon d={icons.email} />
+              </label>
+              <label class="field with-icon">
+                <span>{t("login.password")}</span>
+                <input type="password" name="password" autocomplete="current-password" required />
+                <Icon d={icons.lock} />
+              </label>
+            </div>
             <button class="btn filled wide" type="submit">
               {t("login.button")}
             </button>
+            <p class="welcome-hint">{t("login.help")}</p>
           </form>
-          <p class="muted small">{t("login.help")}</p>
         </Hero>
       </Page>,
     );
+  });
+
+  // A pairing link pasted on the sign-in page: on to its own page.
+  app.get("/pair", (c) => {
+    const token = (c.req.query("link") ?? "").trim().match(/\/invite\/([A-Za-z0-9_-]+)/)?.[1];
+    if (!token) return back(c, "/login", { err: tr(c)("welcome.badlink") });
+    return c.redirect(`/invite/${token}`, 303);
   });
 
   app.post("/login", async (c) => {
     const t = tr(c);
     const f = await c.req.formData();
     const email = String(f.get("email") ?? "").trim().toLowerCase();
-    if (rateLimited("login:" + clientIp(c), 10) || rateLimited("login:" + email, 10)) return back(c, "/login", { err: t("login.slow") });
+    if (rateLimited("login:" + clientIp(c), 10) || rateLimited("login:" + email, 10)) return back(c, "/login?mode=email", { err: t("login.slow") });
     const r = await c.get("store").login(email, String(f.get("password") ?? ""), deviceName(c.req.header("user-agent")));
-    if (!r) return back(c, "/login", { err: t("login.wrong") });
+    if (!r) return back(c, "/login?mode=email", { err: t("login.wrong") });
     signIn(c, r.token);
     return c.redirect("/", 303);
   });
@@ -208,16 +253,15 @@ export function web() {
     const u = c.get("store").inviteUser(token, "pair");
     return c.html(
       <Page {...base(c)} title={t("pair.title")} nav={null} bare>
-        <Hero title={t("pair.title")}>
+        <Hero title={t("app")} text={u ? t("pair.text", { name: u.name }) : undefined}>
           {u ? (
             <>
-              <p class="lead">{t("pair.text", { name: u.name })}</p>
               <form method="post" action={`/invite/${token}`} hx-boost="false">
                 <button class="btn filled wide" type="submit">
                   {t("pair.button")}
                 </button>
               </form>
-              <p class="muted small">{t("pair.android")}</p>
+              <p class="welcome-hint">{t("pair.android")}</p>
             </>
           ) : (
             <Notice kind="error">{t("pair.invalid")}</Notice>
@@ -241,17 +285,19 @@ export function web() {
     const u = c.get("store").inviteUser(token, "reset");
     return c.html(
       <Page {...base(c)} title={t("reset.title")} nav={null} bare>
-        <Hero title={t("reset.title")}>
+        <Hero title={t("app")} text={u ? t("reset.text", { name: u.name }) : undefined}>
           <Flash c={c} />
           {u ? (
             <>
-              <p class="lead">{t("reset.text", { name: u.name })}</p>
-              <form method="post" action={`/reset/${token}`} class="stack" hx-boost="false">
+              <form method="post" action={`/reset/${token}`} class="welcome-mode" hx-boost="false">
                 <input type="hidden" name="username" value={u.email ?? u.name} autocomplete="username" />
-                <label class="field">
-                  <span>{t("me.password.new")}</span>
-                  <input type="password" name="password" minlength={8} autocomplete="new-password" required autofocus />
-                </label>
+                <div class="welcome-card">
+                  <label class="field with-icon">
+                    <span>{t("me.password.new")}</span>
+                    <input type="password" name="password" minlength={8} autocomplete="new-password" required />
+                    <Icon d={icons.lock} />
+                  </label>
+                </div>
                 <button class="btn filled wide" type="submit">
                   {t("reset.button")}
                 </button>
@@ -298,53 +344,98 @@ export function web() {
     const ppl = people(store, u.id);
     const Row = ({ l }: { l: (typeof all)[number] }) => (
       <a class="list-item" href={`/l/${l.id}`}>
-        <Avatar name={l.name} square={l.kind === "group"} />
+        <Avatar name={l.name} id={l.kind === "group" ? l.id : l.name} letters={l.kind === "group" ? 2 : 1} size={48} />
         <span class="li-main">
           <span class="li-title">{l.name}</span>
-          <span class="li-sub">
-            {l.kind === "group" ? membersText(t, l.members) : t("home.direct")}
-          </span>
+          <span class="li-sub">{l.kind === "group" ? membersText(t, l.members) : t("ledger.direct")}</span>
         </span>
         <BalanceEnd amount={l.balance} currency={l.currency} locale={locale} t={t} />
       </a>
     );
+    // Your net over everyone, per currency, biggest first, as the app gets it from /api/people/totals.
+    const sorted = peopleTotals(store, u.id).map((x) => [x.currency, x.amount] as const);
+    const main = sorted[0];
+    const owedBy = ppl.filter((p) => p.totals.some((x) => x.amount > 0)).length;
+    const owedTo = ppl.filter((p) => p.totals.some((x) => x.amount < 0)).length;
+    const plural = (key: string, n: number) => t(n === 1 ? `${key}.one` : key, { n });
+    const actions = (
+      <>
+        {u.admin && (
+          <a class="icon-btn" href="/admin" aria-label={t("admin.title")} title={t("admin.title")}>
+            <Icon d={icons.adminPanelSettings} />
+          </a>
+        )}
+        <a class="icon-btn profile-btn" href="/me" aria-label={t("me.profile")} title={t("me.profile")}>
+          <Avatar name={u.name} size={36} />
+        </a>
+      </>
+    );
     return c.html(
-      <Page {...base(c)} title={t("home.title")} nav="home" fab={{ href: "/new", label: t("nav.newledger") }}>
+      <Page {...base(c)} title={t("app")} subtitle={u.name} nav="home" actions={actions} fab={{ href: "/new", label: t("nav.newledger") }}>
         {c.req.query("welcome") && <Notice kind="ok">{t("pair.done")}</Notice>}
         <Flash c={c} />
-        {all.length === 0 && <Empty icon={icons.people} title={t("home.empty.title")} text={t("home.empty")} />}
-        {active.length > 0 && <div class="list">{active.map((l) => <Row l={l} />)}</div>}
-        {all.length > 0 && (
-          <section class="group">
-            <h2 class="section">{t("home.people")}</h2>
-            {ppl.length === 0 ? (
-              <p class="quiet">{t("home.people.empty")}</p>
-            ) : (
-              <div class="list">
-                {ppl.map((p) => (
-                  <div class="list-item">
-                    <Avatar name={p.name} />
-                    <span class="li-main">
-                      <span class="li-title">{p.name}</span>
-                    </span>
-                    <span class="li-stack">
-                      {p.totals.map((x) => (
-                        <BalanceEnd amount={x.amount} currency={x.currency} locale={locale} t={t} />
-                      ))}
-                    </span>
+        <HeroCard tone="primary" class="home-hero">
+          {main ? (
+            <>
+              <span class="hero-label">{t(main[1] > 0 ? "hero.get" : "hero.owe")}</span>
+              <span class="hero-amount">{format(Math.abs(main[1]), main[0], locale)}</span>
+              {sorted.slice(1).map(([cur, a]) => (
+                <span class="hero-more">{(a > 0 ? "+" : "-") + format(Math.abs(a), cur, locale)}</span>
+              ))}
+            </>
+          ) : (
+            <span class="hero-headline large">{t("home.allsettled")}</span>
+          )}
+          {owedBy + owedTo > 0 && (
+            <span class="hero-chips">
+              {owedBy > 0 && <HeroChip icon={icons.southWest}>{plural("hero.oweyou", owedBy)}</HeroChip>}
+              {owedTo > 0 && <HeroChip icon={icons.northEast}>{plural("hero.youowe", owedTo)}</HeroChip>}
+            </span>
+          )}
+        </HeroCard>
+        {ppl.length > 0 && (
+          <>
+            <SectionHeader>{t("home.people")}</SectionHeader>
+            <div class="people-row">
+              {ppl.map((p) => {
+                const first = p.totals[0]?.amount ?? 0;
+                const oneSign = p.totals.every((x) => x.amount > 0 === first > 0);
+                const spoken = p.totals
+                  .map((x) => t(x.amount > 0 ? "person.owesyou.long" : "person.youowe.long", { name: p.name, amount: format(Math.abs(x.amount), x.currency, locale) }))
+                  .join(". ");
+                return (
+                  <div class="person-card" role="group" aria-label={spoken}>
+                    <Avatar name={p.name} size={56} />
+                    <span class="person-name">{p.name}</span>
+                    {p.totals.map((x) => (
+                      <span class={`person-amount ${moneyTone(x.amount)}`}>{format(Math.abs(x.amount), x.currency, locale)}</span>
+                    ))}
+                    {oneSign && first !== 0 && <span class="person-caption">{t(first > 0 ? "person.owesyou" : "person.youowe")}</span>}
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
+                );
+              })}
+            </div>
+          </>
         )}
+        <SectionHeader>{t("home.ledgers")}</SectionHeader>
+        {active.length === 0 && <Empty icon={icons.groups} title={t("home.empty.title")} text={t("home.empty")} />}
+        {active.length > 0 && <div class="list">{active.map((l) => <Row l={l} />)}</div>}
         {archived.length > 0 && (
-          <details class="archived group">
-            <summary class="section">
-              {t("home.archived")} ({archived.length})
-              <Icon d={icons.chevron} size={20} />
+          <details class="list archived">
+            <summary class="list-item">
+              <Icon d={icons.inventory2} />
+              <span class="li-main">
+                <span class="li-title">
+                  {t("home.archived")} ({archived.length})
+                </span>
+              </span>
+              <span class="expand-icon">
+                <Icon d={icons.expandMore} />
+              </span>
             </summary>
-            <div class="list">{archived.map((l) => <Row l={l} />)}</div>
+            {archived.map((l) => (
+              <Row l={l} />
+            ))}
           </details>
         )}
       </Page>,
@@ -359,97 +450,77 @@ export function web() {
     const others = store.pickable(u.id);
     const kind = c.req.query("kind") === "direct" ? "direct" : "group";
     return c.html(
-      <Page {...base(c)} title={t("new.title")} nav={null} back="/" close>
+      <Page {...base(c)} title={t("new.title")} nav={null} back="/">
         <Flash c={c} />
-        <nav class="segmented" aria-label={t("new.title")}>
-          <a class={kind === "group" ? "seg active" : "seg"} href="/new?kind=group" aria-current={kind === "group" ? "page" : undefined}>
-            <Icon d={icons.check} size={18} />
-            {t("new.group")}
-          </a>
-          <a class={kind === "direct" ? "seg active" : "seg"} href="/new?kind=direct" aria-current={kind === "direct" ? "page" : undefined}>
-            <Icon d={icons.check} size={18} />
-            {t("new.direct")}
-          </a>
-        </nav>
-        <p class="quiet">{kind === "group" ? t("new.group.help") : t("new.direct.help")}</p>
-        <form method="post" action="/new" class="stack">
+        <form method="post" action="/new" class="new-form">
           <input type="hidden" name="kind" value={kind} />
-          <div class="card stack">
-            {kind === "group" && (
-              <label class="field">
-                <span>{t("new.name")}</span>
-                <input name="name" required maxlength={100} placeholder={t("new.name.placeholder")} autofocus />
-              </label>
-            )}
-            <label class="field">
-              <span>{t("new.currency")}</span>
-              <select name="currency">
-                {CURRENCIES.map((x) => (
-                  <option value={x} selected={x === "EUR"}>
-                    {x}
-                  </option>
-                ))}
-              </select>
+          <nav class="segmented" aria-label={t("new.title")}>
+            <a class={kind === "group" ? "seg active" : "seg"} href="/new?kind=group" aria-current={kind === "group" ? "page" : undefined}>
+              <span>{t("new.group")}</span>
+            </a>
+            <a class={kind === "direct" ? "seg active" : "seg"} href="/new?kind=direct" aria-current={kind === "direct" ? "page" : undefined}>
+              <span>{t("new.direct")}</span>
+            </a>
+          </nav>
+          <p class="t-body-m muted">{kind === "group" ? t("new.group.help") : t("new.direct.help")}</p>
+          {kind === "group" && (
+            <label class="field new-name">
+              <span>{t("new.name")}</span>
+              <input name="name" required maxlength={100} />
             </label>
-          </div>
+          )}
+          <label class="field new-currency">
+            <span>{t("new.currency")}</span>
+            <select name="currency">
+              {CURRENCIES.map((x) => (
+                <option value={x} selected={x === "EUR"}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          </label>
           {kind === "group" ? (
             <>
-              <h2 class="section">{t("new.people")}</h2>
-              <div class="list">
-                <label class="list-item check-item">
-                  <Avatar name={u.name} />
-                  <span class="li-main">
-                    <span class="li-title">{u.name}</span>
-                    <span class="li-sub">{t("you.cap")}</span>
-                  </span>
-                  <input type="checkbox" checked disabled />
+              <span class="field-label">{t("new.members")}</span>
+              <p class="t-body-m">{t("new.youarein", { name: u.name })}</p>
+              {others.length === 0 && <NobodyToPick t={t} />}
+              {others.map((o) => (
+                <label class="check-row">
+                  <input type="checkbox" name="users" value={o.id} />
+                  <span>{o.name}</span>
                 </label>
-                {others.length === 0 && (
-                  <div class="list-item">
-                    <NobodyToPick t={t} />
-                  </div>
-                )}
-                {others.map((o) => (
-                  <label class="list-item check-item">
-                    <Avatar name={o.name} />
-                    <span class="li-main">
-                      <span class="li-title">{o.name}</span>
-                    </span>
-                    <input type="checkbox" name="users" value={o.id} />
-                  </label>
-                ))}
-              </div>
-              <div class="card stack">
-                <label class="field">
-                  <span>{t("new.guests")}</span>
-                  <textarea name="guests" rows={3}></textarea>
+              ))}
+              <span class="field-label">{t("new.guests")}</span>
+              <p class="t-body-s muted">{t("new.guests.help")}</p>
+              <div class="guest-row">
+                <label class="field grow">
+                  <span>{t("new.name")}</span>
+                  <textarea name="guests" rows={1}></textarea>
                 </label>
-                <small class="help">{t("new.guests.help")}</small>
+                <span class="icon-btn" aria-hidden="true">
+                  <Icon d={icons.add} />
+                </span>
               </div>
             </>
           ) : (
-            <div class="card stack">
+            <>
+              <span class="field-label">{t("new.with")}</span>
               {others.length === 0 && <NobodyToPick t={t} />}
-              <label class="field" hidden={others.length === 0}>
-                <span>{t("new.with")}</span>
-                <select name="with">
-                  <option value="">{t("new.with.pick")}</option>
-                  {others.map((o) => (
-                    <option value={o.id}>{o.name}</option>
-                  ))}
-                </select>
-              </label>
+              {others.map((o) => (
+                <label class="check-row">
+                  <input type="radio" name="with" value={o.id} />
+                  <span>{o.name}</span>
+                </label>
+              ))}
               <label class="field">
                 <span>{t("new.with.guest")}</span>
                 <input name="guest" maxlength={60} />
               </label>
-            </div>
+            </>
           )}
-          <div class="form-bar">
-            <button class="btn filled wide" type="submit">
-              {t("create")}
-            </button>
-          </div>
+          <button class="btn filled create-btn" type="submit">
+            {t("create")}
+          </button>
         </form>
       </Page>,
     );
@@ -506,98 +577,74 @@ export function web() {
     // With system colours on, no swatch here is the current one.
     const preset = system ? null : ACCENTS.find((a) => a.hex === (accent ?? ACCENTS[0].hex));
     const sourceName = system?.device ? (store.deviceName(system.device) ?? "?") : "?";
+    const publicUrl = c.get("config").publicUrl;
+    const languages = [
+      { value: "", label: t("me.language.browser") },
+      { value: "en", label: "English" },
+      { value: "nl", label: "Nederlands" },
+    ];
     return c.html(
-      <Page
-        {...base(c)}
-        title={t("me.title")}
-        nav="me"
-        actions={
-          <form method="post" action="/logout" hx-boost="false">
-            <button class="btn text" type="submit" title={t("me.logout")}>
-              <Icon d={icons.logout} size={18} />
-              {t("me.logout.short")}
-            </button>
-          </form>
-        }
-      >
+      <Page {...base(c)} title={t("me.profile")} nav="me" back="/">
         <Flash c={c} />
-        <section class="profile-head">
-          <Avatar name={u.name} size="l" />
-          <div class="profile-text">
-            <h2 class="profile-name">{u.name}</h2>
-            {u.email && <span class="li-sub">{u.email}</span>}
-          </div>
-          {u.admin && <span class="chip small">{t("admin.admin")}</span>}
-        </section>
-
-        <section class="group">
-          <h2 class="section">{t("me.profile")}</h2>
-          <form method="post" action="/me" class="card stack">
+        <form method="post" action="/me" class="profile-form">
+          <h2 class="section-title">{t("me.you")}</h2>
+          <div class="pad stack-tight">
             <label class="field">
-              <span>{t("me.name")}</span>
+              <span>{t("me.yourname")}</span>
               <input name="name" value={u.name} required maxlength={60} autocomplete="name" />
             </label>
-            <div class="stack-tight">
-              <label class="field">
-                <span>{t("me.iban")}</span>
-                <input name="iban" value={u.iban ? prettyIban(u.iban) : ""} autocomplete="off" spellcheck={false} placeholder="NL00 BANK 0123 4567 89" />
-              </label>
-              <small class="help">{t("me.iban.help")}</small>
-            </div>
             <label class="field">
-              <span>{t("me.language")}</span>
-              <select name="locale">
-                <option value="" selected={!u.locale}>
-                  {t("me.language.auto")}
-                </option>
-                <option value="en" selected={u.locale === "en"}>
-                  English
-                </option>
-                <option value="nl" selected={u.locale === "nl"}>
-                  Nederlands
-                </option>
-              </select>
+              <span>{t("me.iban")}</span>
+              <input name="iban" value={u.iban ? prettyIban(u.iban) : ""} autocomplete="off" spellcheck={false} />
+              <small class="supporting">{t("me.iban.hint")}</small>
             </label>
-            <div class="actions-end">
+            {u.email && <p class="t-body-m">{t("me.email", { email: u.email })}</p>}
+            <div>
               <button class="btn filled" type="submit">
                 {t("save")}
               </button>
             </div>
-          </form>
-        </section>
+          </div>
+          <h2 class="section-title">{t("me.language")}</h2>
+          <div class="segmented pad-x" role="radiogroup" aria-label={t("me.language")}>
+            {languages.map((l) => (
+              <button class={(u.locale ?? "") === l.value ? "seg active" : "seg"} type="submit" name="locale" value={l.value} aria-pressed={(u.locale ?? "") === l.value ? "true" : "false"}>
+                <span>{l.label}</span>
+              </button>
+            ))}
+          </div>
+          {/* After the language buttons, so a pressed one comes first in the form data. */}
+          <input type="hidden" name="locale" value={u.locale ?? ""} />
+        </form>
 
-        <section class="group" id="colour">
-          <h2 class="section">{t("me.colour")}</h2>
-          <form method="post" action="/me/accent" class="card stack accent-form" hx-boost="false">
-            <p class="help">{t("me.colour.help")}</p>
-            {system ? (
-              <div class="system-colours" id="system-colours">
-                <span class="system-dot" aria-hidden="true">
-                  <Icon d={icons.device} size={20} />
-                </span>
-                <span class="li-main">
-                  <span class="li-title">{t("me.colour.system")}</span>
-                  <span class="li-sub wrap">{t("me.colour.system.from", { device: sourceName })}</span>
-                </span>
-              </div>
-            ) : (
-              <p class="help">{t("me.colour.system.phone")}</p>
-            )}
+        <form method="post" action="/me/accent" class="accent-form" id="colour" hx-boost="false">
+          <h2 class="section-title">{t("me.colour")}</h2>
+          <div class="pad">
+            <p class="t-body-s muted">{t("me.colour.help")}</p>
             <div class="swatches" role="radiogroup" aria-label={t("me.colour")}>
+              <span class={system ? "swatch system chosen" : "swatch system"} title={t("me.colour.system.phone")} aria-label={t("colour.system")}>
+                <Icon d={system ? icons.check : icons.wallpaper} />
+              </span>
               {ACCENTS.map((a, i) => (
                 <label class={`swatch sw-${a.hex}`} title={t(a.label)}>
                   <input type="radio" name="accent" value={i === 0 ? "" : a.hex} checked={preset?.hex === a.hex} aria-label={t(a.label)} />
-                  <Icon d={icons.check} size={20} />
+                  <Icon d={icons.check} />
                 </label>
               ))}
-              <label class="swatch custom" title={t("me.colour.custom")}>
+              <label class={!system && !preset ? "swatch custom chosen" : "swatch custom"} title={t("me.colour.custom")}>
                 <input type="radio" name="accent" value="custom" checked={!system && !preset} aria-label={t("me.colour.custom")} />
                 <input type="color" name="custom" value={"#" + (accent ?? ACCENTS[0].hex)} aria-label={t("me.colour.custom")} />
                 <input type="hidden" name="custom_was" value={"#" + (accent ?? ACCENTS[0].hex)} />
+                <Icon d={!system && !preset ? icons.check : icons.palette} />
               </label>
             </div>
-            <div class="actions-end">
-              <button class="btn filled" type="submit">
+            {system && (
+              <p class="t-body-s muted" id="system-colours">
+                {t("me.colour.system")}. {t("me.colour.system.from", { device: sourceName })}
+              </p>
+            )}
+            <div class="accent-actions">
+              <button class="btn filled accent-save" type="submit">
                 {t("me.colour.save")}
               </button>
               {(accent || system) && (
@@ -606,110 +653,100 @@ export function web() {
                 </button>
               )}
             </div>
-          </form>
-        </section>
+          </div>
+        </form>
 
-        <section class="group">
-          <h2 class="section">{t("me.signin")}</h2>
-          {u.email ? (
-            <form method="post" action="/me/password" class="card stack" hx-boost="false">
-              <p class="help">{t("me.signin.email", { email: u.email })}</p>
-              <input type="hidden" name="username" value={u.email} autocomplete="username" />
-              {u.has_password && (
-                <label class="field">
-                  <span>{t("me.password.current")}</span>
-                  <input type="password" name="current" autocomplete="current-password" required />
-                </label>
-              )}
+        <h2 class="section-title">{t("me.push")}</h2>
+        <div
+          class="plain-item three-line push-row"
+          id="push-card"
+          data-on={t("me.push.turnon")}
+          data-off={t("me.push.turnoff")}
+          data-help={t("me.push.help")}
+          data-unsupported={t("me.push.unsupported")}
+          data-blocked={t("me.push.blocked")}
+          data-enabled={t("me.push.enabled")}
+        >
+          <span class="lead">
+            <Icon d={icons.notifications} />
+          </span>
+          <span class="li-main">
+            <span class="li-title">{t("me.push.item")}</span>
+            <span class="li-sub wrap" id="push-status">
+              {t("me.push.help")}
+            </span>
+          </span>
+          <button class="btn tonal" type="button" id="push-toggle" hidden>
+            {t("me.push.turnon")}
+          </button>
+        </div>
+
+        <h2 class="section-title">{t("me.password.title")}</h2>
+        {u.email ? (
+          <form method="post" action="/me/password" class="pad stack-tight" hx-boost="false">
+            <p class="t-body-s muted">{t(u.has_password ? "me.password.changeexplain" : "me.password.setexplain")}</p>
+            <input type="hidden" name="username" value={u.email} autocomplete="username" />
+            {u.has_password && (
               <label class="field">
-                <span>{t("me.password.new")}</span>
-                <input type="password" name="new" minlength={8} autocomplete="new-password" required />
+                <span>{t("me.password.current")}</span>
+                <input type="password" name="current" autocomplete="current-password" required />
               </label>
-              <div class="actions-end">
-                <button class="btn tonal" type="submit">
-                  {u.has_password ? t("me.password.change") : t("me.password.set")}
-                </button>
-              </div>
-            </form>
-          ) : (
-            <div class="card info-row">
-              <Icon d={icons.key} />
-              <p>{t("me.signin.noemail")}</p>
-            </div>
-          )}
-        </section>
-
-        <section class="group">
-          <h2 class="section">{t("me.push")}</h2>
-          <div
-            class="list"
-            id="push-card"
-            data-on={t("me.push.turnon")}
-            data-off={t("me.push.turnoff")}
-            data-help={t("me.push.help")}
-            data-unsupported={t("me.push.unsupported")}
-            data-blocked={t("me.push.blocked")}
-            data-enabled={t("me.push.enabled")}
-          >
-            <div class="list-item">
-              <span class="lead-icon">
-                <Icon d={icons.bell} />
-              </span>
-              <span class="li-main">
-                <span class="li-title">{t("me.push.item")}</span>
-                <span class="li-sub wrap" id="push-status">
-                  {t("me.push.help")}
-                </span>
-              </span>
-              <button class="btn tonal small" type="button" id="push-toggle" hidden>
-                {t("me.push.turnon")}
+            )}
+            <label class="field">
+              <span>{t("me.password.newshort")}</span>
+              <input type="password" name="new" minlength={8} autocomplete="new-password" required />
+              <small class="supporting">{t("me.password.rule")}</small>
+            </label>
+            <div>
+              <button class="btn outlined" type="submit">
+                {u.has_password ? t("me.password.change") : t("me.password.set")}
               </button>
             </div>
-          </div>
-        </section>
+          </form>
+        ) : (
+          <p class="pad t-body-m muted">{t("me.signin.noemail")}</p>
+        )}
 
-        <section class="group">
-          <h2 class="section">{t("me.devices")}</h2>
-          <div class="list">
-            {devices.map((d) => (
-              <div class="list-item">
-                <span class="lead-icon">
-                  <Icon d={icons.device} />
-                </span>
-                <span class="li-main">
-                  <span class="li-title">{d.name}</span>
-                  <span class="li-sub">
-                    {d.id === device.id ? t("me.device.this") : t("me.device.seen", { time: relTime(d.last_seen_at ?? d.created_at, locale) })}
-                  </span>
-                </span>
-                {d.id !== device.id && (
-                  <form method="post" action={`/me/devices/${d.id}/revoke`}>
-                    <button class="btn text small" type="submit">
-                      {t("me.device.revoke")}
-                    </button>
-                  </form>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section class="group" id="pair">
-          <h2 class="section">{t("me.pair")}</h2>
-          <div class="card stack">
-            <p class="help">{t("me.pair.help")}</p>
-            {link ? (
+        <h2 class="section-title">{t("me.devices")}</h2>
+        <div class="plain-list">
+          {devices.map((d) => (
+            <div class="plain-item two-line">
+              <span class="li-main">
+                <span class="li-title">{d.id === device.id ? t("me.device.thisname", { name: d.name }) : d.name}</span>
+                <span class="li-sub">{t("me.device.lastused", { time: mediumDateTime(d.last_seen_at ?? d.created_at, locale) })}</span>
+              </span>
+              {d.id === device.id ? (
+                <form method="post" action="/logout" hx-boost="false">
+                  <button class="btn text" type="submit" title={t("me.logout")}>
+                    {t("me.logout.short")}
+                  </button>
+                </form>
+              ) : (
+                <form method="post" action={`/me/devices/${d.id}/revoke`}>
+                  <button class="btn text" type="submit">
+                    {t("me.device.revokeshort")}
+                  </button>
+                </form>
+              )}
+            </div>
+          ))}
+        </div>
+        <div class="tab-action" id="pair">
+          {link ? (
+            <div class="card stack pair-card">
+              <p class="help">{t("me.pair.help")}</p>
               <LinkBox url={link} t={t} qr={await qrSvg(link)} />
-            ) : (
-              <form method="post" action="/me/invite" class="actions-end">
-                <button class="btn tonal" type="submit">
-                  <Icon d={icons.link} size={18} />
-                  {t("me.pair.make")}
-                </button>
-              </form>
-            )}
-          </div>
-        </section>
+            </div>
+          ) : (
+            <form method="post" action="/me/invite">
+              <button class="btn tonal" type="submit">
+                {t("me.pair.button")}
+              </button>
+            </form>
+          )}
+        </div>
+        <h2 class="section-title">{t("me.server")}</h2>
+        <p class="pad t-body-m server-url">{publicUrl}</p>
       </Page>,
     );
   });
@@ -804,7 +841,7 @@ export function web() {
     const groups = store.groups();
     const users = store.users();
     return c.html(
-      <Page {...base(c)} title={t("admin.title")} nav="admin">
+      <Page {...base(c)} title={t("admin.title")} nav="admin" back="/" fab={{ href: "#new-account", label: t("admin.new"), icon: icons.personAdd, small: true }}>
         <Flash c={c} />
         {link && (
           <div class="card stack tonal-card" id="link">
@@ -813,28 +850,30 @@ export function web() {
             <LinkBox url={link} t={t} qr={await qrSvg(link)} />
           </div>
         )}
-        <div class="list">
+        <div class="plain-list">
           {users.map((x) => (
-            <details class="list-item expand" id={`user-${x.id}`} open={open === x.id}>
+            <details class="plain-item menu-row admin-row" id={`user-${x.id}`} open={open === x.id}>
               <summary>
-                <Avatar name={x.name} />
-                <span class="li-main">
-                  <span class="li-title">
-                    {x.name}
-                    {x.admin && <span class="chip small">{t("admin.admin")}</span>}
-                    {x.disabled && <span class="chip small warn">{t("admin.disabled")}</span>}
-                  </span>
-                  <span class="li-sub">
-                    {x.email ? `${x.email}, ` : ""}
-                    {devicesText(store.devices(x.id).length)}
-                    {store.groupsOf(x.id).map((g) => `, ${g.name}`)}
-                  </span>
+                <span class="lead">
+                  <Icon d={x.admin ? icons.adminPanelSettings : icons.person} />
                 </span>
-                <span class="expand-icon">
-                  <Icon d={icons.chevron} size={20} />
+                <span class="li-main">
+                  <span class="li-title">{x.name}</span>
+                  <span class="li-sub wrap">{[x.email, devicesText(store.devices(x.id).length), ...store.groupsOf(x.id).map((g) => g.name)].filter(Boolean).join(" · ")}</span>
+                  {(x.admin || x.disabled) && (
+                    <span class="chips">
+                      {x.admin && <span class="chip assist">{t("admin.admin")}</span>}
+                      {x.disabled && (
+                        <span class="chip assist">
+                          <Icon d={icons.block} size={18} />
+                          {t("admin.disabled")}
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </span>
               </summary>
-              <div class="expand-body stack">
+              <div class="menu stack">
                 <form method="post" action={`/admin/users/${x.id}`} class="row">
                   <input type="hidden" name="action" value="name" />
                   <label class="field grow">
@@ -920,28 +959,27 @@ export function web() {
             </details>
           ))}
         </div>
-        <section class="group" id="groups">
-          <h2 class="section">{t("admin.groups")}</h2>
-          <p class="quiet">{t("admin.groups.help")}</p>
+        <section id="groups">
+          <h2 class="section-title">{t("admin.groups")}</h2>
+          <p class="pad t-body-s muted">{t("admin.groups.help")}</p>
           {groups.length === 0 ? (
-            <p class="quiet">{t("admin.groups.none")}</p>
+            <Empty icon={icons.inbox} text={t("admin.groups.none")} />
           ) : (
-            <div class="list">
+            <div class="plain-list">
               {groups.map((g) => {
                 const outside = users.filter((x) => !x.disabled && !g.users.some((m) => m.id === x.id));
                 return (
-                  <details class="list-item expand" id={`group-${g.id}`} open={open === g.id}>
+                  <details class="plain-item two-line menu-row" id={`group-${g.id}`} open={open === g.id}>
                     <summary>
-                      <Avatar name={g.name} square />
+                      <span class="lead">
+                        <Icon d={icons.groups} />
+                      </span>
                       <span class="li-main">
                         <span class="li-title">{g.name}</span>
-                        <span class="li-sub">{membersText(t, g.users.length)}</span>
-                      </span>
-                      <span class="expand-icon">
-                        <Icon d={icons.chevron} size={20} />
+                        <span class="li-sub">{[membersText(t, g.users.length), ...g.users.map((m) => m.name)].join(" · ")}</span>
                       </span>
                     </summary>
-                    <div class="expand-body stack">
+                    <div class="menu stack">
                       <div class="chips">
                         {g.users.length === 0 && <span class="help">{t("admin.group.empty")}</span>}
                         {g.users.map((m) => (
@@ -992,19 +1030,24 @@ export function web() {
               })}
             </div>
           )}
-          <form method="post" action="/admin/groups" class="card row">
-            <label class="field grow">
-              <span>{t("admin.group.new")}</span>
-              <input name="name" required maxlength={60} placeholder={t("admin.group.placeholder")} />
-            </label>
-            <button class="btn filled" type="submit">
-              <Icon d={icons.add} size={18} />
-              {t("create")}
-            </button>
-          </form>
+          <details class="tab-action">
+            <summary class="btn tonal">
+              <Icon d={icons.groupAdd} />
+              {t("admin.group.new")}
+            </summary>
+            <form method="post" action="/admin/groups" class="card row">
+              <label class="field grow">
+                <span>{t("admin.group.name")}</span>
+                <input name="name" required maxlength={60} placeholder={t("admin.group.placeholder")} />
+              </label>
+              <button class="btn filled" type="submit">
+                {t("create")}
+              </button>
+            </form>
+          </details>
         </section>
-        <section class="group">
-          <h2 class="section">{t("admin.new")}</h2>
+        <section id="new-account" class="new-account">
+          <h2 class="section-title">{t("admin.new")}</h2>
           <form method="post" action="/admin/users" class="card stack">
             <label class="field">
               <span>{t("admin.name")}</span>

@@ -114,14 +114,20 @@ try {
     if (p.exitCode !== 0) throw new Error(`app capture failed (${p.exitCode})`);
   }
 
-  // The website, signed in as the same person through the pairing page.
+  // The website: signed-out screens first, then signed in as the same person through the pairing page.
   await chrome.phone(CSS_WIDTH, cssHeight, insets.density, opt.dark, locale === "nl" ? "nl-NL,nl" : "en-US,en");
-  await chrome.go(await fixture.invite());
-  await chrome.click("form[action^='/invite/'] button");
+  const ordered = [...screens.filter((s) => s.signedOut), ...screens.filter((s) => !s.signedOut)];
+  let signedIn = false;
 
   const results: Record<string, { percent: number }> = {};
-  for (const s of screens) {
+  for (const s of ordered) {
+    if (!s.signedOut && !signedIn) {
+      await chrome.go(await fixture.invite());
+      await chrome.click("form[action^='/invite/'] button");
+      signedIn = true;
+    }
     await chrome.go(base + s.web);
+    if (s.scroll) await chrome.scroll(s.scroll);
     const shot = read(await chrome.shot());
     const web = crop(shot, 0, 0, Math.min(shot.width, insets.width), shot.height);
     writeFileSync(join(DIR, `${s.name}.web.png`), write(web));
