@@ -700,6 +700,7 @@ export function adminRoutes() {
             {g.users.map((m) => (
               <Row
                 id={`member-${m.id}`}
+                class="one-line"
                 lead={<Avatar name={m.name} id={m.id} size={44} />}
                 title={m.name}
                 end={

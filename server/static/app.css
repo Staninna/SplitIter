@@ -1801,10 +1801,12 @@ fieldset.card > legend.card-title + * {
   color: var(--md-on-surface-variant);
 }
 
+/* The app's FlowRow spaces its 40 px buttons 8 dp apart inside 48 dp touch targets: a second row
+   starts 56 px below the first. */
 .settle-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 16px 8px;
   margin-top: 16px;
 }
 
@@ -3810,6 +3812,11 @@ details.admin-row > summary {
   box-shadow: inset 0 0 0 2px var(--md-error);
 }
 
+/* Text over fields: 12 px between them, as the app's dialog column spaces them. */
+.dialog-text + .dialog-fields {
+  margin-top: 12px;
+}
+
 /* New account: the fields, the Admin switch on its own surface and the help, 8 px apart. */
 .dialog-fields.tight {
   gap: 8px;
@@ -4115,6 +4122,14 @@ textarea.link-url {
   resize: none;
 }
 
+/* A link fills the dialog's width and its lines, start-aligned, as the app's link text breaks
+   anywhere in it; a message (invite-message) keeps its words whole. */
+.link-dialog textarea.link-url {
+  width: 100%;
+  text-align: start;
+  word-break: break-all;
+}
+
 textarea.link-url:hover,
 textarea.link-url:focus {
   box-shadow: none;
@@ -4151,7 +4166,8 @@ textarea.link-url:focus {
   animation: none;
 }
 
-/* ModalBottomSheet: surface container low, 28 px top corners, the drag handle, up to 640 px wide. */
+/* ModalBottomSheet: surface container low, 28 px top corners, the drag handle. On a wide screen it
+   is as wide as the page's column, so it lines up with what it opened from. */
 .sheet-layer {
   place-items: end center;
   padding: 0;
@@ -4160,7 +4176,7 @@ textarea.link-url:focus {
 .sheet {
   position: relative;
   box-sizing: border-box;
-  width: min(100%, 640px);
+  width: min(100%, var(--col));
   max-height: calc(100dvh - 72px);
   overflow-y: auto;
   padding: 0 0 calc(16px + env(safe-area-inset-bottom));
@@ -4183,10 +4199,10 @@ textarea.link-url:focus {
   align-self: center;
   width: 32px;
   height: 4px;
-  margin: 22px 0;
+  /* 22 px under it to the title, as the app's: the sheet's 8 px gap is part of that. */
+  margin: 22px 0 14px;
   border-radius: 2px;
   background: var(--md-on-surface-variant);
-  opacity: 0.4;
 }
 
 .sheet-title {
@@ -4231,10 +4247,11 @@ textarea.link-url:focus {
   margin: 0 16px;
 }
 
+/* 44 px chips in the app's 48 px touch targets, 8 px apart: rows 56 px apart. */
 .sheet-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px 8px;
   padding: 0 24px;
 }
 
@@ -4781,11 +4798,17 @@ main:has(.dialog-layer) {
   align-items: center;
 }
 
-/* Buttons side by side, wrapping as the app's FlowRow, each in its 48 px touch height. */
+/* An admin's switches (Admin, Blocked) sit 16 px under the account card, as in the app. */
+.form-card + .switch-list {
+  margin-top: 8px;
+}
+
+/* Buttons side by side, wrapping as the app's FlowRow, each in its 48 px touch height: 8 px
+   between two of those is 16 px between the buttons' faces. */
 .button-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 16px 8px;
   padding: 4px 0;
 }
 
