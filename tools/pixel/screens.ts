@@ -23,7 +23,7 @@
 // The website opens a dialog, sheet or menu through the URL (`dialog=`), which is also where its
 // links lead, so each state has an address of its own.
 
-import { CATEGORY, DIRECT, GROUP, PHOTO_ENTRY } from "./seed";
+import { CATEGORY, DIRECT, GROUP, PAY_REQUEST, PAY_WAITING, PHOTO_ENTRY } from "./seed";
 
 export interface Screen {
   name: string;
@@ -69,6 +69,13 @@ export const SCREENS: Screen[] = [
   { name: "balances", web: `${L}?tab=balances`, app: [ledger, "tab_balances"] },
   { name: "mark-paid", web: `${L}?tab=balances&dialog=paid`, app: [ledger, "tab_balances", "mark_paid"], webScroll: 300 },
   { name: "payment-qr", web: `${L}?tab=balances&dialog=qr`, app: [ledger, "tab_balances", "epc_qr"], webScroll: 300 },
+  // Paying back: Alex asked Bea (his card has Received, Change link, Cancel request), Chris says
+  // he paid Alex (Received, Not received), and the first suggestion (Dana pays Alex) can be asked.
+  { name: "pay-ask", web: `${L}?tab=balances&dialog=ask&i=0`, app: [ledger, "tab_balances", "pay_ask"], webScroll: 600 },
+  { name: "pay-got", web: `${L}?tab=balances&dialog=gotit&r=${PAY_REQUEST}`, app: [ledger, "tab_balances", "pay_got"] },
+  { name: "pay-link", web: `${L}?tab=balances&dialog=link&r=${PAY_REQUEST}`, app: [ledger, "tab_balances", "pay_link"] },
+  { name: "pay-cancel", web: `${L}?tab=balances&dialog=cancelreq&r=${PAY_REQUEST}`, app: [ledger, "tab_balances", "pay_cancel"] },
+  { name: "pay-notreceived", web: `${L}?tab=balances&dialog=notreceived&e=${PAY_WAITING}`, app: [ledger, "tab_balances", "pay_notreceived"], webScroll: 270 },
   { name: "stats", web: `${L}?tab=stats`, app: [ledger, "tab_stats"] },
   { name: "stats-year", web: `${L}?tab=stats&from=2026-01-01`, app: [ledger, "tab_stats", "stats_range_year"] },
   { name: "stats-custom", web: `${L}?tab=stats&range=custom`, app: [ledger, "tab_stats", "stats_range_custom"] },
@@ -139,6 +146,9 @@ export const SCREENS: Screen[] = [
 
   { name: "home-user", web: "/", app: [], as: "bea" },
   { name: "me-user", web: "/me", app: ["profile"], as: "bea" },
+  // Bea's side of Alex's request: the Tikkie to open, I paid and Alex's IBAN.
+  { name: "pay-balances-user", web: `${L}?tab=balances`, app: [ledger, "tab_balances"], as: "bea" },
+  { name: "pay-ipaid", web: `${L}?tab=balances&dialog=ipaid&r=${PAY_REQUEST}`, app: [ledger, "tab_balances", "pay_ipaid"], as: "bea" },
 
   { name: "setup", web: "/setup", app: [], as: "cleo" },
 ];

@@ -551,8 +551,9 @@ describe("settle up", () => {
     const before = (await state(L.id)).settle;
     expect(await p.locator(".settle-card").count()).toBe(before.length);
     expect(await text(p, ".settle-card .settle-amount")).toBe(eur(before[0].amount));
+    // Alex is owed: his own "Received" counts at once.
     await openDialog(p, ".settle-card a.mark-paid", "paid");
-    expect(await text(p, ".dialog-title")).toBe(en("settle.mark.title"));
+    expect(await text(p, ".dialog-title")).toBe(en("pay.got.title", { amount: eur(before[0].amount), name: "Bea" }));
     await confirmDialog(p);
     expect(new URL(p.url()).searchParams.get("tab")).toBe("balances");
     await nowAndAfterReload(p, async () => expect(await p.locator(".settle-card").count()).toBe(before.length - 1));
