@@ -13,7 +13,8 @@ const UA = "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML,
 /** Copies the phone's fonts once and writes a fontconfig that only knows those. */
 export function phoneFonts(dir: string, serial: string): string {
   mkdirSync(join(dir, "cache"), { recursive: true });
-  for (const f of ["Roboto-Regular.ttf", "NotoColorEmoji.ttf", "DroidSansMono.ttf"]) {
+  // The symbol fonts are the phone's fallback for marks such as ✓.
+  for (const f of ["Roboto-Regular.ttf", "NotoColorEmoji.ttf", "DroidSansMono.ttf", "NotoSansSymbols-Regular-Subsetted.ttf", "NotoSansSymbols-Regular-Subsetted2.ttf"]) {
     if (!Bun.file(join(dir, f)).size) Bun.spawnSync(["adb", "-s", serial, "pull", `/system/fonts/${f}`, join(dir, f)]);
   }
   const conf = join(dir, "fonts.conf");
@@ -139,6 +140,12 @@ export class Chrome {
     await this.eval("document.fonts.ready.then(() => true)");
     // The harness hides the text caret (it blinks), nothing else of the page changes.
     await this.eval(`(() => { const s = document.createElement("style"); s.textContent = "*{caret-color:transparent!important}"; document.head.append(s); return true; })()`);
+    await new Promise((r) => setTimeout(r, 900));
+  }
+
+  /** Scrolls the page down by `px` CSS px, as a finger drag would, and lets transitions settle. */
+  async scroll(px: number) {
+    await this.eval(`(() => { window.scrollTo(0, ${px}); return true; })()`);
     await new Promise((r) => setTimeout(r, 900));
   }
 
