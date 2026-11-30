@@ -1203,6 +1203,8 @@ a.plain-item:hover {
 }
 
 .person-amount {
+  max-width: 100%;
+  overflow: hidden;
   font-size: 22px;
   line-height: 28.19px;
   letter-spacing: 0;
@@ -1470,9 +1472,16 @@ a.plain-item:hover {
   border-bottom-right-radius: 20px;
 }
 
+/* A label of two words may take a second line when one is too narrow; app.js shrinks what still
+   doesn't fit, as the app's ConnectedChoice does. One word never breaks. */
 .seg > span {
+  max-height: 40px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: normal;
+  text-align: center;
+  line-height: 20px;
 }
 
 .seg .icon {
@@ -2547,15 +2556,10 @@ fieldset.form-card > .segmented {
   margin: 4px 0 0;
 }
 
-/* The four kinds, as the app's ConnectedChoice: 8 px inside each button, and a label that shrinks
-   with the row, down to 10 px, so "Repayment" or "Terugbetaling" fits on a phone. */
-.segmented.kinds {
-  container-type: inline-size;
-}
-
+/* The four kinds, as the app's ConnectedChoice: 8 px inside each button. A label too long for it
+   ("Terugbetaling") shrinks to fit (app.js). */
 .kinds .seg {
   padding: 0 8px;
-  font-size: clamp(10px, 3cqi, 14px);
 }
 
 /* The forms' cards are the app's FormCard: 8 px between their parts, the column's width. */
@@ -2871,6 +2875,9 @@ label.date-field.empty > span:first-child {
 
 /* The total: a tertiary hero, the amount in display small, the range on a chip. */
 .stats-total .stat-amount {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
   font-size: 36px;
   line-height: 44.19px;
   letter-spacing: 0;
@@ -2934,9 +2941,11 @@ label.date-field.empty > span:first-child {
   background: var(--md-tertiary);
 }
 
+/* At least as wide as most amounts, so the bars line up; wider with a large font instead of cutting
+   the amount off, as in the app. */
 .bar-label {
   flex: none;
-  width: 112px;
+  min-width: 112px;
   margin-left: 12px;
   text-align: right;
   font-size: 12px;
@@ -3255,6 +3264,11 @@ details.menu-row .li-title {
   font-size: 14px;
   line-height: 20.19px;
   letter-spacing: 0.1px;
+}
+
+/* Its lines wrap, as the app's do, instead of cutting a long title or a large font short. */
+.list-item.version .li-sub {
+  white-space: normal;
 }
 
 /* What an entry does to each balance: one-line rows of 60 px, as the app's SegmentedRow. */

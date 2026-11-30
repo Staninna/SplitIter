@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { Page } from "playwright-core";
-import { eventually, layoutProblems, settle, startWorld, TEST_MS, untranslated, type World } from "./harness";
+import { eventually, GROUP, layoutProblems, PHOTO_ENTRY, settle, startWorld, TEST_MS, untranslated, type World } from "./harness";
 
 setDefaultTimeout(TEST_MS);
 
@@ -242,6 +242,41 @@ describe("fields and dialogs in every state", () => {
     }
     expect(s.errors).toEqual([]);
     await s.context.close();
+  });
+});
+
+describe("a large font", () => {
+  // Android's font size turned up: every text 30 % larger in boxes of the same size. The page fits
+  // again on resize, as after the phone's setting changes.
+  async function largeFont(p: Page) {
+    await p.evaluate(() => {
+      const all = [...document.querySelectorAll<HTMLElement>("body *")];
+      const rules = all.map((el, i) => {
+        el.dataset.large = String(i);
+        const cs = getComputedStyle(el);
+        const lh = parseFloat(cs.lineHeight);
+        return `[data-large="${i}"] { font-size: ${parseFloat(cs.fontSize) * 1.3}px; ${Number.isNaN(lh) ? "" : `line-height: ${lh * 1.3}px;`} }`;
+      });
+      const sheet = document.createElement("style");
+      sheet.textContent = rules.join("\n");
+      document.head.append(sheet);
+      dispatchEvent(new Event("resize"));
+    });
+  }
+
+  test("keeps amounts, labels and names whole: they shrink or wrap", async () => {
+    const found: string[] = [];
+    for (const locale of ["en-GB", "nl-NL"]) {
+      const s = await w.open(w.alex.id, { locale });
+      for (const path of ["/", `/l/${GROUP}`, `/l/${GROUP}?tab=stats`, `/l/${GROUP}?tab=balances`, `/l/${GROUP}?tab=members`, `/l/${GROUP}/add`, `/l/${GROUP}/e/${PHOTO_ENTRY}`]) {
+        await s.page.goto(path);
+        await largeFont(s.page);
+        for (const m of await layoutProblems(s.page)) found.push(`${locale} ${path}: ${m}`);
+      }
+      found.push(...s.errors);
+      await s.context.close();
+    }
+    expect(found).toEqual([]);
   });
 });
 

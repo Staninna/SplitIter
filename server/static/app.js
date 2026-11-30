@@ -625,6 +625,24 @@ document.documentElement.classList.add("js");
     }
   }
 
+  // Texts that shrink to fit their box instead of losing their end, with a large font too, as the
+  // app's auto-sized texts: big amounts down to 20 px on a hero and 12 px on a person card, and a
+  // segmented button's label down to 10 px ("Terugbetaling"), after a second line for two words.
+  const FITS = [
+    [".hero-amount, .stats-total .stat-amount", 20],
+    [".person-amount", 12],
+    [".seg > span", 10],
+  ];
+  function fitTexts() {
+    for (const [sel, min] of FITS)
+      for (const el of $$(sel)) {
+        el.style.fontSize = "";
+        let size = parseFloat(getComputedStyle(el).fontSize);
+        const over = () => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight;
+        while (size > min && over()) el.style.fontSize = `${(size = Math.max(min, size - 1))}px`;
+      }
+  }
+
   // The chosen ledger tab fully in view, with 64 px of its neighbour so the row shows there is
   // more, as the app's tab row does; without moving the page.
   function showTab() {
@@ -682,6 +700,7 @@ document.documentElement.classList.add("js");
     }
   }
   addEventListener("resize", markThreeLine);
+  addEventListener("resize", fitTexts);
 
   // A field with its own Save button (an admin's name and email fields): Save stays off until the
   // field differs from what the server has, as in the app.
@@ -719,6 +738,8 @@ document.documentElement.classList.add("js");
     focusDialog();
     sizePhotos();
     markThreeLine();
+    fitTexts();
+    document.fonts?.ready.then(fitTexts);
     lastY = scrollY;
     onScroll();
     initLive();
