@@ -4177,7 +4177,8 @@ textarea.link-url:focus {
 .dropdown {
   position: absolute;
   top: 56px;
-  right: 4px;
+  /* Under the top bar's ⋮ button, which ends 4 px inside the column on a wide screen too. */
+  right: max(4px, calc((100% - var(--col)) / 2 + 4px));
   min-width: 112px;
   max-width: 280px;
   padding: 8px 0;
