@@ -241,6 +241,13 @@ data class EntryView(
     val converted: Long? = null,
     val effects: List<Effect> = emptyList(),
     val voided: Boolean = false,
+    /** A repayment that waits for its receiver's Received (or 7 days); it counts in no balance yet. */
+    val waiting: Boolean = false,
+    @SerialName("waiting_since") val waitingSince: String? = null,
+    /** The pay-back request this repayment pays, if any. */
+    val request: String? = null,
+    /** Its receiver said Not received, so it was deleted. */
+    @SerialName("not_received") val notReceived: NotReceived? = null,
     @SerialName("created_by") val createdBy: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_by") val updatedBy: String? = null,
@@ -252,8 +259,37 @@ data class EntryView(
     fun toEntry() = Entry(kind, rawTitle ?: title, date, currency, amount, rate, payers, split, category, note, photo, rule, occurrence)
 }
 
+/** A settle-up payment; [requested] is what open pay-back requests from [from] to [to] ask for together. */
 @Serializable
-data class Settle(val from: String, val to: String, val amount: Long)
+data class Settle(val from: String, val to: String, val amount: Long, val requested: Long = 0)
+
+/** "Not received": when, and the receiver's message. */
+@Serializable
+data class NotReceived(val at: String? = null, val message: String? = null)
+
+/** A known payment site, by the link's host: [key] picks its badge, [name] is shown. */
+@Serializable
+data class PaySite(val key: String, val name: String = "")
+
+/**
+ * A pay-back request still going: [to] asks [from] to pay back [amount]. [status] is "open", or
+ * "waiting" while its repayment ([payment], an entry ID) waits for [to]. [link] is optional;
+ * [linkSite] is null for a site SplitIter doesn't know. [notReceived] is the last Not received.
+ */
+@Serializable
+data class PayRequest(
+    val id: String,
+    val from: String,
+    val to: String,
+    val amount: Long = 0,
+    val at: String? = null,
+    val status: String = "open",
+    val link: String? = null,
+    @SerialName("link_at") val linkAt: String? = null,
+    @SerialName("link_site") val linkSite: PaySite? = null,
+    val payment: String? = null,
+    @SerialName("not_received") val notReceived: NotReceived? = null,
+)
 
 @Serializable
 data class Rule(
@@ -317,6 +353,8 @@ data class LedgerState(
     val categories: List<Category> = emptyList(),
     val activity: List<Activity> = emptyList(),
     @SerialName("delete_request") val deleteRequest: DeleteRequest? = null,
+    /** Pay-back requests still going; servers before 0.5 send none. */
+    val requests: List<PayRequest> = emptyList(),
 ) {
     fun member(id: String?): Member? = members.firstOrNull { it.id == id }
     fun memberName(id: String?): String = member(id)?.name ?: "?"
@@ -366,6 +404,12 @@ data class Change(
     val title: String? = null,
     val amount: Long? = null,
     val currency: String? = null,
+    /** Who asked, for a pay-back request; who paid, for a repayment. */
+    val name: String? = null,
+    /** The repayment's entry ID while it waits for me to say Received or Not received. */
+    val confirm: String? = null,
+    /** The notification line in my language, from the server. */
+    val text: String? = null,
 )
 
 @Serializable

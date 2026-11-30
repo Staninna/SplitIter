@@ -43,11 +43,23 @@ import nl.staninna.splititer.ui.profile.ProfileScreen
 /** What the entry editor opens with. */
 enum class EditorMode { ENTRY, RULE }
 
+/**
+ * A ledger a notification opens: on its balances tab for paying back, and with the Not received
+ * dialog of [notReceived], a repayment, when that was the button tapped.
+ */
+data class OpenLedger(val id: String, val balances: Boolean = false, val notReceived: String? = null) {
+    fun route(): String = buildString {
+        append("ledger/").append(id)
+        if (balances) append("?tab=balances")
+        if (notReceived != null) append(if (balances) "&" else "?").append("notreceived=").append(notReceived)
+    }
+}
+
 @Composable
 fun SplitIterNavHost(
     container: AppContainer,
     session: Session,
-    openLedger: MutableStateFlow<String?>,
+    openLedger: MutableStateFlow<OpenLedger?>,
     invite: String?,
     onInviteHandled: () -> Unit,
 ) {
@@ -55,9 +67,9 @@ fun SplitIterNavHost(
     val ledgerToOpen by openLedger.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     LaunchedEffect(ledgerToOpen) {
-        val id = ledgerToOpen ?: return@LaunchedEffect
+        val open = ledgerToOpen ?: return@LaunchedEffect
         openLedger.value = null
-        nav.navigate("ledger/$id") { launchSingleTop = true }
+        nav.navigate(open.route()) { launchSingleTop = true }
     }
 
     // A pairing link opened on a phone that is already paired: switch only when asked to.
@@ -111,7 +123,14 @@ fun SplitIterNavHost(
                 onCreated = { id -> nav.navigate("ledger/$id") { popUpTo("home") } },
             )
         }
-        composable("ledger/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+        composable(
+            "ledger/{id}?tab={tab}&notreceived={notreceived}",
+            arguments = listOf(
+                navArgument("id") { type = NavType.StringType },
+                navArgument("tab") { type = NavType.StringType; nullable = true },
+                navArgument("notreceived") { type = NavType.StringType; nullable = true },
+            ),
+        ) { entry ->
             val id = entry.arguments?.getString("id").orEmpty()
             LedgerScreen(
                 container = container,
@@ -122,6 +141,8 @@ fun SplitIterNavHost(
                 onOpenEntry = { entryId -> nav.navigate("ledger/$id/entry/$entryId") },
                 onNewRule = { nav.navigate("ledger/$id/edit?mode=${EditorMode.RULE.name}") },
                 onEditRule = { ruleId -> nav.navigate("ledger/$id/edit?mode=${EditorMode.RULE.name}&rule=$ruleId") },
+                initialTab = entry.arguments?.getString("tab"),
+                notReceived = entry.arguments?.getString("notreceived"),
             )
         }
         composable(

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import nl.staninna.splititer.data.AppLocale
 import nl.staninna.splititer.domain.parseInvite
+import nl.staninna.splititer.ui.OpenLedger
 import nl.staninna.splititer.ui.SplitIterNavHost
 import nl.staninna.splititer.ui.theme.SplitIterTheme
 import nl.staninna.splititer.ui.theme.wallpaperColours
@@ -33,7 +34,7 @@ class MainActivity : ComponentActivity() {
     private val inviteLink = MutableStateFlow<String?>(null)
 
     /** A ledger to open, from a tapped notification. */
-    private val openLedger = MutableStateFlow<String?>(null)
+    private val openLedger = MutableStateFlow<OpenLedger?>(null)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocale.wrap(newBase))
@@ -122,10 +123,16 @@ class MainActivity : ComponentActivity() {
     private fun read(intent: Intent?) {
         intent ?: return
         if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let { inviteLink.value = it }
-        intent.getStringExtra(EXTRA_LEDGER)?.let { openLedger.value = it }
+        intent.getStringExtra(EXTRA_LEDGER)?.let {
+            openLedger.value = OpenLedger(it, balances = intent.getBooleanExtra(EXTRA_BALANCES, false), notReceived = intent.getStringExtra(EXTRA_NOT_RECEIVED))
+        }
     }
 
     companion object {
         const val EXTRA_LEDGER = "ledger"
+        /** Open the ledger on its balances tab. */
+        const val EXTRA_BALANCES = "balances"
+        /** Open the Not received dialog of this repayment. */
+        const val EXTRA_NOT_RECEIVED = "not_received"
     }
 }

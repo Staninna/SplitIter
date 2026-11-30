@@ -1,6 +1,7 @@
 package nl.staninna.splititer.data
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -108,7 +109,10 @@ class ChangesWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) return
             val manager = NotificationManagerCompat.from(context)
-            items.groupBy { it.ledger }.forEach { (ledger, changes) ->
+            // Paying back gets a notification of its own, in the server's words, on the balances tab.
+            val (paying, others) = items.partition { it.confirm != null || it.type.startsWith("payment.") || it.type.startsWith("settlement.") }
+            paying.forEach { payNotification(context, manager, it) }
+            others.groupBy { it.ledger }.forEach { (ledger, changes) ->
                 val lines = changes.map { line(context, it) }
                 val open = Intent(context, MainActivity::class.java)
                     .putExtra(MainActivity.EXTRA_LEDGER, ledger)
@@ -132,6 +136,38 @@ class ChangesWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     .build()
                 manager.notify(ledger.hashCode(), notification)
             }
+        }
+
+        /**
+         * A request to pay back, its reminder, Not received, or a repayment that waits for me: the
+         * last comes with Received (queued at once) and Not received (opens its dialog).
+         */
+        @SuppressLint("MissingPermission")
+        private fun payNotification(context: Context, manager: NotificationManagerCompat, change: Change) {
+            val id = ("pay:" + (change.confirm ?: change.seq.toString())).hashCode()
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            fun open(notReceived: String?) = Intent(context, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_LEDGER, change.ledger)
+                .putExtra(MainActivity.EXTRA_BALANCES, true)
+                .apply { if (notReceived != null) putExtra(MainActivity.EXTRA_NOT_RECEIVED, notReceived) }
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            val text = change.text?.takeIf { it.isNotBlank() } ?: line(context, change)
+            val builder = NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(change.ledgerName.ifBlank { context.getString(R.string.app_name) })
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentIntent(PendingIntent.getActivity(context, id, open(null), flags))
+                .setAutoCancel(true)
+            change.confirm?.let { entry ->
+                val received = Intent(context, ReceivedReceiver::class.java)
+                    .putExtra(ReceivedReceiver.EXTRA_LEDGER, change.ledger)
+                    .putExtra(ReceivedReceiver.EXTRA_ENTRY, entry)
+                    .putExtra(ReceivedReceiver.EXTRA_NOTIFICATION, id)
+                builder.addAction(0, context.getString(R.string.pay_received), PendingIntent.getBroadcast(context, id, received, flags))
+                builder.addAction(0, context.getString(R.string.pay_notreceived), PendingIntent.getActivity(context, id + 1, open(entry), flags))
+            }
+            manager.notify(id, builder.build())
         }
     }
 }

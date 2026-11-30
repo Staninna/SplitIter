@@ -38,6 +38,13 @@ object Events {
     const val RULE_UPDATED = "rule.updated"
     const val RULE_STOPPED = "rule.stopped"
     const val RULE_SKIPPED = "rule.skipped"
+    const val PAYMENT_REQUESTED = "payment.requested"
+    const val PAYMENT_LINK_SET = "payment.link_set"
+    const val PAYMENT_CANCELLED = "payment.cancelled"
+    /** From the server only: the one reminder after 3 days. */
+    const val PAYMENT_REMINDED = "payment.reminded"
+    const val SETTLEMENT_CONFIRMED = "settlement.confirmed"
+    const val SETTLEMENT_DISPUTED = "settlement.disputed"
 
     private fun member(m: NewMember) = buildJsonObject {
         put("id", m.id)
@@ -67,13 +74,46 @@ object Events {
 
     /**
      * `member.left`, `member.rejoined`, `entry.voided`, `entry.restored`, `rule.stopped`,
-     * `category.removed`, and the request to delete a ledger and its answers (the request's ID).
+     * `category.removed`, the request to delete a ledger and its answers (the request's ID),
+     * `payment.cancelled` (a pay-back request's) and `settlement.confirmed` (a repayment's).
      */
     fun id(id: String) = buildJsonObject { put("id", id) }
 
-    fun entry(id: String, entry: Entry) = buildJsonObject {
+    /** `entry.created` and `entry.revised`; [request] names the pay-back request a repayment pays. */
+    fun entry(id: String, entry: Entry, request: String? = null) = buildJsonObject {
         put("id", id)
         ApiJson.encodeToJsonElement(Entry.serializer(), entry).jsonObject.forEach { (k, v) -> put(k, v) }
+        if (request != null) put("request", request)
+    }
+
+    /** A payment of [amount] from [from] to [to] today, in the ledger's currency. */
+    fun payment(from: String, to: String, amount: Long, currency: String, date: String) = Entry(
+        kind = "payment",
+        title = "",
+        date = date,
+        currency = currency,
+        amount = amount,
+        payers = listOf(Payer(from, amount)),
+        split = Split("exact", listOf(SplitPart(to, amount))),
+    )
+
+    /** Asks member [from] to pay back [amount]; [link] is optional. */
+    fun paymentRequested(id: String, from: String, amount: Long, link: String?) = buildJsonObject {
+        put("id", id)
+        put("from", from)
+        put("amount", amount)
+        if (link == null) put("link", JsonNull) else put("link", link)
+    }
+
+    fun linkSet(request: String, link: String) = buildJsonObject {
+        put("id", request)
+        put("link", link)
+    }
+
+    /** Not received, with an optional message. */
+    fun disputed(entry: String, message: String?) = buildJsonObject {
+        put("id", entry)
+        if (message.isNullOrBlank()) put("message", JsonNull) else put("message", message.trim())
     }
 
     fun rule(id: String, mode: String, every: String, interval: Int, start: String, end: String?, template: Entry) = buildJsonObject {

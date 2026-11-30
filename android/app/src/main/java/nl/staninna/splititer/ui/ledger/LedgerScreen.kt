@@ -156,6 +156,10 @@ fun LedgerScreen(
     onOpenEntry: (String) -> Unit,
     onNewRule: () -> Unit,
     onEditRule: (String) -> Unit,
+    /** "balances" opens that tab, as a notification about paying back does. */
+    initialTab: String? = null,
+    /** A repayment whose Not received dialog a notification asked for. */
+    notReceived: String? = null,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -168,7 +172,7 @@ fun LedgerScreen(
     var loaded by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(if (initialTab == "balances") LedgerTab.BALANCES.ordinal else 0) }
     var renaming by remember { mutableStateOf(false) }
     var archiving by remember { mutableStateOf(false) }
     var categories by remember { mutableStateOf(false) }
@@ -282,7 +286,7 @@ fun LedgerScreen(
                         state = s,
                         archived = readOnly,
                         spent = spent?.takeIf { it.currency == s.currency }?.total,
-                        onSettle = if (!readOnly && s.settle.isNotEmpty()) ({ tab = LedgerTab.BALANCES.ordinal }) else null,
+                        onSettle = if (!readOnly && (s.settle.isNotEmpty() || payCards(s).isNotEmpty())) ({ tab = LedgerTab.BALANCES.ordinal }) else null,
                     )
                 },
                 pinned = { LedgerTabRow(tab, onSelect = { tab = it }) },
@@ -301,7 +305,7 @@ fun LedgerScreen(
                         }
                         when (LedgerTab.entries[tab]) {
                             LedgerTab.ENTRIES -> EntriesTab(s, queue, actions, readOnly)
-                            LedgerTab.BALANCES -> BalancesTab(s, actions, readOnly)
+                            LedgerTab.BALANCES -> BalancesTab(s, actions, readOnly, notReceived)
                             LedgerTab.STATS -> StatsTab(s, container)
                             LedgerTab.RECURRING -> RecurringTab(s, actions, readOnly)
                             LedgerTab.MEMBERS -> MembersTab(s, actions, readOnly)

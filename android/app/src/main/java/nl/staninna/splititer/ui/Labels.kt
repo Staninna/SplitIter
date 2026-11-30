@@ -54,5 +54,10 @@ fun queuedLabel(type: String): Int = when (type) {
     Events.RULE_UPDATED -> R.string.queued_rule_updated
     Events.RULE_STOPPED -> R.string.queued_rule_stopped
     Events.RULE_SKIPPED -> R.string.queued_rule_skipped
+    Events.PAYMENT_REQUESTED -> R.string.queued_payment_requested
+    Events.PAYMENT_LINK_SET -> R.string.queued_payment_link_set
+    Events.PAYMENT_CANCELLED -> R.string.queued_payment_cancelled
+    Events.SETTLEMENT_CONFIRMED -> R.string.queued_settlement_confirmed
+    Events.SETTLEMENT_DISPUTED -> R.string.queued_settlement_disputed
     else -> R.string.queued_other
 }

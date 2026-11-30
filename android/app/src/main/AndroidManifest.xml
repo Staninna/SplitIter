@@ -45,6 +45,9 @@
             </intent-filter>
         </activity>
 
+        <!-- "Received" on a notification about a repayment; only this app's notifications send it. -->
+        <receiver android:name=".data.ReceivedReceiver" android:exported="false" />
+
         <!-- Hands exports (CSV, JSON) to other apps and camera shots to the camera app. -->
         <provider
             android:name="androidx.core.content.FileProvider"

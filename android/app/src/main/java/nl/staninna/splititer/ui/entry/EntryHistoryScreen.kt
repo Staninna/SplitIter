@@ -101,7 +101,8 @@ fun EntryHistoryScreen(container: AppContainer, ledgerId: String, entryId: Strin
                 title = { Text(entry?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back)) } },
                 actions = {
-                    if (entry != null && !readOnly) {
+                    // A repayment its receiver didn't get stays deleted; it is paid again instead.
+                    if (entry != null && !readOnly && entry.notReceived == null) {
                         if (entry.voided) {
                             IconButton(onClick = {
                                 container.scope.launch { container.enqueue(ledgerId, Events.ENTRY_RESTORED, Events.id(entryId)) }
@@ -246,8 +247,13 @@ private fun Summary(state: LedgerState, e: EntryView) {
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             state.category(e.category)?.let { HeroChip("${it.emoji} ${it.name}") }
-            if (e.voided) {
+            if (e.notReceived != null) {
+                HeroChip(stringResource(R.string.pay_notreceived))
+            } else if (e.voided) {
                 HeroChip(stringResource(R.string.entry_deleted))
+            } else if (e.waiting) {
+                // It counts in no balance until the receiver confirms.
+                HeroChip(stringResource(R.string.pay_waiting, state.memberName(e.split.parts.firstOrNull()?.member)))
             } else if (mine != 0L) {
                 MoneyPill(stringResource(R.string.effect_you, signedMoney(mine, state.currency)), mine)
             }

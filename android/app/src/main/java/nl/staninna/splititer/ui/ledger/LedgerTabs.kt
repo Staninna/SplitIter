@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.RequestQuote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,7 +75,6 @@ import nl.staninna.splititer.data.Payer
 import nl.staninna.splititer.data.QueuedEvent
 import nl.staninna.splititer.data.Settle
 import nl.staninna.splititer.data.Split
-import nl.staninna.splititer.data.SplitPart
 import nl.staninna.splititer.domain.Money
 import nl.staninna.splititer.domain.compactIban
 import nl.staninna.splititer.domain.epcPayload
@@ -199,7 +199,9 @@ private fun EntryRow(state: LedgerState, entry: EntryView, index: Int, count: In
         supporting = {
             Text(
                 when {
+                    entry.notReceived != null -> stringResource(R.string.pay_notreceived)
                     entry.voided -> stringResource(R.string.entry_deleted)
+                    entry.waiting -> stringResource(R.string.pay_waiting, state.memberName(entry.split.parts.firstOrNull()?.member))
                     // An untitled payment or loan already reads "Anna to Bob"; say what kind it is instead.
                     entry.rawTitle.isNullOrBlank() && (entry.kind == "payment" || entry.kind == "transfer") -> stringResource(kindLabel(entry.kind))
                     else -> payerLine(state, entry.kind, entry.payers, entry.split)
@@ -212,7 +214,10 @@ private fun EntryRow(state: LedgerState, entry: EntryView, index: Int, count: In
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(Money.format(entry.amount, entry.currency), style = MaterialTheme.typography.titleMediumEmphasized, textDecoration = strike)
                 if (!entry.voided) {
-                    if (mine == 0L) {
+                    // A repayment that waits counts in no balance yet.
+                    if (entry.waiting) {
+                        TagPill(stringResource(R.string.pay_waiting_tag))
+                    } else if (mine == 0L) {
                         Text(stringResource(R.string.not_involved), style = MaterialTheme.typography.labelMedium)
                     } else {
                         MoneyPill(signedMoney(mine, state.currency), mine, small = true)
@@ -333,11 +338,21 @@ fun DueCard(state: LedgerState, due: Due, actions: LedgerActions) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
+fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean, notReceived: String? = null) {
     var paying by remember { mutableStateOf<Settle?>(null) }
     var qrFor by remember { mutableStateOf<Settle?>(null) }
+    // "Not received" from a notification opens its dialog here, once the repayment is in view.
+    var payDialog by remember(notReceived) {
+        mutableStateOf<PayDialog?>(state.entries.firstOrNull { it.id == notReceived && it.waiting && !it.voided }?.let { PayDialog.NotReceived(it) })
+    }
     val shown = state.members.filter { !it.left || it.balance != 0L }
+    val cards = remember(state) { payCards(state) }
     LazyColumn(Modifier.fillMaxSize().testTag("balances_list")) {
+        // What waits for this person or for the other one: asked, to pay, or to confirm.
+        if (cards.isNotEmpty()) {
+            item { SectionHeader(stringResource(R.string.pay_section)) }
+            items(cards, key = { it.key }) { card -> PayCardView(state, card, actions, readOnly, onDialog = { payDialog = it }) }
+        }
         item { SectionHeader(stringResource(R.string.balances)) }
         itemsIndexed(shown, key = { _, it -> "m:" + it.id }) { i, m ->
             SegmentedRow(
@@ -379,7 +394,7 @@ fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
             }
         }
         items(state.settle, key = { "s:${it.from}:${it.to}" }) { s ->
-            SettleCard(state, s, readOnly, onPaid = { paying = s }, onQr = { qrFor = s }, onCopied = actions.showMessage)
+            SettleCard(state, s, readOnly, onPaid = { paying = s }, onAsk = { payDialog = PayDialog.Ask(s) }, onQr = { qrFor = s }, onCopied = actions.showMessage)
         }
         // As on the website: said once, who gets paid without a QR code. Guests have no profile.
         val noIban = state.settle.map { it.to }.distinct().mapNotNull { state.member(it) }.filter { it.user != null && it.iban == null }
@@ -395,26 +410,35 @@ fun BalancesTab(state: LedgerState, actions: LedgerActions, readOnly: Boolean) {
         item { Spacer(Modifier.height(48.dp)) }
     }
     paying?.let { s ->
+        // The payer says they paid and the receiver confirms; the receiver's own counts at once;
+        // anyone else's waits for the receiver too.
+        val amount = Money.format(s.amount, state.currency)
+        val (title, text, confirm) = when (state.me) {
+            s.from -> Triple(
+                stringResource(R.string.pay_paid_title, state.memberName(s.to)),
+                stringResource(R.string.pay_paid_text, state.memberName(s.to), amount),
+                stringResource(R.string.pay_ipaid),
+            )
+            s.to -> Triple(stringResource(R.string.pay_got_title, amount, state.memberName(s.from)), stringResource(R.string.pay_got_text), stringResource(R.string.pay_received))
+            else -> Triple(
+                stringResource(R.string.mark_paid_title),
+                stringResource(R.string.mark_paid_text, state.memberName(s.from), state.memberName(s.to), amount),
+                stringResource(R.string.mark_paid),
+            )
+        }
         ConfirmDialog(
-            title = stringResource(R.string.mark_paid_title),
-            text = stringResource(R.string.mark_paid_text, state.memberName(s.from), state.memberName(s.to), Money.format(s.amount, state.currency)),
-            confirm = stringResource(R.string.mark_paid),
+            title = title,
+            text = text,
+            confirm = confirm,
             onDismiss = { paying = null },
             icon = Icons.Outlined.Handshake,
             onConfirm = {
-                val entry = Entry(
-                    kind = "payment",
-                    title = "",
-                    date = LocalDate.now().toString(),
-                    currency = state.currency,
-                    amount = s.amount,
-                    payers = listOf(Payer(s.from, s.amount)),
-                    split = Split("exact", listOf(SplitPart(s.to, s.amount))),
-                )
+                val entry = Events.payment(s.from, s.to, s.amount, state.currency, LocalDate.now().toString())
                 actions.post(Events.ENTRY_CREATED, Events.entry(UUID.randomUUID().toString(), entry))
             },
         )
     }
+    payDialog?.let { d -> PayDialogs(state, d, actions, onDismiss = { payDialog = null }) }
     qrFor?.let { s -> EpcDialog(state, s, onDismiss = { qrFor = null }) }
 }
 
@@ -433,7 +457,7 @@ private fun IbanHint(text: String) {
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SettleCard(state: LedgerState, s: Settle, readOnly: Boolean, onPaid: () -> Unit, onQr: () -> Unit, onCopied: (String) -> Unit) {
+private fun SettleCard(state: LedgerState, s: Settle, readOnly: Boolean, onPaid: () -> Unit, onAsk: () -> Unit, onQr: () -> Unit, onCopied: (String) -> Unit) {
     val clipboard = LocalClipboard.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -472,9 +496,22 @@ private fun SettleCard(state: LedgerState, s: Settle, readOnly: Boolean, onPaid:
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!readOnly) {
-                    Button(onClick = onPaid, shapes = ButtonDefaults.shapes(), modifier = Modifier.testTag("mark_paid")) {
-                        Icon(Icons.Outlined.Check, null, Modifier.size(ButtonDefaults.IconSize))
-                        Text(stringResource(R.string.mark_paid), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                    // The person owed asks, or says it came in; the payer says they paid; anyone
+                    // else marks it, and the receiver confirms.
+                    if (s.to == state.me) {
+                        Button(onClick = onAsk, shapes = ButtonDefaults.shapes(), modifier = Modifier.testTag("pay_ask")) {
+                            Icon(Icons.Outlined.RequestQuote, null, Modifier.size(ButtonDefaults.IconSize))
+                            Text(stringResource(R.string.pay_ask), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                        }
+                        FilledTonalButton(onClick = onPaid, shapes = ButtonDefaults.shapes(), modifier = Modifier.testTag("mark_paid")) {
+                            Icon(Icons.Outlined.Check, null, Modifier.size(ButtonDefaults.IconSize))
+                            Text(stringResource(R.string.pay_received), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                        }
+                    } else {
+                        Button(onClick = onPaid, shapes = ButtonDefaults.shapes(), modifier = Modifier.testTag("mark_paid")) {
+                            Icon(Icons.Outlined.Check, null, Modifier.size(ButtonDefaults.IconSize))
+                            Text(stringResource(if (s.from == state.me) R.string.pay_ipaid else R.string.mark_paid), Modifier.padding(start = ButtonDefaults.IconSpacing))
+                        }
                     }
                 }
                 if (iban != null) {

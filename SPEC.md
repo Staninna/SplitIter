@@ -522,7 +522,10 @@ which open those dialogs (`dialog=received` or `dialog=notreceived`, with `e=` t
 - Caches every ledger state in Room. Events made offline go into a queue and upload in order when
   online; they show as "not synced yet" and don't count in balances until the server has them.
 - A WorkManager job polls `/api/changes` about hourly and on connectivity, and posts
-  notifications for other people's changes.
+  notifications for other people's changes. Paying back gets a notification of its own, with the
+  server's `text`, that opens the ledger's balances tab. A payment waiting for me (`confirm`) has
+  Received, which queues `settlement.confirmed` without opening the app, and Not received, which
+  opens the balances tab with that dialog.
 - Screens mirror the website, admin tools included. The admin screen shows only for admins; it
   creates users, shows each one's status, edits name, email, username, admin and disabled, revokes
   devices, manages groups and each user's groups, shows, sends and cancels invites, and makes
