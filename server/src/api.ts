@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { writeFileSync } from "node:fs";
-import { DomainError, isActiveMember } from "./domain";
+import { audience, DomainError, isActiveMember } from "./domain";
 import { isDate, today } from "./dates";
 import { isCurrency } from "./money";
 import {
@@ -17,7 +17,20 @@ import {
   requireApiUser,
   subscribe,
 } from "./http";
-import { entryHistory, exportCsv, exportJson, ledgerJson, ledgerName, ledgerSummary, people, peopleTotals, stats } from "./present";
+import {
+  entryHistory,
+  exportCsv,
+  exportJson,
+  ledgerJson,
+  ledgerName,
+  ledgerSummary,
+  memberName,
+  noticeText,
+  people,
+  peopleTotals,
+  stats,
+  waitsOn,
+} from "./present";
 import { rateFor } from "./rates";
 import { statusOf, type Store, type User } from "./store";
 import { translator } from "./i18n";
@@ -403,13 +416,19 @@ export function api() {
       mine.map((l) => l.id),
       since,
     );
+    // Paying back concerns two people (see audience); the others don't hear of it.
     const items = evs
-      .filter((e) => e.user !== u.id)
+      .filter((e) => {
+        if (e.user === u.id) return false;
+        const only = audience(store.ledgers.get(e.ledger)!, e);
+        return !only || only.includes(u.id);
+      })
       .map((e) => {
         const l = store.ledgers.get(e.ledger)!;
         const d = e.data ?? {};
         const entry = d.id ? l.entries.get(d.id) : undefined;
         const v = entry ? entry.versions[entry.versions.length - 1] : undefined;
+        const r = e.type.startsWith("payment.") ? l.requests.get(d.id) : undefined;
         return {
           seq: e.seq,
           ledger: e.ledger,
@@ -417,8 +436,13 @@ export function api() {
           type: e.type,
           author: e.user === "system" ? "SplitIter" : (store.user(e.user)?.name ?? "?"),
           title: (d.title ?? v?.title ?? null) as string | null,
-          amount: (d.amount ?? v?.amount ?? null) as number | null,
-          currency: (d.currency ?? v?.currency ?? null) as string | null,
+          amount: (r?.amount ?? d.amount ?? v?.amount ?? null) as number | null,
+          currency: (r ? l.currency : (d.currency ?? v?.currency ?? null)) as string | null,
+          // Who asked, for a pay-back request; who paid, for a repayment.
+          name: r ? memberName(store, l, r.to) : v?.kind === "payment" ? memberName(store, l, v.payers[0].member) : null,
+          // Set while this repayment waits for the caller: the app offers Received and Not received.
+          confirm: waitsOn(l, e, u.id) ? d.id : null,
+          text: noticeText(store, l, e, c.get("locale"), u.id),
         };
       });
     return c.json({ seq: evs.length ? evs[evs.length - 1].seq : Math.max(since, store.lastSeq()), items });

@@ -15,6 +15,10 @@ import {
   type LedgerState,
   memberOfUser,
   nextOccurrence,
+  paySite,
+  receiverOf,
+  repaymentOf,
+  requestStatus,
   settle,
   type StoredEvent,
 } from "./domain";
@@ -92,6 +96,11 @@ export function entryJson(store: Store, state: LedgerState, e: EntryState, local
     converted: converted(state, v),
     effects: [...effects(state, v)].map(([member, amount]) => ({ member, amount })),
     voided: e.voided,
+    // A repayment that waits for its receiver counts in no balance yet; "Not received" undid it.
+    waiting: e.waiting,
+    waiting_since: e.waitingSince,
+    request: e.request,
+    not_received: e.notReceived ? { at: e.notReceived.at, message: e.notReceived.message } : null,
     created_by: userName(store, first.by),
     created_at: first.at,
     updated_by: userName(store, v.by),
@@ -161,9 +170,71 @@ export function describe(store: Store, state: LedgerState, ev: StoredEvent, loca
       const r = state.rules.get(d.id);
       return t("act." + ev.type, { a, title: r?.template.title ?? "?", date: d.occurrence ?? "" });
     }
+    case "payment.requested":
+    case "payment.link_set":
+    case "payment.cancelled":
+    case "payment.reminded": {
+      const r = state.requests.get(d.id);
+      return t("act." + ev.type, { a, name: r ? memberName(store, state, r.from) : "?", amount: r ? money(r.amount, state.currency) : "" });
+    }
+    case "settlement.confirmed":
+    case "settlement.disputed": {
+      const e = state.entries.get(d.id);
+      const v = e ? e.versions[e.versions.length - 1] : null;
+      const params = {
+        a,
+        from: v ? memberName(store, state, v.payers[0].member) : "?",
+        to: v ? memberName(store, state, v.split.parts[0].member) : "?",
+        amount: v ? money(v.amount, v.currency) : "",
+      };
+      if (ev.type === "settlement.confirmed" && ev.user === "system") return t("act.settlement.confirmed.auto", params);
+      return t("act." + ev.type, params);
+    }
     default:
       return t("act." + ev.type, { a });
   }
+}
+
+/**
+ * A notification's text for `user`: the activity line, except for paying back, where it speaks to
+ * the person it is for ("Anna asks you to pay back € 20.00").
+ */
+export function noticeText(store: Store, state: LedgerState, ev: StoredEvent, locale: Locale, user: string): string {
+  const t = translator(locale);
+  const d = ev.data ?? {};
+  const a = userName(store, ev.user);
+  switch (ev.type) {
+    case "payment.requested":
+    case "payment.link_set":
+    case "payment.cancelled":
+    case "payment.reminded": {
+      const r = state.requests.get(d.id);
+      if (!r) break;
+      return t("push." + ev.type, { a, name: memberName(store, state, r.to), amount: format(r.amount, state.currency, locale) });
+    }
+    case "settlement.disputed": {
+      const e = state.entries.get(d.id);
+      if (!e) break;
+      const v = current(e);
+      const text = t("push.settlement.disputed", { a, amount: format(v.amount, v.currency, locale) });
+      return d.message ? t("push.withmessage", { text, message: d.message }) : text;
+    }
+    case "entry.created":
+    case "entry.revised": {
+      const e = state.entries.get(d.id);
+      if (!e || !e.waiting || receiverOf(state, current(e)) !== user) break;
+      const v = current(e);
+      return t("push.settlement.claimed", { name: memberName(store, state, v.payers[0].member), amount: format(v.amount, v.currency, locale) });
+    }
+  }
+  return describe(store, state, ev, locale);
+}
+
+/** Whether the event is a repayment that now waits for `user` to say Received or Not received. */
+export function waitsOn(state: LedgerState, ev: StoredEvent, user: string): boolean {
+  if (ev.type !== "entry.created" && ev.type !== "entry.revised") return false;
+  const e = state.entries.get(ev.data?.id);
+  return !!e && e.waiting && !e.voided && receiverOf(state, current(e)) === user;
 }
 
 export function ledgerSummary(store: Store, state: LedgerState, user: string) {
@@ -208,7 +279,10 @@ export function ledgerJson(store: Store, state: LedgerState, user: string, local
     }),
     entries: sortedEntries(state).map((e) => entryJson(store, state, e, locale)),
     delete_request: deleteRequestJson(store, state),
-    settle: settle(state),
+    // `requested`: what open pay-back requests from `from` to `to` ask for together, so a client
+    // can warn when a new one would ask for more than the debt.
+    settle: settle(state).map((t) => ({ ...t, requested: requestedSum(state, t.from, t.to) })),
+    requests: requestsJson(state),
     rules: [...state.rules.values()].map((r) => ({
       id: r.id,
       mode: r.mode,
@@ -248,6 +322,37 @@ export function deleteRequestJson(store: Store, state: LedgerState) {
     agreed: voters.filter((u) => r.agreed.has(u)).map(memberOf).filter((m): m is string => !!m),
     waiting: voters.filter((u) => !r.agreed.has(u)).map(memberOf).filter((m): m is string => !!m),
   };
+}
+
+/** What the requests from `from` to `to` that are still open or waiting ask for together. */
+export function requestedSum(state: LedgerState, from: string, to: string): number {
+  return [...state.requests.values()]
+    .filter((r) => r.from === from && r.to === to && ["open", "waiting"].includes(requestStatus(state, r)))
+    .reduce((a, r) => a + r.amount, 0);
+}
+
+/**
+ * The pay-back requests still going, oldest first: open, or `waiting` while their repayment waits
+ * for the asker. `link_site` names a known payment site; `payment` is the repayment's entry ID.
+ */
+export function requestsJson(state: LedgerState) {
+  return [...state.requests.values()]
+    .map((r) => ({ r, status: requestStatus(state, r) }))
+    .filter(({ status }) => status === "open" || status === "waiting")
+    .sort((a, b) => (a.r.at < b.r.at ? -1 : 1))
+    .map(({ r, status }) => ({
+      id: r.id,
+      from: r.from,
+      to: r.to,
+      amount: r.amount,
+      at: r.at,
+      status,
+      link: r.link,
+      link_at: r.linkAt,
+      link_site: paySite(r.link),
+      payment: repaymentOf(state, r.id)?.id ?? null,
+      not_received: r.notReceived,
+    }));
 }
 
 export function dueList(state: LedgerState, day = today()) {

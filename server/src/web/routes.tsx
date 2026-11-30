@@ -101,6 +101,9 @@ export function errMsg(e: unknown, t: T): string {
   if (length) return t("error.length", { min: length[1], max: length[2] });
   if (e.code === "not_visible") return t("error.notvisible");
   if (e.code === "forbidden") return t("error.forbidden");
+  if (e.code === "invalid_link") return t("pay.link.invalid");
+  if (e.code === "too_much") return t("pay.toomuch");
+  if (e.code === "nothing_owed") return t("pay.nothing");
   const english = t("error.title") === translator("en")("error.title");
   return english ? e.message : `${t("error.title")}: ${e.message}`;
 }

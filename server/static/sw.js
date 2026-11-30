@@ -16,14 +16,17 @@ self.addEventListener("push", (e) => {
       renotify: true,
       icon: "/static/icon.svg",
       badge: "/static/icon.svg",
-      data: { url: data.url || "/" },
+      // A repayment to confirm gets Received and Not received; each opens its dialog.
+      actions: Array.isArray(data.actions) ? data.actions.map((a) => ({ action: a.action, title: a.title })) : [],
+      data: { url: data.url || "/", actions: data.actions || [] },
     }),
   );
 });
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const url = new URL(e.notification.data?.url || "/", self.location.origin).href;
+  const picked = (e.notification.data?.actions || []).find((a) => a.action === e.action);
+  const url = new URL(picked?.url || e.notification.data?.url || "/", self.location.origin).href;
   e.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });

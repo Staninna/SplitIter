@@ -166,7 +166,41 @@ fetches the ECB daily reference rates and caches them, and the forms pre-fill
 Groups never close. "Settle up" suggests the fewest payments with a greedy match: the largest
 debtor pays the largest creditor until everyone is at zero. A suggestion shows the receiver's IBAN
 with a copy button and an EPC (SEPA) QR code, when the receiver has an IBAN and the currency is
-EUR. Marking one as paid appends a `payment` entry.
+EUR. Its button depends on who reads it: the payer has "I paid", the receiver "Ask to pay back" and
+"Received", anyone else "Mark as paid". Each appends a `payment` entry.
+
+**Every repayment is confirmed.** A `payment` entry recorded by anyone but its receiver **waits**:
+it counts in no balance, settle-up or per-person total until the receiver taps "Received"
+(`settlement.confirmed`) or 7 days pass, when the server confirms it itself (no notification). One
+the receiver records counts at once, and so does one whose receiver has no account. "Not received"
+(`settlement.disputed`, with an optional message) undoes it: the entry is deleted for good (it
+can't be restored) and the payer is told. Changing a payment's people, amount or currency waits
+again; a new title, date or note leaves it as it was; the receiver's own change counts at once.
+The server marks each new payment with `waiting` in its stored event; payments from before 0.5
+have no mark and keep counting at once, so old logs replay as they did.
+
+**Pay-back requests.** The person owed taps "Ask to pay back" on a suggestion where someone pays
+them. The amount starts at what that person owes them now and can be lowered, not raised; the
+request keeps its amount when balances move. Someone can have several open requests, each with its
+own amount and link; when together they ask for more than the debt, the dialog and the asker's card
+say so. A request has an optional **payment link**: any `https` address, added or replaced later
+(a Tikkie lasts 14 days). Known sites get their name and a badge: Tikkie (`tikkie.me`), Rabobank
+(`rabobank.nl`, `.com`), ING (`ing.nl`, `.com`), ABN AMRO (`abnamro.nl`, `.com`), bunq.me (`bunq.me`)
+and Revolut (`revolut.me`, `.com`), each a host or a subdomain of one. Any other site gets "Unknown
+payment site, check before paying". The payer's card shows the asker, the amount, the link with
+when it was added (and that it may have expired after 14 days), the asker's IBAN to copy, "Pay"
+(opens the link itself, never through a redirect) and "I paid", which records a repayment of the
+whole amount that waits as above. The asker's card has "Received" (counts at once), "Add link" or
+"Change link" and "Cancel request". A repayment that waits shows "Did you receive this from
+<payer>?" with Received and Not received to its receiver, and "Waiting for <receiver> to confirm"
+to the payer. After Not received the request is open again with "<receiver> didn't receive this
+yet" and the message. These cards lead the balances tab under "Paying back", only for the two
+people in them. A request still open after 3 days sends the payer one reminder
+(`payment.reminded`, from the server). The scheduler that adds recurring entries every 15 minutes
+also sends the reminders and confirms after 7 days.
+
+SplitIter never learns whether a link was paid: no consumer payment link reports back to a third
+party, so there is no redirect proxy, provider API or bank feed.
 
 ### Per-person totals
 
@@ -199,6 +233,7 @@ website. Amounts, splits and currencies are money and change only through a new 
 | Categories of the ledger's own | `category.added`, `category.updated`, `category.removed` |
 | An entry's title, date, category, note and photo | `entry.revised` (a new version) |
 | Recurring rules | `rule.updated`, `rule.stopped` |
+| A pay-back request's link, or the request itself | `payment.link_set`, `payment.cancelled` |
 | Your name, IBAN, language, alias, password, colour | `PATCH /api/me`, `POST /api/me/password`, `PUT /api/me/accent` |
 | Your devices' names | `PATCH /api/me/devices/{id}` |
 | An account's name, email, alias, admin, disabled, groups | admin API |
@@ -255,11 +290,17 @@ The server validates each event against the replayed state, then appends it.
 | `ledger.delete_cancelled` | `{id}`; by the asker only (403); ends the request |
 | `ledger.deleted` | `{request}`, the request everyone agreed to; appended by the server (`system`); refused from clients |
 | `ledger.restored` | `{}`; appended by the admin CLI only |
-| `entry.created`, `entry.revised` | `{id, ...Entry}` |
+| `entry.created`, `entry.revised` | `{id, ...Entry}`; `entry.created` may name `request`, an open pay-back request it pays: then it is a `payment` of the request's whole amount from its payer to its asker, and a revision keeps those. The server stores `waiting: true\|false` with every payment (see Settling) |
 | `entry.voided`, `entry.restored` | `{id}` |
 | `rule.created`, `rule.updated` | `{id, mode: "auto"\|"confirm", every: "week"\|"month"\|"year", interval, start, end\|null, template: Entry without date}` |
 | `rule.stopped` | `{id}` |
 | `rule.skipped` | `{id, occurrence}` |
+| `payment.requested` | `{id, from, amount, link\|null}`: the author asks member `from` to pay them back; `amount` from 1 to what `from` owes the author in the settle-up (422 `too_much`, or `nothing_owed` when nothing); the server adds `to`, the author's member |
+| `payment.link_set` | `{id, link}`: the asker adds or replaces the link of their open request (403 for anyone else); 422 `invalid_link` unless `https` |
+| `payment.cancelled` | `{id}`: the asker ends their request, while it isn't paid |
+| `payment.reminded` | `{id}`: the one reminder after 3 days; appended by the server only |
+| `settlement.confirmed` | `{id}` of a waiting payment: "Received", by its receiver only (403); the server appends it after 7 days, also in an archived ledger |
+| `settlement.disputed` | `{id, message\|null}` of a waiting payment, by its receiver only: "Not received", the payment is deleted and its request open again |
 
 `Entry`:
 
@@ -320,7 +361,7 @@ back to `Accept-Language`, then English.
 | `GET /api/ledgers/{id}/export.csv`, `.../export.json` | current entries as CSV; raw event log as JSON |
 | `GET /api/people` | `[{key, name, user, totals: [{currency, amount}]}]` (`user` is null for guests), positive means they owe me |
 | `GET /api/people/totals` | `[{currency, amount}]`: the people totals added up per currency, largest amount first, zeros left out; positive means I get money back |
-| `GET /api/changes?since={seq}` | `{seq, items: [{seq, ledger, ledger_name, type, author, title, amount, currency}]}`: others' events in my ledgers, for notifications. With nothing new, `seq` is the global last seq (at least `since`) |
+| `GET /api/changes?since={seq}` | `{seq, items: [{seq, ledger, ledger_name, type, author, title, amount, currency, name, confirm, text}]}`: others' events in my ledgers, for notifications. With nothing new, `seq` is the global last seq (at least `since`). Pay-back requests, reminders and Not received reach only the payer, and Received nobody. For a request `amount` is its amount and `name` the asker; for a payment `name` is the payer. `confirm` is the payment's entry ID while it waits for me to say Received or Not received, else null. `text` is the notification line in my language |
 | `GET /api/rates?from&to&date` | `{rate, date, source}` or 404 |
 | `PUT /api/photos/{uuid}?ledger={id}` (image/jpeg) | `{id}`; 201 when new, 200 when it already exists in that ledger; the ID must match `[A-Za-z0-9_-]{8,64}` (400 otherwise); 409 when taken by another ledger |
 | `GET /api/photos/{uuid}` | the JPEG |
@@ -355,8 +396,12 @@ Ledger state (`GET /api/ledgers/{id}`):
   "members": [{"id": "m1", "name": "Stan", "user": "u1", "guest": false, "left": false, "balance": 1250, "iban": "NL…"}],
   "entries": [{"id": "…", "version": 2, "...Entry": "…", "raw_title": "Dinner", "converted": 4500,
                "effects": [{"member": "m1", "amount": 2250}], "voided": false,
+               "waiting": false, "waiting_since": null, "request": null, "not_received": null,
                "created_by": "Stan", "created_at": "…", "updated_by": "Anna", "updated_at": "…"}],
-  "settle": [{"from": "m2", "to": "m1", "amount": 1250}],
+  "settle": [{"from": "m2", "to": "m1", "amount": 1250, "requested": 1000}],
+  "requests": [{"id": "…", "from": "m2", "to": "m1", "amount": 1000, "at": "…", "status": "open",
+                "link": "https://tikkie.me/pay/…", "link_at": "…", "link_site": {"key": "tikkie", "name": "Tikkie"},
+                "payment": null, "not_received": {"at": "…", "message": "Not on my account"}}],
   "rules": [{"id": "…", "mode": "confirm", "every": "month", "interval": 1, "start": "…", "end": null,
              "template": {}, "stopped": false, "next": "2026-12-01"}],
   "due": [{"rule": "…", "occurrence": "2026-12-01", "title": "Rent", "amount": 120000, "currency": "EUR"}],
@@ -366,6 +411,12 @@ Ledger state (`GET /api/ledgers/{id}`):
 }
 ```
 
+An entry's `waiting` says a payment waits for its receiver since `waiting_since` (its `effects`
+show what it will do once it counts); `request` is the pay-back request it pays; `not_received`
+(`{at, message}`) marks a payment its receiver didn't get, deleted since. `settle[].requested` is
+what open and waiting requests from `from` to `to` ask for together. `requests` holds the requests
+still going, oldest first: `status` is `open`, or `waiting` while their payment (`payment`, an
+entry ID) waits; `link_site` is null for an unknown site; `not_received` is the last Not received.
 `name` is the display name (for direct ledgers, the other person) and `raw_name` the stored one.
 `categories` includes removed ones (`removed: true`) so entries keep their name and emoji; pickers
 leave them out. `delete_request` is the open request to delete the ledger, or null: who asked,
@@ -457,7 +508,9 @@ with Android 12 or newer, since a browser can't read a wallpaper.
 
 Open tabs refresh over SSE; an open page of a ledger that was just deleted goes home. Web Push
 (VAPID keys made on first start) notifies when no tab is open, also about a request to delete a
-ledger and about the deletion.
+ledger and about the deletion. Pay-back requests, their reminder and Not received go to the payer
+only, and open the balances tab. A payment waiting for you comes with Received and Not received,
+which open those dialogs (`dialog=received` or `dialog=notreceived`, with `e=` the entry).
 
 ## Android app
 

@@ -115,9 +115,10 @@ describe("api", () => {
     expect(state.me).toBe("mb");
     expect(state.members.find((m: any) => m.id === "ma").balance).toBe(6000);
     expect(state.settle).toEqual([
-      { from: "mb", to: "ma", amount: 3000 },
-      { from: "mc", to: "ma", amount: 3000 },
+      { from: "mb", to: "ma", amount: 3000, requested: 0 },
+      { from: "mc", to: "ma", amount: 3000, requested: 0 },
     ]);
+    expect(state.requests).toEqual([]);
     expect(state.entries[0].title).toBe("Fondue");
     expect(state.activity.length).toBe(2);
 

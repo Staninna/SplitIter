@@ -66,7 +66,44 @@ export interface EntryState {
   id: string;
   versions: EntryVersion[];
   voided: boolean;
+  /**
+   * A repayment someone other than its receiver recorded: it waits for the receiver's "Received",
+   * or 7 days, and counts in no balance until then. Payments from before 0.5 never wait.
+   */
+  waiting: boolean;
+  /** When the current wait started, for the 7 days. */
+  waitingSince: string | null;
+  /** The pay-back request this repayment answers, set when it was recorded. */
+  request: string | null;
+  /** The receiver said "Not received": the repayment is undone (voided) and counts nowhere. */
+  notReceived: { by: string; at: string; message: string | null } | null;
 }
+
+/**
+ * A pay-back request: the member owed (`to`) asks `from` to pay back `amount`, with an optional
+ * payment link. It keeps its amount when balances move. A repayment entry that names it answers
+ * it; "Not received" on that repayment opens it again.
+ */
+export interface PayRequest {
+  id: string;
+  from: string;
+  to: string;
+  /** The account that asked. */
+  by: string;
+  amount: number;
+  at: string;
+  link: string | null;
+  linkAt: string | null;
+  cancelled: boolean;
+  /** The one reminder after 3 days went out. */
+  reminded: boolean;
+  /** The last "Not received" on a repayment of it. */
+  notReceived: { at: string; message: string | null } | null;
+}
+
+/** Days a request waits before its one reminder, and a repayment before it counts by itself. */
+export const REMIND_DAYS = 3;
+export const CONFIRM_DAYS = 7;
 
 export interface Rule {
   id: string;
@@ -115,6 +152,8 @@ export interface LedgerState {
   rules: Map<string, Rule>;
   categories: Category[];
   deleteRequest: DeleteRequest | null;
+  /** Pay-back requests by ID, cancelled and answered ones included. */
+  requests: Map<string, PayRequest>;
   /** Deleted by everyone's agreement: hidden from everyone, kept in the log, restorable from the CLI. */
   deleted: boolean;
   seq: number;
@@ -212,6 +251,106 @@ function categoryExists(state: LedgerState, c: string): boolean {
 
 function customCategory(state: LedgerState, c: string): Category | undefined {
   return state.categories.find((x) => x.id === c);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Paying back: requests, and repayments that wait for their receiver
+
+/** The account that receives a payment entry: its one split part's member's. Null for a guest. */
+export function receiverOf(state: LedgerState, e: Entry): string | null {
+  if (e.kind !== "payment") return null;
+  return member(state, e.split.parts[0]?.member ?? "")?.user ?? null;
+}
+
+/**
+ * Whether a payment recorded by `author` waits for its receiver: anyone but the receiver (or the
+ * server) records it. A receiver without an account (an old guest) can't answer, so it counts.
+ */
+function waitsFor(state: LedgerState, e: Entry, author: string): boolean {
+  const r = receiverOf(state, e);
+  return e.kind === "payment" && author !== "system" && r !== null && r !== author;
+}
+
+/** What `from` pays `to` in the settle-up suggestion: what a request may ask for at most. */
+export function owed(state: LedgerState, from: string, to: string): number {
+  return settle(state)
+    .filter((t) => t.from === from && t.to === to)
+    .reduce((a, t) => a + t.amount, 0);
+}
+
+/** The repayment that answers a request and isn't deleted, if any. */
+export function repaymentOf(state: LedgerState, requestId: string): EntryState | undefined {
+  for (const e of state.entries.values()) if (e.request === requestId && !e.voided) return e;
+  return undefined;
+}
+
+export type RequestStatus = "open" | "waiting" | "paid" | "cancelled";
+
+/** Open until repaid; `waiting` while the repayment waits for the receiver; `paid` once it counts. */
+export function requestStatus(state: LedgerState, r: PayRequest): RequestStatus {
+  if (r.cancelled) return "cancelled";
+  const p = repaymentOf(state, r.id);
+  return p ? (p.waiting ? "waiting" : "paid") : "open";
+}
+
+/** A payment link: any https URL, used as is and never through a redirect. */
+export function checkLink(v: unknown): string {
+  const s = typeof v === "string" ? v.trim() : "";
+  let u: URL | null = null;
+  try {
+    u = new URL(s);
+  } catch {}
+  if (!u || u.protocol !== "https:" || !u.hostname || /\s/.test(s) || s.length > 1000)
+    fail("invalid_link", "a payment link starts with https:// and is one web address");
+  return s;
+}
+
+/** Payment sites people know, by host; any other https site gets a "check before paying" note. */
+export const PAY_SITES: { key: string; name: string; hosts: string[] }[] = [
+  { key: "tikkie", name: "Tikkie", hosts: ["tikkie.me"] },
+  { key: "rabobank", name: "Rabobank", hosts: ["rabobank.nl", "rabobank.com"] },
+  { key: "ing", name: "ING", hosts: ["ing.nl", "ing.com"] },
+  { key: "abnamro", name: "ABN AMRO", hosts: ["abnamro.nl", "abnamro.com"] },
+  { key: "bunq", name: "bunq.me", hosts: ["bunq.me"] },
+  { key: "revolut", name: "Revolut", hosts: ["revolut.me", "revolut.com"] },
+];
+
+/** The known payment site a link goes to, by its host or a subdomain of it; null for any other. */
+export function paySite(link: string | null): { key: string; name: string } | null {
+  if (!link) return null;
+  let host = "";
+  try {
+    host = new URL(link).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  const s = PAY_SITES.find((x) => x.hosts.some((h) => host === h || host.endsWith("." + h)));
+  return s ? { key: s.key, name: s.name } : null;
+}
+
+/**
+ * Who hears about an event beyond the ledger's page: the accounts to notify, or null for every
+ * member but the author. Pay-back requests and "Not received" concern the payer only; a receiver
+ * confirming, by hand or after 7 days, tells nobody.
+ */
+export function audience(state: LedgerState, ev: StoredEvent): string[] | null {
+  const d = ev.data ?? {};
+  const userOf = (mid: string | undefined) => (mid ? (member(state, mid)?.user ?? null) : null);
+  const only = (u: string | null) => (u ? [u] : []);
+  switch (ev.type) {
+    case "payment.requested":
+    case "payment.link_set":
+    case "payment.cancelled":
+    case "payment.reminded":
+      return only(userOf(state.requests.get(d.id)?.from));
+    case "settlement.disputed": {
+      const e = state.entries.get(d.id);
+      return only(userOf(e ? current(e).payers[0]?.member : undefined));
+    }
+    case "settlement.confirmed":
+      return [];
+  }
+  return null;
 }
 
 /**
@@ -415,8 +554,11 @@ export function validate(
       return {};
   }
 
-  if (s.archived && ev.type !== "ledger.unarchived") fail("archived", "this ledger is archived");
+  // A repayment counts by itself after 7 days, also once the ledger is archived.
+  const autoConfirm = opts.system && ev.type === "settlement.confirmed";
+  if (s.archived && ev.type !== "ledger.unarchived" && !autoConfirm) fail("archived", "this ledger is archived");
   const isGroup = s.kind === "group";
+  const request = (v: unknown) => s.requests.get(id(v, "request id")) ?? fail("not_found", "no such request", 404);
 
   switch (ev.type) {
     case "ledger.updated":
@@ -485,7 +627,20 @@ export function validate(
         entry.rule = r.id;
         entry.occurrence = d.occurrence;
       }
-      return { id: eid, ...entry };
+      const out: any = { id: eid, ...entry };
+      // Paying back what someone asked for: the whole amount, from them to the asker.
+      if (d.request !== undefined && d.request !== null && d.request !== "") {
+        const r = request(d.request);
+        const st = requestStatus(s, r);
+        if (st === "cancelled") fail("invalid", "this request was cancelled");
+        if (st !== "open") fail("exists", "this request is paid already", 409);
+        if (entry.kind !== "payment" || entry.payers[0].member !== r.from || entry.split.parts[0].member !== r.to || entry.amount !== r.amount || entry.currency !== s.currency)
+          fail("invalid", "paying back a request pays its whole amount, from the person asked to the person who asked");
+        out.request = r.id;
+      }
+      // Stored with every new payment: replaying a payment from before this, without it, counts at once.
+      if (entry.kind === "payment") out.waiting = waitsFor(s, entry, user);
+      return out;
     }
     case "entry.revised": {
       const e = s.entries.get(id(d.id, "entry id")) ?? fail("not_found", "no such entry", 404);
@@ -497,7 +652,14 @@ export function validate(
       const entry = checkEntry(s, d, ctx, allowed, { needDate: true, keepCategory: prev.category });
       entry.rule = prev.rule;
       entry.occurrence = prev.occurrence;
-      return { id: e.id, ...entry };
+      const out: any = { id: e.id, ...entry };
+      const people = (x: Entry) => [x.kind, x.payers[0]?.member, x.split.parts[0]?.member, x.amount, x.currency, x.rate].join("|");
+      if (e.request && (entry.kind !== "payment" || people(entry) !== people(prev)))
+        fail("invalid", "a repayment of a request keeps its people and amount; delete it and pay again instead");
+      // Changing the money of a payment, or making one, waits for the receiver again; the receiver's
+      // own change counts at once. A new title or note leaves it as it was.
+      if (entry.kind === "payment") out.waiting = waitsFor(s, entry, user) && (e.waiting || people(entry) !== people(prev));
+      return out;
     }
     case "entry.voided": {
       const e = s.entries.get(id(d.id, "entry id")) ?? fail("not_found", "no such entry", 404);
@@ -507,7 +669,51 @@ export function validate(
     case "entry.restored": {
       const e = s.entries.get(id(d.id, "entry id")) ?? fail("not_found", "no such entry", 404);
       if (!e.voided) fail("invalid", "entry is not deleted");
+      if (e.notReceived) fail("invalid", "this repayment was not received; record a new one instead");
+      if (e.request) {
+        const r = s.requests.get(e.request)!;
+        if (r.cancelled || repaymentOf(s, r.id)) fail("invalid", "that request was cancelled or paid another way");
+      }
       return { id: e.id };
+    }
+    // The receiver answers a repayment that waits: "Received" counts it, "Not received" undoes it.
+    // The server confirms one by itself after 7 days.
+    case "settlement.confirmed":
+    case "settlement.disputed": {
+      const e = s.entries.get(id(d.id, "entry id")) ?? fail("not_found", "no such repayment", 404);
+      if (e.voided || !e.waiting) fail("invalid", "this repayment isn't waiting for an answer");
+      if (!autoConfirm && receiverOf(s, current(e)) !== user) fail("forbidden", "only the person who got the money can answer", 403);
+      if (ev.type === "settlement.confirmed") return { id: e.id };
+      return { id: e.id, message: optStr(d.message, "message", 500) };
+    }
+    case "payment.requested": {
+      const rid = id(d.id, "request id");
+      if (s.requests.has(rid)) fail("exists", "request ID taken", 409);
+      const me = memberOfUser(s, user)!;
+      const from = member(s, id(d.from, "from")) ?? fail("not_found", "no such member", 404);
+      if (from.left || from.id === me.id || !from.user) fail("invalid", "ask someone else in this ledger");
+      const most = owed(s, from.id, me.id);
+      if (most <= 0) fail("nothing_owed", "they owe you nothing here now");
+      const amount = int(d.amount, "amount", 1, MAX_AMOUNT);
+      if (amount > most) fail("too_much", "ask for at most what they owe you now");
+      return { id: rid, from: from.id, to: me.id, amount, link: d.link ? checkLink(d.link) : null };
+    }
+    case "payment.link_set":
+    case "payment.cancelled": {
+      const r = request(d.id);
+      if (r.by !== user) fail("forbidden", "only the person who asked can change the request", 403);
+      const st = requestStatus(s, r);
+      if (st === "cancelled" || st === "paid") fail("invalid", "this request is over");
+      if (ev.type === "payment.cancelled") return { id: r.id };
+      if (st !== "open") fail("invalid", "this request is paid and waits for your answer");
+      return { id: r.id, link: checkLink(d.link) };
+    }
+    case "payment.reminded": {
+      // The one reminder after 3 days, from the server.
+      if (!opts.system) fail("invalid", "unknown event type payment.reminded");
+      const r = request(d.id);
+      if (r.reminded || requestStatus(s, r) !== "open") fail("invalid", "nothing to remind");
+      return { id: r.id };
     }
     case "rule.created":
     case "rule.updated": {
@@ -559,6 +765,7 @@ export function apply(state: LedgerState | null, ev: StoredEvent): LedgerState {
       rules: new Map(),
       categories: [],
       deleteRequest: null,
+      requests: new Map(),
       deleted: false,
       seq: ev.seq,
       createdBy: ev.user,
@@ -625,17 +832,75 @@ export function apply(state: LedgerState | null, ev: StoredEvent): LedgerState {
       s.deleted = false;
       break;
     case "entry.created": {
-      const { id: eid, ...entry } = d;
-      s.entries.set(eid, { id: eid, versions: [{ ...entry, version: 1, by: ev.user, at: ev.at }], voided: false });
+      // `waiting` and `request` belong to the repayment, not to its versions.
+      const { id: eid, request, waiting, ...entry } = d;
+      const w = waiting === true;
+      s.entries.set(eid, {
+        id: eid,
+        versions: [{ ...entry, version: 1, by: ev.user, at: ev.at }],
+        voided: false,
+        waiting: w,
+        waitingSince: w ? ev.at : null,
+        request: request ?? null,
+        notReceived: null,
+      });
       if (entry.rule) s.rules.get(entry.rule)?.fired.add(entry.occurrence);
+      // A new repayment of the request: the last "Not received" is history.
+      if (request) s.requests.get(request)!.notReceived = null;
       break;
     }
     case "entry.revised": {
-      const { id: eid, ...entry } = d;
+      const { id: eid, request: _r, waiting, ...entry } = d;
       const e = s.entries.get(eid)!;
       e.versions.push({ ...entry, version: e.versions.length + 1, by: ev.user, at: ev.at });
+      const w = waiting === true;
+      e.waitingSince = w ? (e.waiting ? e.waitingSince : ev.at) : null;
+      e.waiting = w;
       break;
     }
+    case "settlement.confirmed": {
+      const e = s.entries.get(d.id)!;
+      e.waiting = false;
+      e.waitingSince = null;
+      break;
+    }
+    case "settlement.disputed": {
+      const e = s.entries.get(d.id)!;
+      const note = { at: ev.at, message: d.message ?? null };
+      e.voided = true;
+      e.waiting = false;
+      e.waitingSince = null;
+      e.notReceived = { by: ev.user, ...note };
+      if (e.request) s.requests.get(e.request)!.notReceived = note;
+      break;
+    }
+    case "payment.requested":
+      s.requests.set(d.id, {
+        id: d.id,
+        from: d.from,
+        to: d.to,
+        by: ev.user,
+        amount: d.amount,
+        at: ev.at,
+        link: d.link ?? null,
+        linkAt: d.link ? ev.at : null,
+        cancelled: false,
+        reminded: false,
+        notReceived: null,
+      });
+      break;
+    case "payment.link_set": {
+      const r = s.requests.get(d.id)!;
+      r.link = d.link;
+      r.linkAt = ev.at;
+      break;
+    }
+    case "payment.cancelled":
+      s.requests.get(d.id)!.cancelled = true;
+      break;
+    case "payment.reminded":
+      s.requests.get(d.id)!.reminded = true;
+      break;
     case "entry.voided":
       s.entries.get(d.id)!.voided = true;
       break;
@@ -712,10 +977,11 @@ export function effects(state: LedgerState, e: Entry): Map<string, number> {
   return out;
 }
 
+/** Balances count every entry that isn't deleted, except repayments still waiting for their receiver. */
 export function balances(state: LedgerState): Map<string, number> {
   const out = new Map<string, number>(state.members.map((m) => [m.id, 0]));
   for (const e of state.entries.values()) {
-    if (e.voided) continue;
+    if (e.voided || e.waiting) continue;
     for (const [mid, v] of effects(state, current(e))) out.set(mid, (out.get(mid) ?? 0) + v);
   }
   return out;

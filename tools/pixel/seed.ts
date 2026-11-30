@@ -9,6 +9,9 @@ export const DIRECT = "pixel-direct";
 export const PHOTO_ENTRY = "pixel-e-dinner";
 /** The group's own category, for the screens that change or remove one. */
 export const CATEGORY = "pixel-cat-gear";
+/** Alex's request to Bea to pay back, and Chris's repayment that waits for Alex. */
+export const PAY_REQUEST = "pixel-req-bea";
+export const PAY_WAITING = "pixel-e-chris-paid";
 
 const M = { alex: "m-alex", bea: "m-bea", chris: "m-chris", dana: "m-dana" };
 const ALL = [M.alex, M.bea, M.chris, M.dana];
@@ -88,14 +91,14 @@ export const PASSWORD = "fixture-password";
  * ask to delete the one-on-one ledger, for the screens of an open request. `phoneColours` stores
  * phone colours for Alex and Bea and keeps the default theme in use, so the app's own upload on
  * start (which takes over only for an account with no colour yet) leaves every screen on the
- * default theme.
+ * default theme. `paying` adds a pay-back request and a repayment waiting to be confirmed.
  */
 export async function seed(
   base: string,
   links: { alex: string; bea: string; chris: string; dana: string; cleo: string },
   locale: "en" | "nl",
   receipt: Uint8Array,
-  opts: { group?: boolean; deleting?: boolean; phoneColours?: boolean } = {},
+  opts: { group?: boolean; deleting?: boolean; phoneColours?: boolean; paying?: boolean } = {},
 ): Promise<Seeded> {
   const call = async (token: string | null, method: string, path: string, body?: unknown, type = "application/json") => {
     const headers: Record<string, string> = { "content-type": type };
@@ -194,7 +197,14 @@ export async function seed(
   const d = (token: string, id: string, data: object) => post(token, DIRECT, "entry.created", { id, ...data });
   await d(alex.token, "pixel-d-concert", entry("transfer", "Concert tickets", "2026-11-16", 4500, [["d-alex", 4500]], to("d-bea", 4500), null));
   await d(bea.token, "pixel-d-back", entry("payment", "", "2026-11-18", 4500, [["d-bea", 4500]], to("d-alex", 4500), null));
+  // Bea recorded paying back, so it waits until Alex says he got it.
+  await post(alex.token, DIRECT, "settlement.confirmed", { id: "pixel-d-back" });
   if (opts.deleting) await post(bea.token, DIRECT, "ledger.delete_requested", { id: "pixel-delete" });
+  if (opts.paying) {
+    // Alex asks Bea to pay back, with a Tikkie; Chris says he paid Alex, which waits for Alex.
+    await post(alex.token, GROUP, "payment.requested", { id: PAY_REQUEST, from: M.bea, amount: 16766, link: "https://tikkie.me/pay/Tikkie/pixel" });
+    await e(chris.token, PAY_WAITING, entry("payment", "", "2026-11-27", 10000, [[M.chris, 10000]], to(M.alex, 10000), null));
+  }
 
   return {
     invite: async () => ((await call(alex.token, "POST", "/api/me/invite")) as { url: string }).url,
