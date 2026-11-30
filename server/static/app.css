@@ -857,7 +857,7 @@ a.plain-item:hover {
   font-size: 14px;
   line-height: 20.19px;
   letter-spacing: 0.1px;
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
   transition: background var(--fast) var(--ease);
 }
