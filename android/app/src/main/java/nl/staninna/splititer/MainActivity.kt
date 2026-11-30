@@ -11,6 +11,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -19,6 +20,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import nl.staninna.splititer.data.AppLocale
 import nl.staninna.splititer.domain.parseInvite
@@ -77,13 +79,17 @@ class MainActivity : ComponentActivity() {
                         is Pairing.Paired -> {
                             // An account without a password sets up first. Asking on every start
                             // catches accounts from before 0.5; a 403 from any call does too.
-                            val me by container.me.collectAsStateWithLifecycle(null)
+                            // Null until the saved account is read: home must not start (and ask
+                            // for notifications) in the moment before setup or the tour takes over.
+                            val saved by remember(container) { container.me.map { listOfNotNull(it) } }.collectAsStateWithLifecycle(null)
                             LaunchedEffect(p.session.token) { container.refreshMe() }
-                            val m = me
+                            val m = saved?.firstOrNull()
                             // Ended here this session: an answer the server sent before it heard
                             // about that doesn't bring the tour back.
                             var toured by rememberSaveable { mutableStateOf(false) }
-                            if (m != null && m.setupRequired) {
+                            if (saved == null) {
+                                Unit
+                            } else if (m != null && m.setupRequired) {
                                 SetupScreen(container, m)
                             } else if (m != null && !m.tourSeen && !toured) {
                                 TourScreen(onDone = {
