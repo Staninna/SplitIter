@@ -389,8 +389,11 @@ describe("groups", () => {
     expect(g).toBeTruthy();
     await nowAndAfterReload(p, async () => expect(await text(p, `#group-${g.id} .li-title`)).toBe("Climbers"));
 
+    // Who to add comes in the People list's order (invited first), as in the app.
+    const people = await p.locator('[id^="user-"]').evaluateAll((rows) => rows.map((r) => r.id.slice("user-".length)));
     await click(p, `#group-${g.id}`);
     expect(new URL(p.url()).pathname).toBe(`/admin/g/${g.id}`);
+    expect(await p.locator(".group-outside .outside-row").evaluateAll((rows) => rows.map((r) => r.id.slice("add-".length)))).toEqual(people);
     await click(p, `#add-${w.bea.id}`);
     await nowAndAfterReload(p, async () => {
       expect(await p.locator(".group-people .li-title").allInnerTexts()).toEqual(["Bea"]);

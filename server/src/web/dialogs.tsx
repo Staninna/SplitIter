@@ -129,6 +129,8 @@ export function TextInputDialog(p: {
   type?: string;
   /** Typed as it is: no capital first letter, no spelling fixes (a username). */
   verbatim?: boolean;
+  /** The confirm button's label; OK when not given. */
+  confirm?: string;
 }) {
   return (
     <Dialog t={p.t} close={p.close} icon={p.icon ?? icons.edit} title={p.title}>
@@ -151,7 +153,7 @@ export function TextInputDialog(p: {
           {(p.error || p.supporting) && <small class="supporting">{p.error ?? p.supporting}</small>}
         </label>
       </form>
-      <DialogActions t={p.t} close={p.close} confirm={p.t("ok")} form="dialog-form" />
+      <DialogActions t={p.t} close={p.close} confirm={p.confirm ?? p.t("ok")} form="dialog-form" />
     </Dialog>
   );
 }

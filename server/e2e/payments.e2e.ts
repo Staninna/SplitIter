@@ -183,6 +183,8 @@ describe("paying back", () => {
     await a.goto(`/l/${L.id}?tab=balances`);
     expect(await a.locator(".pay-card .pay-site").count()).toBe(0);
     await openDialog(a, ".pay-card a.pay-link", "link");
+    // Save, as in the app.
+    expect(await text(a, ".dialog-actions button[type=submit]")).toBe(en("save"));
     await a.fill("input[name=link]", "http://example.org/pay");
     await confirm(a);
     // Refused: the dialog stays with what was typed and why.

@@ -663,7 +663,8 @@ export function adminRoutes() {
         </Page>,
         404,
       );
-    const outside = store.users().filter((x) => !x.disabled && !g.users.some((m) => m.id === x.id));
+    // In the People list's order, invited first, as the app lists them.
+    const outside = store.usersByStatus().filter((x) => !x.disabled && !g.users.some((m) => m.id === x.id));
     return c.html(
       <Page {...base(c)} title={g.name} nav="admin" back="/admin">
         <Flash c={c} err={typed?.err} />

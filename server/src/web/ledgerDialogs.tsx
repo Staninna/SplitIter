@@ -389,6 +389,7 @@ export async function LedgerDialog(x: DialogCtx) {
           verbatim
           action={`/l/${id}/pay/link`}
           fields={{ request: r.id, ...back }}
+          confirm={t("save")}
         />
       );
     }
