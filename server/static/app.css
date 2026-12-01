@@ -1061,6 +1061,13 @@ a.plain-item:hover {
   margin-bottom: 8px;
 }
 
+/* A person's or a circle's hero (profile, an account, a circle) has no room under it, as in the app:
+   the section header after it brings its own. */
+.profile-hero,
+.person-hero {
+  margin-bottom: 0;
+}
+
 /* Two shapes in the content colour, behind the text: a soft burst off the top right corner and a
    clover off the bottom edge. */
 .hero-deco {
