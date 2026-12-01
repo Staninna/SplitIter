@@ -566,8 +566,9 @@ small.help {
   color: var(--md-on-surface-variant);
 }
 
-/* The one next step under the sentence: a filled button, at least 48 px high. */
-.empty-action {
+/* The one next step under the sentence: a filled button, 48 px high (.btn's 40 px comes later in
+   this sheet, so this needs both classes). */
+.btn.empty-action {
   --h: 48px;
 }
 
@@ -1701,10 +1702,12 @@ a.plain-item:hover {
   min-width: 0;
 }
 
+/* The app's FormCard title: a row of at least 24 px (room for an (i)), the words centred in it. */
 .card-title {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 24px;
   padding: 0 0 0 4px;
   font-size: 14px;
   line-height: 20.19px;
@@ -5086,7 +5089,9 @@ a.cat-chip.editable:focus-visible {
   gap: 12px;
 }
 
+/* The text takes the card's width, so the (i) sits at its right edge, as in the app. */
 .delete-card-text {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 4px;
