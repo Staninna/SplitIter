@@ -449,6 +449,9 @@ delete (while no request to delete is open). An open request shows as a card on 
 asked, how many agreed and who is still to answer, with Delete and Keep it, or Don't delete for
 the asker. In the categories sheet the ledger's own categories open a dialog to change their name
 and emoji or remove them.
+A page that takes longer than 0.3 s shows a loading bar under the top bar. A tap that fails for
+want of a connection or with a server error shows a snackbar with Try again, and an unknown address
+or a server error opens a page of its own with "Back to your groups" or Try again.
 "Add it" on a due card adds the entry right away, as in the app. Rows and cards name every person,
 the reader too ("Chris paid Alex"), as the app does.
 
