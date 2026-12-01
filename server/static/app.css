@@ -619,6 +619,11 @@ small.help {
   min-height: 64px;
 }
 
+/* A person in a circle: the 48 px Take out button 8 px from the row's edges, 64 px in all. */
+.group-people .list-item {
+  padding-block: 8px;
+}
+
 /* Three lines or more (app.js marks them): 88 px at least, the leading and trailing parts at the
    top, level with the title, as the app's. */
 .list-item.three {
