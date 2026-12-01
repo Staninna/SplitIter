@@ -2427,7 +2427,6 @@ input.num {
   width: 80px !important;
   min-height: 40px !important;
   padding: 16px !important;
-  text-align: right;
   font-variant-numeric: tabular-nums;
   border-radius: var(--shape-s) !important;
 }
@@ -2829,6 +2828,11 @@ label.date-field > input {
   z-index: 1;
   color: transparent;
   cursor: pointer;
+}
+
+/* The label stays over the raised input, so it cuts its gap in the outline as on other fields. */
+label.date-field > span:first-child {
+  z-index: 2;
 }
 
 label.date-field > input::-webkit-calendar-picker-indicator {
@@ -4430,6 +4434,14 @@ textarea.link-url:focus {
 .dropdown-item:disabled {
   opacity: 0.38;
   cursor: default;
+}
+
+/* Turned off, a red item goes grey like the rest, as the app's disabled colours do. */
+.dropdown-item.danger.disabled,
+.dropdown-item.danger:disabled,
+.dropdown-item.danger.disabled .icon,
+.dropdown-item.danger:disabled .icon {
+  color: var(--md-on-surface);
 }
 
 .dropdown-item:not(.disabled):not(:disabled):hover {
