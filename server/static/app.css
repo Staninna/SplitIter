@@ -1327,6 +1327,12 @@ a.plain-item:hover {
   color: var(--md-on-secondary-container);
 }
 
+/* Under a mouse a tonal button darkens by its state layer and lifts a little, as Material's. */
+.btn.tonal:hover {
+  background: color-mix(in srgb, var(--md-on-secondary-container) var(--state-hover), var(--md-secondary-container));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 1px 3px 1px rgb(0 0 0 / 0.15);
+}
+
 .btn.outlined {
   box-shadow: inset 0 0 0 1px var(--md-outline-variant);
   color: var(--md-on-surface-variant);
@@ -2470,6 +2476,14 @@ input.num.split-exact {
 .chip.filter:has(input:checked) .icon {
   display: block;
   margin: 0;
+}
+
+.chip.filter:hover {
+  background: color-mix(in srgb, var(--md-on-surface-variant) var(--state-hover), transparent);
+}
+
+.chip.filter:has(input:checked):hover {
+  background: color-mix(in srgb, var(--md-on-secondary-container) var(--state-hover), var(--md-secondary-container));
 }
 
 .chip.filter:has(input:focus-visible),
