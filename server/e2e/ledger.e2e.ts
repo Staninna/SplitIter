@@ -707,6 +707,27 @@ describe("tabs", () => {
     // The browser logs the failed requests; they were the point of this test.
     s.errors.splice(0);
   });
+
+  test("a page that takes a moment shows a bar along the top until it arrives", async () => {
+    s = await w.open(w.alex.id);
+    const p = s.page;
+    await p.goto(`/l/${GROUP}`);
+    const slow = `**/l/${GROUP}?tab=balances`;
+    await p.route(slow, async (r) => {
+      await Bun.sleep(1500);
+      await r.continue();
+    });
+    const bar = p.locator("html.loading");
+    await p.locator(`.tabs a[href="/l/${GROUP}?tab=balances"]`).click();
+    await bar.waitFor({ state: "attached" });
+    expect(await p.evaluate(() => getComputedStyle(document.body, "::after").height)).toBe("4px");
+    await eventually(async () => expect(await text(p, ".tabs .tab.active")).toBe(en("tab.balances")));
+    expect(await bar.count()).toBe(0);
+    // A quick one shows none.
+    await p.unroute(slow);
+    await click(p, `.tabs a[href="/l/${GROUP}?tab=stats"]`);
+    expect(await bar.count()).toBe(0);
+  });
 });
 
 describe("ledger settings", () => {

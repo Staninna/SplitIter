@@ -48,6 +48,19 @@ document.documentElement.classList.add("js");
     if (e.detail.xhr.status >= 500) failed(e, "failed");
   });
 
+  // A tapped link or sent form that takes a moment (a slow connection): a bar runs along the top
+  // of the screen until the page arrives, as the app shows it is loading. A quick one shows none.
+  let loading = 0;
+  document.addEventListener("htmx:beforeRequest", (e) => {
+    if (!e.detail.elt?.matches?.("a[href], form")) return;
+    clearTimeout(loading);
+    loading = setTimeout(() => document.documentElement.classList.add("loading"), 300);
+  });
+  document.addEventListener("htmx:afterRequest", () => {
+    clearTimeout(loading);
+    document.documentElement.classList.remove("loading");
+  });
+
   // ---- money parsing, same rules as the server -------------------------------------------------
   function parseAmount(input, digits) {
     let s = String(input).trim().replace(/[\s€$£¥]/g, "");

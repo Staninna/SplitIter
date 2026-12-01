@@ -3564,12 +3564,40 @@ main {
   }
 }
 
+/* A page on its way (app.js): the app's indeterminate linear progress, 4 px at the top of the
+   screen, a primary bar sweeping over its secondary container track. With less motion it stands
+   still, full width. */
+html.loading body::after {
+  content: "";
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: linear-gradient(90deg, transparent 0 30%, var(--md-primary) 30% 70%, transparent 70%) 0 0 / 50% 100% no-repeat, var(--md-secondary-container);
+  animation: loading 1.2s linear infinite;
+}
+
+@keyframes loading {
+  from {
+    background-position: -100% 0, 0 0;
+  }
+  to {
+    background-position: 200% 0, 0 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+
+  html.loading body::after {
+    background: var(--md-primary);
   }
 }
 
