@@ -1494,6 +1494,9 @@ a.plain-item:hover {
 /* A label of two words may take a second line when one is too narrow; app.js shrinks what still
    doesn't fit, as the app's ConnectedChoice does. One word never breaks. */
 .seg > span {
+  /* 2 px of the button's padding on each side: Chrome draws Roboto a little wider than Android,
+     and "Deze maand" should stay on one line, as in the app. */
+  margin: 0 -2px;
   max-height: 40px;
   overflow: hidden;
   text-overflow: ellipsis;
