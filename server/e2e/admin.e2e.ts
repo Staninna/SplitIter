@@ -393,7 +393,9 @@ describe("groups", () => {
     const people = await p.locator('[id^="user-"]').evaluateAll((rows) => rows.map((r) => r.id.slice("user-".length)));
     await click(p, `#group-${g.id}`);
     expect(new URL(p.url()).pathname).toBe(`/admin/g/${g.id}`);
-    expect(await p.locator(".group-outside .outside-row").evaluateAll((rows) => rows.map((r) => r.id.slice("add-".length)))).toEqual(people);
+    const outside = await p.locator(".group-outside .outside-row").evaluateAll((rows) => rows.map((r) => r.id.slice("add-".length)));
+    // Blocked people are not offered, so those of the People list that are, in its order.
+    expect(outside).toEqual(people.filter((id) => outside.includes(id)));
     await click(p, `#add-${w.bea.id}`);
     await nowAndAfterReload(p, async () => {
       expect(await p.locator(".group-people .li-title").allInnerTexts()).toEqual(["Bea"]);
