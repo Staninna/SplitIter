@@ -88,14 +88,15 @@ export const SCREENS: Screen[] = [
   { name: "member-menu-self", web: `${L}?tab=members&dialog=member&m=m-alex`, app: [ledger, "tab_members", "member_menu_m-alex"] },
   { name: "activity", web: `${L}?tab=activity`, app: [ledger, "tab_activity"] },
   // The (i) hints: a dialog of one sentence each.
-  { name: "hint-balances", web: `${L}?tab=balances&dialog=hint&h=balances`, app: [ledger, "tab_balances", "hint_balances"] },
+  { name: "hint-balances", web: `${L}?tab=balances&dialog=hint&h=balances`, app: [ledger, "tab_balances", "hint_balances"], webScroll: 600 },
   { name: "hint-waiting", web: `${L}?tab=balances&dialog=hint&h=waiting`, app: [ledger, "tab_balances", "hint_waiting"] },
 
-  // A group with nothing in it yet: every tab says what it is for, with the next step.
-  { name: "empty-entries", web: `/l/${EMPTY}`, app: [`ledger_${EMPTY}`] },
-  { name: "empty-balances", web: `/l/${EMPTY}?tab=balances`, app: [`ledger_${EMPTY}`, "tab_balances"] },
-  { name: "empty-stats", web: `/l/${EMPTY}?tab=stats`, app: [`ledger_${EMPTY}`, "tab_stats"] },
-  { name: "empty-recurring", web: `/l/${EMPTY}?tab=recurring`, app: [`ledger_${EMPTY}`, "tab_recurring"] },
+  // A group with nothing in it yet: every tab says what it is for, with the next step. Its row is
+  // last on home, half under the floating button, so the app taps its name at the left.
+  { name: "empty-entries", web: `/l/${EMPTY}`, app: ["text:Book club"] },
+  { name: "empty-balances", web: `/l/${EMPTY}?tab=balances`, app: ["text:Book club", "tab_balances"] },
+  { name: "empty-stats", web: `/l/${EMPTY}?tab=stats`, app: ["text:Book club", "tab_stats"] },
+  { name: "empty-recurring", web: `/l/${EMPTY}?tab=recurring`, app: ["text:Book club", "tab_recurring"] },
 
   { name: "editor", web: `${L}/add`, app: [ledger, "add_entry"] },
   { name: "editor-currency", web: `${L}/add?dialog=currency`, app: [ledger, "add_entry", "currency_pick"] },
