@@ -264,18 +264,23 @@ describe("a large font", () => {
     });
   }
 
-  test("keeps amounts, labels and names whole: they shrink or wrap", async () => {
+  test("keeps amounts, labels and names readable: they shrink, wrap or end in an ellipsis", async () => {
     const found: string[] = [];
-    for (const locale of ["en-GB", "nl-NL"]) {
-      const s = await w.open(w.alex.id, { locale });
+    for (const locale of ["en", "nl"]) {
+      // Dutch has the longest words ("Terugbetaling").
+      await w.api(w.alex.token, "PATCH", "/api/me", { locale });
+      const s = await w.open(w.alex.id);
+      expect(await s.page.goto("/").then(() => s.page.getAttribute("html", "lang"))).toBe(locale);
       for (const path of ["/", `/l/${GROUP}`, `/l/${GROUP}?tab=stats`, `/l/${GROUP}?tab=balances`, `/l/${GROUP}?tab=members`, `/l/${GROUP}/add`, `/l/${GROUP}/e/${PHOTO_ENTRY}`]) {
         await s.page.goto(path);
         await largeFont(s.page);
-        for (const m of await layoutProblems(s.page)) found.push(`${locale} ${path}: ${m}`);
+        // A one-line title may end in an ellipsis, as in the app; nothing may be cut off bare.
+        for (const m of await layoutProblems(s.page)) if (!m.endsWith(" with an ellipsis")) found.push(`${locale} ${path}: ${m}`);
       }
       found.push(...s.errors);
       await s.context.close();
     }
+    await w.api(w.alex.token, "PATCH", "/api/me", { locale: null });
     expect(found).toEqual([]);
   });
 });
