@@ -687,8 +687,9 @@ document.documentElement.classList.add("js");
       }
   }
 
-  // The chosen ledger tab fully in view, with 64 px of its neighbour so the row shows there is
-  // more, as the app's tab row does; without moving the page.
+  // The chosen ledger tab fully in view, with part of its neighbour so the row shows there is
+  // more, without moving the page. Where the app's row stops: 80 px from the left edge, 48 px from
+  // the right one (its 64 dp margin, counted inside the row's 16 dp padding).
   function showTab() {
     const row = $(".tabs");
     const tab = row && $(".tab.active", row);
@@ -696,8 +697,8 @@ document.documentElement.classList.add("js");
     // .tabs is sticky, so it is the tab's offset parent.
     const left = tab.offsetLeft;
     const right = left + tab.offsetWidth;
-    if (left - 64 < row.scrollLeft) row.scrollLeft = left - 64;
-    else if (right + 64 > row.scrollLeft + row.clientWidth) row.scrollLeft = right + 64 - row.clientWidth;
+    if (left - 80 < row.scrollLeft) row.scrollLeft = left - 80;
+    else if (right + 48 > row.scrollLeft + row.clientWidth) row.scrollLeft = right + 48 - row.clientWidth;
   }
 
   // A row's overflow menu opens at its ⋮ button, as the app's DropdownMenu: its end lines up with
