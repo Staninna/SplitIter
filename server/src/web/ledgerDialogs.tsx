@@ -284,7 +284,7 @@ export async function LedgerDialog(x: DialogCtx) {
       if (!s || s.to !== memberOfUser(state, x.user)?.id) return null;
       const name = mname(s.from);
       const requested = requestedSum(state, s.from, s.to);
-      const typedAmount = was("amount", plain(s.amount, state.currency));
+      const typedAmount = was("amount", plain(s.amount, state.currency, locale));
       const typed = parseAmount(typedAmount, state.currency);
       // Together with the open ones, more than they owe: allowed, but said. The script redoes this as one types.
       const over = typed !== null && requested + typed > s.amount;

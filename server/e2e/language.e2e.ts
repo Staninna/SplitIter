@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { Page } from "playwright-core";
 import { type Locale, translator } from "../src/i18n";
-import { type Account, click, eventually, flash, PHONE, type Session, settle, startWorld, TEST_MS, text, untranslated, watch, type World } from "./harness";
+import { type Account, click, eventually, flash, GROUP, PHONE, PHOTO_ENTRY, type Session, settle, startWorld, TEST_MS, text, untranslated, watch, type World } from "./harness";
 
 setDefaultTimeout(TEST_MS);
 
@@ -167,6 +167,18 @@ describe("signed out", () => {
     expect(new URL(p.url()).pathname).toBe("/login");
     expect(await p.getAttribute("html", "lang")).toBe("en");
     expect(await untranslated(p, "en")).toBeNull();
+    await w.api(w.bea.token, "PATCH", "/api/me", { locale: "en" });
+  });
+});
+
+describe("amounts", () => {
+  test("a Dutch form writes amounts with a comma, as the app does", async () => {
+    await w.api(w.bea.token, "PATCH", "/api/me", { locale: "nl" });
+    s = await w.open(w.bea.id);
+    const p = s.page;
+    // Dinner at the hut: 132.50 euro.
+    await p.goto(`/l/${GROUP}/e/${PHOTO_ENTRY}/edit`);
+    expect(await p.inputValue('#entry-form input[name="amount"]')).toBe("132,50");
     await w.api(w.bea.token, "PATCH", "/api/me", { locale: "en" });
   });
 });

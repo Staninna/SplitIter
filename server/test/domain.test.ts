@@ -94,6 +94,8 @@ describe("money", () => {
     expect(format(123456, "EUR", "nl")).toContain("1.234,56");
     expect(plain(1205, "EUR")).toBe("12.05");
     expect(plain(-5, "EUR")).toBe("-0.05");
+    expect(plain(1205, "EUR", "nl")).toBe("12,05");
+    expect(parseAmount(plain(123456, "EUR", "nl"), "EUR")).toBe(123456);
   });
 });
 

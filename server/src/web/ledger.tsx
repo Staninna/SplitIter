@@ -1718,7 +1718,7 @@ function EntryForm({
   const payers = entry.payers ?? [{ member: me.id, amount: 0 }];
   const multi = payers.length > 1;
   const isTransfer = kind === "transfer" || kind === "payment";
-  const amountText = entry.amount ? plain(entry.amount, entry.currency ?? currency) : "";
+  const amountText = entry.amount ? plain(entry.amount, entry.currency ?? currency, locale) : "";
   // A removed category stays only on the entry that has it already.
   const cats = categoryList(state, locale).filter((x) => !x.removed || x.id === (entry.category ?? null));
   const photo = tv("photo", entry.photo ?? "");
@@ -1832,7 +1832,7 @@ function EntryForm({
               return (
                 <label class="field" data-payer={m.id}>
                   <span>{t("form.amountof", { name: name(m.id) })}</span>
-                  <input name={`pay_${m.id}`} value={tv(`pay_${m.id}`, p && multi ? plain(p.amount, currency) : "")} inputmode="decimal" />
+                  <input name={`pay_${m.id}`} value={tv(`pay_${m.id}`, p && multi ? plain(p.amount, currency, locale) : "")} inputmode="decimal" />
                 </label>
               );
             })}
@@ -1862,7 +1862,7 @@ function EntryForm({
                   <Avatar name={name(m.id)} size={40} />
                   <span class="grow member-name">{name(m.id)}</span>
                   <input name={`share_${m.id}`} value={tv(`share_${m.id}`, String(mode === "shares" && val ? val : 1))} inputmode="numeric" class="num split-shares" aria-label={t("form.split.shares")} />
-                  <input name={`exact_${m.id}`} value={tv(`exact_${m.id}`, mode === "exact" && val !== undefined ? plain(val, currency) : "")} inputmode="decimal" class="num split-exact" aria-label={t("form.amount")} />
+                  <input name={`exact_${m.id}`} value={tv(`exact_${m.id}`, mode === "exact" && val !== undefined ? plain(val, currency, locale) : "")} inputmode="decimal" class="num split-exact" aria-label={t("form.amount")} />
                   <input type="checkbox" name={`in_${m.id}`} value="1" checked={tc(`in_${m.id}`, "1", inSplit)} aria-label={name(m.id)} />
                 </label>
               );

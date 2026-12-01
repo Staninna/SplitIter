@@ -118,11 +118,14 @@ export function parseAmount(input: string, currency: string): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
-/** Formats minor units as a plain decimal for form inputs ("12.50"). */
-export function plain(amount: number, currency: string): string {
+/**
+ * Formats minor units as a plain decimal for form inputs, as the person would type it: "12.50", or
+ * "12,50" in Dutch (the app's Money.toInput). parseAmount reads both.
+ */
+export function plain(amount: number, currency: string, locale?: string): string {
   const d = digits(currency);
   if (d === 0) return String(amount);
   const sign = amount < 0 ? "-" : "";
   const a = Math.abs(amount);
-  return `${sign}${Math.floor(a / 10 ** d)}.${String(a % 10 ** d).padStart(d, "0")}`;
+  return `${sign}${Math.floor(a / 10 ** d)}${locale === "nl" ? "," : "."}${String(a % 10 ** d).padStart(d, "0")}`;
 }
