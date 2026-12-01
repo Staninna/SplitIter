@@ -113,6 +113,9 @@ async function waitFor(id: string, ms = 20000): Promise<Node> {
   throw new Error(`no ${id} on screen after ${ms / 1000} s`);
 }
 
+/** The floating buttons' tags: a row under one is tapped at its left. */
+const FABS = ["add_entry", "new_ledger", "admin_new"];
+
 /**
  * Taps a step's node. A tab past the edge of the tab row swipes the row; any other node that is
  * still missing after two looks drags the content up, for rows below the fold.
@@ -124,7 +127,10 @@ async function tap(id: string, insets: Insets) {
     const [x1, y1, x2, y2] = n?.bounds ?? [0, 0, 0, 0];
     // Whole and above the navigation bar: a node half under it takes the tap as Back or Home.
     if (n && x2 - x1 > 0 && y2 - y1 > 0 && x1 >= 0 && x2 <= insets.width && y2 <= insets.height - insets.bottom) {
-      adb("shell", "input", "tap", String((x1 + x2) >> 1), String((y1 + y2) >> 1));
+      // A row half under the floating button takes the tap at its left, clear of the button.
+      const [cx, cy] = [(x1 + x2) >> 1, (y1 + y2) >> 1];
+      const fab = nodes.find((x) => FABS.includes(x.id) && x.bounds[0] <= cx && cx <= x.bounds[2] && x.bounds[1] <= cy && cy <= x.bounds[3]);
+      adb("shell", "input", "tap", String(fab && id !== fab.id ? x1 + ((x2 - x1) >> 3) : cx), String(cy));
       return;
     }
     const row = nodes.find((x) => x.id.startsWith("tab_"));
