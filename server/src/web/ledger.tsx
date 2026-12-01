@@ -57,7 +57,7 @@ import {
   signedMoney,
 } from "./layout";
 import type { ShapeName } from "./shapes";
-import { back, base, errMsg, Flash, qrSvg, refused, tr, type WebCtx } from "./routes";
+import { back, base, errMsg, errorPage, Flash, qrSvg, refused, tr, type WebCtx } from "./routes";
 import { MonthChart, StatBar } from "./stats";
 import { closeHref, CurrencyDialog, CurrencyPill, Dialog, DialogActions, HintButton, HintDialog, isHint, openHref } from "./dialogs";
 import { DeleteEntryDialog, LedgerDialog, pathOf, type Typed } from "./ledgerDialogs";
@@ -73,15 +73,7 @@ function ledgerOr404(c: WebCtx): LedgerState | null {
   return s;
 }
 
-function notFound(c: WebCtx) {
-  const t = tr(c);
-  return c.html(
-    <Page {...base(c)} title={t("error.notfound")} nav="home" back="/">
-      <Empty icon={icons.info} text={t("error.notfound")} />
-    </Page>,
-    404,
-  );
-}
+const notFound = (c: WebCtx) => errorPage(c, 404);
 
 /** Appends one event and redirects; errors come back as a message on the target page. */
 function act(c: WebCtx, state: LedgerState, type: string, data: any, to: string, ok?: string) {

@@ -36,6 +36,27 @@ export const base = (c: WebCtx) => {
   };
 };
 
+/**
+ * A page that isn't there (404) or that failed (500): what happened in plain words, with the way
+ * back to the groups, or Try again, as the app's error state.
+ */
+export function errorPage(c: WebCtx, status: 404 | 500) {
+  const t = tr(c);
+  const lost = status === 404;
+  // Try again loads the page once more; after a form, the page the form was on.
+  const at = new URL(c.req.method === "GET" ? c.req.url : (c.req.header("referer") ?? "/"), c.req.url);
+  return c.html(
+    <Page {...base(c)} title={t(lost ? "error.notfound" : "error.title")} back="/">
+      <Empty
+        icon={lost ? icons.searchOff : icons.errorOutline}
+        text={t(lost ? "error.notfound.text" : "error.failed")}
+        action={lost ? { href: "/", label: t("error.home") } : { href: at.pathname + at.search, label: t("retry") }}
+      />
+    </Page>,
+    status,
+  );
+}
+
 /** What an empty people picker says: nobody shares a group with you yet. */
 export function NobodyToPick({ t }: { t: T }) {
   return (

@@ -988,7 +988,8 @@ describe("deleting a ledger", () => {
     expect((await flash(a)).ok).toBe(en("delete.done"));
     await nowAndAfterReload(a, async () => expect(await a.locator(`a[href="/l/${L.id}"]`).count()).toBe(0));
     await a.goto(`/l/${L.id}`);
-    expect(await text(a, "main")).toContain(en("error.notfound"));
+    expect(await text(a, ".top-title")).toBe(en("error.notfound"));
+    expect(await text(a, "main .empty-action")).toBe(en("error.home"));
     // Only that visit failed: the agreement itself led home without a 404.
     expect(s.errors.splice(0).filter((e) => !e.endsWith(`/l/${L.id}`))).toEqual([]);
     // Bea's open page went home on its own.

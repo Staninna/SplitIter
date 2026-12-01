@@ -68,6 +68,8 @@ const en = {
   "error.offline": "No connection. Check your internet and try again.",
   "error.failed": "Something went wrong. Try again in a moment.",
   retry: "Try again",
+  "error.notfound.text": "This page isn't here. It may have been removed, or the link is not quite right.",
+  "error.home": "Back to your groups",
   // home
   "home.empty": "A group keeps track of shared costs: for a trip, a house, or just you and a friend.",
   "home.people": "People",
@@ -676,6 +678,8 @@ const nl: Record<Key, string> = {
   "error.offline": "Geen verbinding. Controleer je internet en probeer het opnieuw.",
   "error.failed": "Er ging iets mis. Probeer het zo opnieuw.",
   retry: "Opnieuw",
+  "error.notfound.text": "Deze pagina is er niet. Misschien is hij weggehaald, of klopt de link niet helemaal.",
+  "error.home": "Terug naar je groepen",
   "home.empty": "Een groep houdt gedeelde kosten bij: voor een reis, een huis, of alleen jij en een vriend.",
   "home.people": "Mensen",
   "home.archived": "Gearchiveerd ({n})",

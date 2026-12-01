@@ -1,12 +1,13 @@
 // Builds the Hono app: API, website, static files, and the well-known files.
 
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { api } from "./api";
 import { type Config, type Env, identify, sameOrigin } from "./http";
 import type { Store } from "./store";
 import { accentCss, systemCss } from "./theme";
-import { web } from "./web/routes";
+import { errorPage, web } from "./web/routes";
 import { join } from "node:path";
 
 const STATIC = join(import.meta.dir, "..", "static");
@@ -112,5 +113,16 @@ export function buildApp(store: Store, config: Config) {
     if (c.res.headers.get("content-type")?.startsWith("text/html")) c.res.headers.set("cache-control", "no-store");
   });
   app.route("/", web());
+
+  // A web page that isn't there, or that failed, is a page of the site with a way on, not a bare
+  // line of text. The API, files and scripts keep their plain answers.
+  const page = (c: Context<Env>) => !c.req.path.startsWith("/api/") && (!!c.req.header("hx-request") || !!c.req.header("accept")?.includes("text/html"));
+  app.notFound((c) => (page(c) ? errorPage(c, 404) : c.text("404 Not Found", 404)));
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) return err.getResponse();
+    console.error(err);
+    if (page(c) && c.get("locale")) return errorPage(c, 500);
+    return c.text("Internal Server Error", 500);
+  });
   return app;
 }

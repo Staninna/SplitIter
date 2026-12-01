@@ -106,6 +106,21 @@ describe("website", () => {
 
   let ledgerId = "";
 
+  test("signed in, a page that isn't there says so with the way back; files and the API keep a plain 404", async () => {
+    const get = (path: string, accept: string) => app.fetch(new Request("https://split.test" + path, { headers: { accept, cookie } }));
+    const page = await get("/no-such-page", "text/html,application/xhtml+xml");
+    expect(page.status).toBe(404);
+    const html = await page.text();
+    expect(html).toContain("<title>Not found · SplitIter</title>");
+    expect(html).toContain("This page isn&#39;t here.");
+    expect(html).toContain('href="/"');
+    expect(html).toContain("Back to your groups");
+    for (const path of ["/api/no-such-thing", "/static/no-such-file.css"]) {
+      const r = await get(path, path.startsWith("/api") ? "application/json" : "text/css");
+      expect({ path, status: r.status, text: await r.text() }).toEqual({ path, status: 404, text: "404 Not Found" });
+    }
+  });
+
   test("every page renders", async () => {
     for (const p of ["/", "/new", "/new?kind=direct", "/me", "/admin"]) {
       const r = await req("GET", p);
